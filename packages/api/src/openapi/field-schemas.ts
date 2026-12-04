@@ -5,16 +5,28 @@
 // used (fieldToZodSchema, fieldEntrySchema, acceptsNull), returning Zod values
 // instead of source text. Relation fields depend on the shape a route returns:
 //
-//   shape        media         paragraph              reference
-//   public       media object  id(s) | included rows  id(s) | included rows
-//   included     id            id(s)                  id(s)
-//   admin-item   id            admin rows             id(s)
-//   admin-list   id            absent                 id ('one'), absent ('many')
-//   body         id            input objects          id(s)
+//   surface      media         paragraph              reference                    programmatic
+//   public       media object  id(s) | included rows  id(s) | included rows (*)  optional
+//   row          id            absent                 id ('one'), absent ('many')  absent
+//   admin-item   id            admin rows             id(s)                        absent
+//   body         id            input objects          id(s)                        absent
 //
-// "included" is a row a public route expands through `include`: the repository
-// returns it as stored, so its own relations stay ids. That is also what stops
-// a self-referencing type from expanding forever.
+// (*) a 'one' reference expanded through `include` is null when its target is
+// unpublished, whatever `required` says: public reads skip unpublished targets.
+//
+// "row" is a row as the table stores it (SELECT * or RETURNING *). Three
+// responses serve one: the admin list, the admin write responses, and every
+// row a public route expands through `include`. A paragraph or many-to-many
+// field has no column, so a stored row never carries it; its other relations
+// stay ids. That is also what stops a self-referencing type from expanding
+// forever.
+//
+// Every row carries its table's system columns (type.system_fields), so
+// content rows include base_path_id, and singletons their slug. Timestamps and
+// decimals are served as Postgres prints them: both drivers return them as
+// text (drizzle sets those type parsers to identity), so a timestamp reads
+// `2026-01-02 03:04:05.123456` (no time zone) and a float field `4.5` as a
+// string.
 import { z } from '@hono/zod-openapi'
 import { relationCardinality } from '@bobbykim/manguito-cms-core'
 import type {
@@ -27,39 +39,61 @@ import type {
 } from '@bobbykim/manguito-cms-core'
 import { VALID_MEDIA_TYPES } from '../routes/media.js'
 
+// admin-list is also the shape of the admin write responses (POST, PATCH and
+// the singleton PUT): each returns the stored row, as the list does.
 export type ResponseShape = 'public-list' | 'public-item' | 'admin-list' | 'admin-item'
 
 type DocType = ParsedContentType | ParsedTaxonomyType
-type Surface = 'public' | 'included' | 'admin-item' | 'admin-list' | 'body'
+type Surface = 'public' | 'row' | 'admin-item' | 'body'
 type Shape = Record<string, z.ZodType>
 
 // ─── Names ────────────────────────────────────────────────────────────────────
 
-// The full machine name, so a paragraph and a content type that share a
-// segment (paragraph--hero, content--hero) never share a component name.
-function componentName(machineName: string, suffix: string): string {
-  const pascal = machineName
-    .split(/[_-]/)
-    .filter(Boolean)
-    .map((p) => p.charAt(0).toUpperCase() + p.slice(1))
-    .join('')
-  return pascal + suffix
+// `${machineName}.${shape}`, e.g. `content--post.public-item`. Machine names
+// already fit OpenAPI's component-key charset, and keeping them whole means
+// paragraph--hero and content--hero, or post_2 and post2, never share a name.
+function componentName(machineName: string, shape: ResponseShape | 'included' | 'input' | 'create' | 'update'): string {
+  return `${machineName}.${shape}`
 }
 
-const SHAPE_SUFFIX: Record<ResponseShape | 'included', string> = {
-  'public-list': 'PublicList',
-  'public-item': 'PublicItem',
-  'admin-list': 'AdminList',
-  'admin-item': 'AdminItem',
-  included: 'Included',
+const SURFACE: Record<ResponseShape | 'included', Surface> = {
+  'public-list': 'public',
+  'public-item': 'public',
+  'admin-list': 'row',
+  'admin-item': 'admin-item',
+  included: 'row',
+}
+
+// Whether a client sends and addresses this type by slug: collection content.
+// A singleton's table has a slug column too, which its responses carry, but
+// the API sets it to the type's name and takes none from a request.
+export function hasSlug(type: DocType): boolean {
+  return type.schema_type === 'content-type' && !type.only_one
 }
 
 // ─── Scalars ──────────────────────────────────────────────────────────────────
 
 const uuid = () => z.uuid()
-const datetime = () => z.iso.datetime()
 
-function scalarSchema(field: ParsedField): z.ZodType {
+// Postgres's text form of `timestamp` (without time zone), which is what the
+// API serves for every timestamp column: the drivers hand it over unparsed.
+const PG_TIMESTAMP = /^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}(\.\d+)?$/
+const timestamp = () =>
+  z.string().regex(PG_TIMESTAMP).openapi({
+    description: 'Postgres timestamp text, no time zone: YYYY-MM-DD HH:MM:SS[.ffffff]',
+    example: '2026-01-02 03:04:05.123456',
+  })
+
+// Postgres's text form of `numeric`, which a float field is stored as. The
+// driver returns numeric as a string, so the API serves `"4.5"`, not 4.5.
+const PG_NUMERIC = /^-?\d+(\.\d+)?$/
+const decimal = () =>
+  z.string().regex(PG_NUMERIC).openapi({ description: 'A decimal, served as a string', example: '4.5' })
+
+// A scalar field's value. A response serves what the column returns, which
+// differs from what a body sends for floats (decimal text vs a number) and
+// dates (Postgres timestamp text vs an ISO string).
+function scalarSchema(field: ParsedField, surface: Surface): z.ZodType {
   const { validation } = field
   switch (field.field_type) {
     case 'text/plain': {
@@ -72,6 +106,7 @@ function scalarSchema(field: ParsedField): z.ZodType {
       return z.string()
     case 'integer':
     case 'float': {
+      if (field.field_type === 'float' && surface !== 'body') return decimal()
       let s = field.field_type === 'integer' ? z.number().int() : z.number()
       if (validation.min !== undefined) s = s.min(validation.min)
       if (validation.max !== undefined) s = s.max(validation.max)
@@ -80,7 +115,7 @@ function scalarSchema(field: ParsedField): z.ZodType {
     case 'boolean':
       return z.boolean()
     case 'date':
-      return datetime()
+      return surface === 'body' ? z.iso.datetime() : timestamp()
     case 'enum': {
       const values = validation.allowed_values ?? []
       return values.length === 0 ? z.string() : z.enum(values as [string, ...string[]])
@@ -107,28 +142,30 @@ function targetTypeOf(field: ParsedField, registry: SchemaRegistry): DocType | u
   return registry.content_types[ui.ref] ?? registry.taxonomy_types[ui.ref]
 }
 
+// A paragraph field has no column, so a stored row never carries it.
 function paragraphFieldSchema(field: ParsedField, registry: SchemaRegistry, surface: Surface): z.ZodType | undefined {
-  if (surface === 'admin-list') return undefined
+  if (surface === 'row') return undefined
   const pType = paragraphTypeOf(field, registry)
   if (!pType) return z.unknown()
   const many = isMany(field)
   switch (surface) {
     case 'public':
       return z.union([idForm(many), listOf(many, paragraphSchema(pType, registry, 'included'))])
-    case 'included':
-      return idForm(many)
     case 'admin-item':
     case 'body':
       return listOf(many, paragraphSchema(pType, registry, surface))
   }
 }
 
+// A many-to-many field has no column either. A public 'one' reference that
+// `include` expands reads null when the target is unpublished.
 function referenceFieldSchema(field: ParsedField, registry: SchemaRegistry, surface: Surface): z.ZodType | undefined {
   const many = isMany(field)
-  if (surface === 'admin-list' && many) return undefined
+  if (surface === 'row' && many) return undefined
   const target = surface === 'public' ? targetTypeOf(field, registry) : undefined
   if (!target) return idForm(many)
-  return z.union([idForm(many), listOf(many, typeSchema(target, registry, 'included'))])
+  const included = typeSchema(target, registry, 'included')
+  return z.union([idForm(many), many ? z.array(included) : included.nullable()])
 }
 
 // A field's value schema on a surface, or undefined when the surface leaves
@@ -136,7 +173,8 @@ function referenceFieldSchema(field: ParsedField, registry: SchemaRegistry, surf
 function fieldSchema(field: ParsedField, registry: SchemaRegistry, surface: Surface): z.ZodType | undefined {
   switch (field.field_type) {
     case 'programmatic':
-      return surface === 'public' || surface === 'included' ? z.unknown() : undefined
+      // Resolved for the requested type only, never for an included row.
+      return surface === 'public' ? z.unknown() : undefined
     case 'image':
     case 'video':
     case 'file':
@@ -146,7 +184,7 @@ function fieldSchema(field: ParsedField, registry: SchemaRegistry, surface: Surf
     case 'reference':
       return referenceFieldSchema(field, registry, surface)
     default:
-      return scalarSchema(field)
+      return scalarSchema(field, surface)
   }
 }
 
@@ -180,29 +218,20 @@ function fieldEntries(fields: readonly ParsedField[], registry: SchemaRegistry, 
   return entries
 }
 
-function systemEntries(type: DocType): Shape {
-  return {
-    id: uuid(),
-    ...(type.schema_type === 'content-type' && !type.only_one && { slug: z.string() }),
-    published: z.boolean(),
-    created_at: datetime(),
-    updated_at: datetime(),
-  }
-}
-
 const SYSTEM_COLUMN: Record<SystemField['db_type'], () => z.ZodType> = {
   uuid,
-  timestamp: datetime,
+  timestamp,
   varchar: () => z.string(),
   boolean: () => z.boolean(),
   integer: () => z.number().int(),
 }
 
-// A paragraph row is served as stored, so it carries the paragraph table's
-// own columns (parent_id, order, ...).
-function paragraphSystemEntries(pType: ParsedParagraphType): Shape {
+// Every response row is read with SELECT * (or RETURNING *), so it carries
+// all of its table's system columns: base_path_id and slug on every content
+// row, singletons included; parent_id, order and the rest on a paragraph row.
+function systemEntries(type: DocType | ParsedParagraphType): Shape {
   const entries: Shape = {}
-  for (const s of pType.system_fields) {
+  for (const s of type.system_fields) {
     const schema = SYSTEM_COLUMN[s.db_type]()
     entries[s.name] = s.nullable ? schema.nullable() : schema
   }
@@ -212,19 +241,18 @@ function paragraphSystemEntries(pType: ParsedParagraphType): Shape {
 // ─── Named object schemas ─────────────────────────────────────────────────────
 
 function typeSchema(type: DocType, registry: SchemaRegistry, shape: ResponseShape | 'included') {
-  const surface: Surface = shape === 'public-list' || shape === 'public-item' ? 'public' : shape
   return z
-    .strictObject({ ...systemEntries(type), ...fieldEntries(type.fields, registry, surface) })
-    .openapi(componentName(type.name, SHAPE_SUFFIX[shape]))
+    .strictObject({ ...systemEntries(type), ...fieldEntries(type.fields, registry, SURFACE[shape]) })
+    .openapi(componentName(type.name, shape))
 }
 
-function paragraphSchema(pType: ParsedParagraphType, registry: SchemaRegistry, surface: 'included' | 'admin-item' | 'body') {
-  if (surface === 'body') {
-    return z.object(fieldEntries(pType.fields, registry, 'body')).openapi(componentName(pType.name, 'Input'))
+function paragraphSchema(pType: ParsedParagraphType, registry: SchemaRegistry, shape: 'included' | 'admin-item' | 'body') {
+  if (shape === 'body') {
+    return z.object(fieldEntries(pType.fields, registry, 'body')).openapi(componentName(pType.name, 'input'))
   }
   return z
-    .strictObject({ ...paragraphSystemEntries(pType), ...fieldEntries(pType.fields, registry, surface) })
-    .openapi(componentName(pType.name, SHAPE_SUFFIX[surface]))
+    .strictObject({ ...systemEntries(pType), ...fieldEntries(pType.fields, registry, SURFACE[shape]) })
+    .openapi(componentName(pType.name, shape))
 }
 
 // ─── Public API ───────────────────────────────────────────────────────────────
@@ -240,11 +268,11 @@ export function writeBodySchema(type: DocType, registry: SchemaRegistry, op: 'cr
   const body = z.object({
     ...fieldEntries(type.fields, registry, 'body'),
     published: z.boolean().optional(),
-    ...(type.schema_type === 'content-type' && !type.only_one && { slug: z.string() }),
+    ...(hasSlug(type) && { slug: z.string() }),
   })
   return op === 'create'
-    ? body.openapi(componentName(type.name, 'Create'))
-    : body.partial().openapi(componentName(type.name, 'Update'))
+    ? body.openapi(componentName(type.name, 'create'))
+    : body.partial().openapi(componentName(type.name, 'update'))
 }
 
 // A row of the media table, as the media routes and resolved media fields
@@ -262,8 +290,8 @@ export function mediaItemSchema() {
       height: z.number().int().nullable(),
       duration: z.number().int().nullable(),
       reference_count: z.number().int(),
-      created_at: datetime(),
-      updated_at: datetime(),
+      created_at: timestamp(),
+      updated_at: timestamp(),
     })
     .openapi('MediaItem')
 }

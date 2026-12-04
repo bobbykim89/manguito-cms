@@ -1,34 +1,28 @@
 import { randomUUID } from 'node:crypto'
 import { describe, it, expect } from 'vitest'
+import { OpenAPIHono, createRoute } from '@hono/zod-openapi'
 import { buildSchemaRegistry } from '@bobbykim/manguito-cms-core'
 import type { ParsedContentType, ParsedTaxonomyType, SchemaRegistry } from '@bobbykim/manguito-cms-core'
 import { makeCardinalityFixture, parseOrThrow } from '../../__tests__/relation-cardinality.fixture'
 import {
   errorEnvelope,
+  hasSlug,
   listEnvelope,
   mediaItemSchema,
   typeResponseSchema,
   writeBodySchema,
   type ResponseShape,
 } from '../field-schemas'
+import { ownKeysOnly } from './own-keys'
+import { makeOpenApiFixture } from './openapi.fixture'
 
 const fx = makeCardinalityFixture('oafs')
 const r = fx.registry
 const post = r.content_types[fx.names.post]!
 
 const SHAPES: ResponseShape[] = ['public-list', 'public-item', 'admin-list', 'admin-item']
-const NOW = new Date().toISOString()
-
-// Zod reads an absent optional key through the prototype, so the fixture's
-// `constructor` field would see Object.prototype.constructor (a function) on
-// every row. A null-prototype copy keeps the check to the row's own keys.
-function ownKeysOnly(value: unknown): unknown {
-  if (Array.isArray(value)) return value.map(ownKeysOnly)
-  if (typeof value !== 'object' || value === null) return value
-  const copy: Record<string, unknown> = Object.create(null)
-  for (const [k, v] of Object.entries(value)) copy[k] = ownKeysOnly(v)
-  return copy
-}
+// Timestamps as the API serves them: Postgres's text form, no time zone.
+const NOW = '2026-01-02 03:04:05.123456'
 
 const accepts = (schema: { safeParse(v: unknown): { success: boolean } }, value: unknown) =>
   schema.safeParse(ownKeysOnly(value)).success
@@ -52,7 +46,8 @@ function onlyTypeRegistry(
 }
 
 const sys = () => ({ id: randomUUID(), published: true, created_at: NOW, updated_at: NOW })
-const postRow = (extra: Record<string, unknown> = {}) => ({ ...sys(), slug: 'a-post', owner: randomUUID(), ...extra })
+const contentSys = () => ({ ...sys(), slug: 'a-post', base_path_id: randomUUID() })
+const postRow = (extra: Record<string, unknown> = {}) => ({ ...contentSys(), owner: randomUUID(), ...extra })
 const paragraphRow = (extra: Record<string, unknown> = {}) => ({
   id: randomUUID(), parent_id: randomUUID(), parent_type: fx.names.post, parent_field: 'f', order: 0,
   created_at: NOW, updated_at: NOW, ...extra,
@@ -150,14 +145,13 @@ describe('relation fields by response shape', () => {
     expect(accepts(item, postRow({ link: paragraphRow({ url: 'u' }), owner: tagObject() }))).toBe(true)
   })
 
-  it('expands a self-referencing type one level and keeps ids below it', () => {
+  it('expands a self-referencing type one level, into stored rows', () => {
     // MUTATION: expand an included object's relations again. Building the
     // tag's schema then never ends, or a nested tag object is accepted.
     const tag = r.taxonomy_types[fx.names.tag]!
     const item = typeResponseSchema(tag, r, 'public-item')
-    expect(accepts(item, tagObject({ related_tags: [tagObject({ related_tags: [randomUUID()] })] }))).toBe(true)
+    expect(accepts(item, tagObject({ related_tags: [tagObject()] }))).toBe(true)
     expect(accepts(item, tagObject({ related_tags: [tagObject({ related_tags: [tagObject()] })] }))).toBe(false)
-    expect(accepts(item, tagObject({ related_tags: [tagObject({ tag_link: randomUUID() })] }))).toBe(true)
     expect(accepts(item, tagObject({ related_tags: [tagObject({ tag_link: paragraphRow() })] }))).toBe(false)
   })
 
@@ -170,7 +164,7 @@ describe('relation fields by response shape', () => {
       id: randomUUID(), type: 'image', url: '/uploads/a.png', mime_type: 'image/png', alt: null,
       file_size: 10, width: 1, height: 1, duration: null, reference_count: 1, created_at: NOW, updated_at: NOW,
     }
-    const row = { ...sys(), slug: 'p' }
+    const row = contentSys()
     expect(accepts(typeResponseSchema(type, registry, 'public-item'), { ...row, image: media })).toBe(true)
     expect(accepts(typeResponseSchema(type, registry, 'public-item'), { ...row, image: null })).toBe(true)
     expect(accepts(typeResponseSchema(type, registry, 'public-item'), { ...row, image: media.id })).toBe(false)
@@ -233,7 +227,7 @@ describe('programmatic fields (Review Focus 4)', () => {
     { name: 'title', label: 'Title', type: 'text/plain', required: false },
     { name: 'reading_time', label: 'Reading time', type: 'programmatic' },
   ])
-  const row = { ...sys(), slug: 'r' }
+  const row = contentSys()
 
   it('are optional on public shapes, so a list without them validates too', () => {
     // MUTATION: make programmatic fields required in public shapes.
@@ -248,6 +242,139 @@ describe('programmatic fields (Review Focus 4)', () => {
     expect(accepts(typeResponseSchema(type, registry, 'admin-item'), { ...row, reading_time: 4 })).toBe(false)
     expect(Object.keys(typeResponseSchema(type, registry, 'admin-list').shape)).not.toContain('reading_time')
     expect(Object.keys(writeBodySchema(type, registry, 'create').shape)).not.toContain('reading_time')
+  })
+})
+
+// Cells corrected in Task 5 against the running API
+// (response-shapes.integration.test.ts), pinned here without a DB.
+describe('what the API really serves', () => {
+  const ofx = makeOpenApiFixture('oafx')
+  const or = ofx.registry
+  const oPost = or.content_types[ofx.names.post]!
+  const oTag = or.taxonomy_types[ofx.names.tag]!
+  const oAbout = or.content_types[ofx.names.about]!
+  const card = (extra: Record<string, unknown> = {}) =>
+    paragraphRow({ heading: 'h', card_image: randomUUID(), card_tag: randomUUID(), ...extra })
+  const oPostRow = (extra: Record<string, unknown> = {}) => ({
+    ...contentSys(), title: 't', owner: randomUUID(), ...extra,
+  })
+  // A public row carries its required one-to-many paragraph as ids or rows.
+  const publicPostRow = (extra: Record<string, unknown> = {}) => oPostRow({ cards: [], ...extra })
+  const storedTag = (extra: Record<string, unknown> = {}) => ({ ...sys(), name: 'n', tag_image: randomUUID(), ...extra })
+
+  it('types timestamps as Postgres timestamp text, on every row and in media', () => {
+    // MUTATION: keep z.iso.datetime() for timestamp columns. Both drivers
+    // return timestamps unparsed, so the API serves `2026-01-02 03:04:05.1`.
+    const item = typeResponseSchema(oPost, or, 'admin-list')
+    expect(accepts(item, oPostRow({ published_on: '2026-01-02 03:04:05' }))).toBe(true)
+    expect(accepts(item, oPostRow({ published_on: '2026-01-02T03:04:05.000Z' }))).toBe(false)
+    expect(accepts(item, { ...oPostRow(), created_at: '2026-01-02T03:04:05.000Z' })).toBe(false)
+    const media = {
+      id: randomUUID(), type: 'image', url: '/u.png', mime_type: 'image/png', alt: null,
+      file_size: 1, width: null, height: null, duration: null, reference_count: 0, created_at: NOW, updated_at: NOW,
+    }
+    expect(accepts(mediaItemSchema(), media)).toBe(true)
+    expect(accepts(mediaItemSchema(), { ...media, created_at: '2026-01-02T03:04:05.000Z' })).toBe(false)
+  })
+
+  it('serves a float as decimal text, and takes a number in a body', () => {
+    // MUTATION: type a float response as z.number(). numeric comes back from
+    // the driver as a string.
+    for (const shape of SHAPES) {
+      const schema = typeResponseSchema(oPost, or, shape)
+      expect(accepts(schema.shape['score']!, '4.5'), shape).toBe(true)
+      expect(accepts(schema.shape['score']!, 4.5), shape).toBe(false)
+    }
+    const create = writeBodySchema(oPost, or, 'create')
+    const body = { slug: 's', title: 't', owner: randomUUID(), cards: [], published_on: '2026-01-02T03:04:05.000Z' }
+    expect(accepts(create, { ...body, score: 4.5 })).toBe(true)
+    expect(accepts(create, { ...body, score: '4.5' })).toBe(false)
+  })
+
+  it('carries every system column the table has: base_path_id, and slug on singletons', () => {
+    // MUTATION: build system entries from a fixed list (id, slug on
+    // collections, published, timestamps), as Task 4 did.
+    for (const shape of SHAPES) {
+      expect(Object.keys(typeResponseSchema(oPost, or, shape).shape), shape).toContain('base_path_id')
+      expect(Object.keys(typeResponseSchema(oAbout, or, shape).shape), shape).toEqual(expect.arrayContaining(['slug', 'base_path_id']))
+      expect(Object.keys(typeResponseSchema(oTag, or, shape).shape), shape).not.toContain('base_path_id')
+    }
+    // A singleton still takes no slug: the API sets it.
+    expect(hasSlug(oAbout)).toBe(false)
+    expect(Object.keys(writeBodySchema(oAbout, or, 'create').shape)).not.toContain('slug')
+  })
+
+  it('documents an included row as stored: no paragraph or many-to-many keys, even required ones', () => {
+    // MUTATION: give included rows their paragraph and many-to-many fields as
+    // ids, as Task 4 did. The tag's required tag_link and related_tags are then
+    // required on every included tag, which never carries them.
+    const item = typeResponseSchema(oPost, or, 'public-item')
+    expect(accepts(item, publicPostRow({ owner: storedTag() }))).toBe(true)
+    expect(accepts(item, publicPostRow({ owner: storedTag({ tag_link: randomUUID(), related_tags: [] }) }))).toBe(false)
+    // Media inside an included row is its id, not the media object.
+    expect(accepts(item, publicPostRow({ owner: storedTag({ tag_image: { id: randomUUID() } }) }))).toBe(false)
+    // An included card carries no nested paragraph key.
+    expect(accepts(item, publicPostRow({ cards: [card()] }))).toBe(true)
+    expect(accepts(item, publicPostRow({ cards: [card({ card_link: randomUUID() })] }))).toBe(false)
+  })
+
+  it('leaves programmatic fields off included rows', () => {
+    // MUTATION: keep programmatic fields on the included surface. The resolver
+    // runs for the requested type only.
+    const { registry, type } = onlyTypeRegistry('content--oafx_read', [
+      { name: 'reading_time', label: 'Reading time', type: 'programmatic' },
+      { name: 'self', label: 'Self', type: 'reference', target: 'content--oafx_read', rel: 'one-to-one', required: false },
+    ])
+    const item = typeResponseSchema(type, registry, 'public-item')
+    expect(accepts(item, { ...contentSys(), self: { ...contentSys() } })).toBe(true)
+    expect(accepts(item, { ...contentSys(), self: { ...contentSys(), reading_time: 4 } })).toBe(false)
+  })
+
+  it('lets an included one-to-one reference be null even when required', () => {
+    // MUTATION: drop `.nullable()` from the included form of a 'one'
+    // reference. Public reads skip an unpublished target and serve null.
+    expect(accepts(typeResponseSchema(oPost, or, 'public-item'), publicPostRow({ owner: null }))).toBe(true)
+    const adminItem = typeResponseSchema(oPost, or, 'admin-item')
+    expect(accepts(adminItem, publicPostRow())).toBe(true)
+    expect(accepts(adminItem, publicPostRow({ owner: null }))).toBe(false)
+  })
+
+  it('documents a write response as the stored row: admin-list, without the required paragraph', () => {
+    // MUTATION: make admin-list include paragraph fields as required. A POST
+    // or PATCH returns RETURNING *, which has no cards key.
+    const row = typeResponseSchema(oPost, or, 'admin-list')
+    expect(accepts(row, oPostRow())).toBe(true)
+    expect(accepts(typeResponseSchema(oPost, or, 'admin-item'), oPostRow())).toBe(false)
+  })
+
+  it('names components `${machineName}.${shape}`', () => {
+    // MUTATION: keep the PascalCase names. post_2 and post2 then collide.
+    const app = new OpenAPIHono()
+    const schemas = [
+      typeResponseSchema(oPost, or, 'public-item'),
+      typeResponseSchema(oPost, or, 'admin-item'),
+      writeBodySchema(oPost, or, 'create'),
+    ]
+    for (const [i, schema] of schemas.entries()) {
+      app.openapi(
+        createRoute({
+          method: 'get', path: `/r${i}`,
+          responses: { 200: { description: 'ok', content: { 'application/json': { schema } } } },
+        }),
+        (c) => c.json({}, 200)
+      )
+    }
+    const names = Object.keys(app.getOpenAPIDocument({ openapi: '3.0.3', info: { title: 't', version: '1' } }).components?.schemas ?? {})
+    expect(names).toEqual(expect.arrayContaining([
+      `${ofx.names.post}.public-item`,
+      `${ofx.names.post}.admin-item`,
+      `${ofx.names.post}.create`,
+      `${ofx.names.tag}.included`,
+      `${ofx.names.card}.included`,
+      `${ofx.names.card}.admin-item`,
+      `${ofx.names.card}.input`,
+      'MediaItem',
+    ]))
   })
 })
 

@@ -1,6 +1,7 @@
 import { sql } from 'drizzle-orm'
 import { parseSchema, buildSchemaRegistry } from '@bobbykim/manguito-cms-core'
 import type {
+  JunctionTable,
   ParsedField,
   ParsedSchema,
   SchemaRegistry,
@@ -150,6 +151,26 @@ export function tableSql(table: string, systemFields: SystemField[], fields: Par
   return `CREATE TABLE "${table}" (${cols.join(', ')})`
 }
 
+// The link tables the parser lists for an owner type: the same list db
+// codegen creates them from, so a type the parser leaves out fails here too.
+export async function createJunctionTables(
+  db: DrizzlePostgresInstance,
+  owner: { db: { junction_tables: JunctionTable[] } },
+  ownerTable: string
+): Promise<void> {
+  for (const j of owner.db.junction_tables) {
+    await db.execute(
+      sql.raw(
+        `CREATE TABLE "${j.table_name}" ("${j.left_column}" uuid NOT NULL REFERENCES "${ownerTable}"(id) ON DELETE CASCADE, ` +
+          `"${j.right_column}" uuid NOT NULL REFERENCES "${j.right_table}"(id) ON DELETE CASCADE` +
+          (j.order_column ? ', "order" integer NOT NULL DEFAULT 0' : '') +
+          `, CONSTRAINT "${linkUniqueName(j.table_name)}" UNIQUE ("${j.left_column}", "${j.right_column}")` +
+          ')'
+      )
+    )
+  }
+}
+
 export async function dropFixtureTables(db: DrizzlePostgresInstance, fx: CardinalityFixture): Promise<void> {
   for (const t of [fx.tables.tags, fx.tables.relatedTags, fx.tables.post, fx.tables.card, fx.tables.link, fx.tables.tag]) {
     await db.execute(sql.raw(`DROP TABLE IF EXISTS "${t}" CASCADE`))
@@ -168,21 +189,8 @@ export async function createFixtureTables(db: DrizzlePostgresInstance, fx: Cardi
   await db.execute(sql.raw(tableSql(t.post, post.system_fields, post.fields)))
   await db.execute(sql.raw(tableSql(t.link, link.system_fields, link.fields)))
   await db.execute(sql.raw(tableSql(t.card, card.system_fields, card.fields)))
-  // The link tables the parser lists for each owner type: the same list db
-  // codegen creates them from, so a type the parser leaves out fails here too.
-  for (const [owner, ownerTable] of [[post, t.post], [tag, t.tag]] as const) {
-    for (const j of owner.db.junction_tables) {
-      await db.execute(
-        sql.raw(
-          `CREATE TABLE "${j.table_name}" ("${j.left_column}" uuid NOT NULL REFERENCES "${ownerTable}"(id) ON DELETE CASCADE, ` +
-            `"${j.right_column}" uuid NOT NULL REFERENCES "${j.right_table}"(id) ON DELETE CASCADE` +
-            (j.order_column ? ', "order" integer NOT NULL DEFAULT 0' : '') +
-            `, CONSTRAINT "${linkUniqueName(j.table_name)}" UNIQUE ("${j.left_column}", "${j.right_column}")` +
-            ')'
-        )
-      )
-    }
-  }
+  await createJunctionTables(db, post, t.post)
+  await createJunctionTables(db, tag, t.tag)
   await db.execute(sql`INSERT INTO base_paths (name, path) VALUES (${fx.basePath}, ${fx.basePath}) ON CONFLICT (path) DO NOTHING`)
 }
 
