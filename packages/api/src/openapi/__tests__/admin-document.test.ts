@@ -6,7 +6,8 @@ import { createCmsApp } from '../../app'
 import { createLocalAdapter } from '../../storage/adapters/local'
 import { ADMIN_EXCLUDED, buildAdminDocument } from '../admin-document'
 import type { DocumentInput, OpenApiDocument } from '../document-parts'
-import { makeOpenApiFixture } from './openapi.fixture'
+import { buildPublicDocument } from '../public-document'
+import { makeOpenApiFixture, makeTombstoneFixture } from './openapi.fixture'
 
 // The admin document (spec §5), built from the routes a real app registers:
 // registration runs no query, so the app needs a db handle but no rows.
@@ -336,5 +337,28 @@ describe('buildAdminDocument: what each route documents', () => {
     expect(body('post', tag)).toBe(`${fx.names.tag}.create`)
     const upload = op(doc, 'post', '/admin/api/media/image')!.requestBody!.content
     expect(Object.keys(upload)).toEqual(['multipart/form-data'])
+  })
+})
+
+describe('tombstoned fields in the documents (spec §8 test 5)', () => {
+  // MUTATION: build listQueryParams' filter keys from `type.fields` instead of
+  // createFieldKeyMap(...).labels. Both documents then offer a filter on each
+  // removed field.
+  // MUTATION: drop the `removed` check from the public includeParam. The
+  // include description then names the removed reference.
+  it('name no removed field anywhere in the public or the admin document', async () => {
+    const { registry, removed } = makeTombstoneFixture('oaad')
+    const db = await getTestDb()
+    const tombRoutes = createCmsApp({ registry, db, storage: createLocalAdapter() }).app.routes
+    const tombInput: DocumentInput = { ...input, registry }
+    const docs = {
+      public: JSON.stringify(buildPublicDocument(tombInput)),
+      admin: JSON.stringify(buildAdminDocument({ ...tombInput, routes: tombRoutes }, role('admin'))),
+    }
+    for (const [which, text] of Object.entries(docs)) {
+      // The type itself is documented, so an absence below means something.
+      expect(text, which).toContain('"title"')
+      for (const name of removed) expect(text, `${which}: ${name}`).not.toContain(name)
+    }
   })
 })

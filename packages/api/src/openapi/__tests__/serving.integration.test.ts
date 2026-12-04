@@ -189,6 +189,19 @@ describe('the app passes its own settings to the documents', () => {
     expect(admin.info.title).toBe('Acme Admin API')
   })
 
+  // Review Focus 5: the document builder gets the prefix the routes use.
+  // MUTATION: `prefix: options.prefix ?? '/api'` in place of the normalized
+  // prefix in app.ts. The document's paths then read `/cms//…`.
+  it('writes the normalized prefix into every public path', async () => {
+    const doc = await documentOf(await makeApp(fx.registry, { prefix: '/cms/' }).request('/cms/openapi.json'))
+    const paths = Object.keys(doc.paths)
+    expect(paths).toContain(`/cms/${fx.basePath}`)
+    for (const path of paths) {
+      expect(path).toMatch(/^\/cms\//)
+      expect(path).not.toContain('//')
+    }
+  })
+
   // MUTATION: `rateLimited: true` in place of `listRateLimit !== undefined`.
   // The app with the limiter disabled then documents a 429.
   // MUTATION: `rateLimited: false`. The default app then documents none.

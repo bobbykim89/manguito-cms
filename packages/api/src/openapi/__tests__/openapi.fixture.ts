@@ -2,6 +2,7 @@ import { sql } from 'drizzle-orm'
 import { buildSchemaRegistry } from '@bobbykim/manguito-cms-core'
 import type {
   JunctionTable,
+  ParsedContentType,
   ParsedField,
   ProgrammaticFieldDefinition,
   SchemaRegistry,
@@ -163,6 +164,31 @@ export function makeOpenApiFixture(prefix: string): OpenApiFixture {
     },
     mediaUrlPrefix: `/uploads/${prefix}-`,
   }
+}
+
+// A registry of one content type with a live title and two tombstoned fields:
+// a scalar, and a one-to-one reference to the type itself, so a removed
+// relation could leak into the `include` parameter too. The tombstones' names
+// are unusual enough that no other text in a document contains them.
+export function makeTombstoneFixture(prefix: string): {
+  registry: SchemaRegistry
+  type: ParsedContentType
+  removed: readonly string[]
+} {
+  const name = `content--${prefix}_tomb`
+  const parsed = parseOrThrow(
+    {
+      name, label: 'Tombstones', type: 'content-type', default_base_path: `${prefix}-tombs`, only_one: false,
+      fields: [{ tab: { name: 'main', label: 'Main', fields: [
+        { name: 'title', label: 'Title', type: 'text/plain', required: false },
+        { name: 'retired_score', label: 'Score', type: 'integer', required: false, removed: true },
+        { name: 'retired_link', label: 'Link', type: 'reference', target: name, rel: 'one-to-one', required: false, removed: true },
+      ] } }],
+    },
+    'content-type'
+  )
+  const registry = buildSchemaRegistry([parsed], { base_paths: [] }, testParsedSchema.roles)
+  return { registry, type: registry.content_types[name]!, removed: ['retired_score', 'retired_link'] }
 }
 
 export async function dropOpenApiTables(db: DrizzlePostgresInstance, fx: OpenApiFixture): Promise<void> {

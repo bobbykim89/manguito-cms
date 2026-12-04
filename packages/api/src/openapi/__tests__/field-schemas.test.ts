@@ -14,7 +14,7 @@ import {
   type ResponseShape,
 } from '../field-schemas'
 import { ownKeysOnly } from './own-keys'
-import { makeOpenApiFixture } from './openapi.fixture'
+import { makeOpenApiFixture, makeTombstoneFixture } from './openapi.fixture'
 
 const fx = makeCardinalityFixture('oafs')
 const r = fx.registry
@@ -182,18 +182,16 @@ describe('relation fields by response shape', () => {
 describe('tombstoned fields', () => {
   it('appear in no response shape and no request body', () => {
     // MUTATION: drop the `removed` filter.
-    const { registry, type } = onlyTypeRegistry('content--oafs_tomb', [
-      { name: 'title', label: 'Title', type: 'text/plain', required: false },
-      { name: 'rating', label: 'Rating', type: 'integer', required: false, removed: true },
-    ])
-    expect(type.fields.find((f) => f.name === 'rating')?.removed).toBe(true)
+    const { registry, type, removed } = makeTombstoneFixture('oafs')
+    expect(type.fields.filter((f) => f.removed === true).map((f) => f.name)).toEqual(removed)
     for (const shape of SHAPES) {
       const keys = Object.keys(typeResponseSchema(type, registry, shape).shape)
       expect(keys, shape).toContain('title')
-      expect(keys, shape).not.toContain('rating')
+      for (const name of removed) expect(keys, shape).not.toContain(name)
     }
     for (const op of ['create', 'update'] as const) {
-      expect(Object.keys(writeBodySchema(type, registry, op).shape), op).not.toContain('rating')
+      const keys = Object.keys(writeBodySchema(type, registry, op).shape)
+      for (const name of removed) expect(keys, op).not.toContain(name)
     }
   })
 })
