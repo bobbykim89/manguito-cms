@@ -25,8 +25,9 @@ export default tseslint.config(
     },
   },
   {
-    // Generated code is not hand-written: drizzle/route codegen (.manguito) and
-    // built/served assets (dist, public) should never be linted.
+    // Generated code is not hand-written: the CLI's .manguito artifacts (drizzle
+    // config and schema, registry, forms, nav) and built/served assets (dist,
+    // public) should never be linted.
     ignores: ['**/dist/**', '**/node_modules/**', '**/.manguito/**', '**/public/**'],
   },
   {

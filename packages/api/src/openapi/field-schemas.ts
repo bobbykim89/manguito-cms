@@ -1,9 +1,8 @@
 // Zod schemas for the OpenAPI documents: one per type and response shape, the
 // request bodies, and the response envelopes (spec docs/v2/openapi-docs.md §6).
 //
-// The scalar, nullability and cardinality rules are the ones the routes codegen
-// used (fieldToZodSchema, fieldEntrySchema, acceptsNull), returning Zod values
-// instead of source text. Relation fields depend on the shape a route returns:
+// The scalar, nullability and cardinality rules are the ones the removed routes
+// codegen used, returned as Zod values instead of source text. Relation fields depend on the shape a route returns:
 //
 //   surface      media         paragraph              reference                    programmatic
 //   public       media object  id(s) | included rows  id(s) | included rows (*)  optional

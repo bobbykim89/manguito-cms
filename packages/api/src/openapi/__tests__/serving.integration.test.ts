@@ -19,9 +19,11 @@ import { createOpenApiTables, dropOpenApiTables, makeOpenApiFixture } from './op
 // dynamic import on the first docs request.
 const loads = vi.hoisted(() => ({ handler: 0 }))
 
+// createOpenApiDocuments is wrapped so a test can make one load fail.
 vi.mock('../handler', async () => {
   loads.handler++
-  return await vi.importActual<typeof import('../handler')>('../handler')
+  const actual = await vi.importActual<typeof import('../handler')>('../handler')
+  return { ...actual, createOpenApiDocuments: vi.fn(actual.createOpenApiDocuments) }
 })
 
 // The real builders, wrapped so each build is counted.
@@ -119,6 +121,28 @@ describe('caching', () => {
     expect(buildAdminDocument).toHaveBeenCalledTimes(2)
     expect(vi.mocked(buildAdminDocument).mock.calls.map(([, role]) => role.name)).toEqual(['admin', 'viewer'])
     expect(viewer).not.toEqual(first)
+  })
+})
+
+describe('a failed load', () => {
+  // MUTATION: drop the `.catch` that resets `docs` in app.ts. The rejected
+  // promise is then cached and the second request answers 500 too.
+  it('is not cached: the next docs request loads again', async () => {
+    // Imported here, not at the top: a static import would load the handler
+    // before the lazy-loading test runs.
+    const { createOpenApiDocuments } = await import('../handler.js')
+    vi.mocked(createOpenApiDocuments).mockImplementationOnce(() => {
+      throw new Error('handler failed to load')
+    })
+    const errors = vi.spyOn(console, 'error').mockImplementation(() => {})
+    try {
+      const app = makeApp()
+      expect((await app.request('/api/openapi.json')).status).toBe(500)
+      await documentOf(await app.request('/api/openapi.json'))
+      expect(errors).toHaveBeenCalledWith(expect.stringContaining('handler failed to load'))
+    } finally {
+      errors.mockRestore()
+    }
   })
 })
 

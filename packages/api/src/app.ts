@@ -8,7 +8,7 @@ import { createSecurityHeadersMiddleware } from './middleware/security-headers.j
 import { errorHandler } from './middleware/error.js'
 import { createAuthMiddleware } from './middleware/auth.js'
 import { mustChangePasswordCheck } from './middleware/must-change-password.js'
-import { createPermissionMiddleware } from './middleware/permission.js'
+import { createPermissionMiddleware, type AuthUser } from './middleware/permission.js'
 import { createHierarchyMiddleware } from './middleware/hierarchy.js'
 import { resolveListRateLimit } from './middleware/rate-limit.js'
 import { buildRolesRegistry } from './auth/registry.js'
@@ -290,26 +290,33 @@ export function createCmsApp(options: CreateCmsAppOptions): ManguitoCmsAPIAdapte
   // that serves no docs request never loads the builder or `@hono/zod-openapi`.
   // The promise, and with it the document cache, lives in this closure: an app
   // swapped in by `manguito dev` starts with an empty cache. `app.routes` is
-  // read at that first request, when every route is registered.
+  // read at that first request, when every route is registered. A failed
+  // import is not cached: that request answers 500 through errorHandler, and
+  // the next docs request tries the import again.
   let docs: Promise<OpenApiDocuments> | undefined
   const openApiDocuments = () =>
-    (docs ??= import('./openapi/handler.js').then((m) =>
-      m.createOpenApiDocuments({
-        registry,
-        prefix,
-        name: cmsName,
-        rateLimited: listRateLimit !== undefined,
-        routes: app.routes,
-      })
-    ))
+    (docs ??= import('./openapi/handler.js')
+      .then((m) =>
+        m.createOpenApiDocuments({
+          registry,
+          prefix,
+          name: cmsName,
+          rateLimited: listRateLimit !== undefined,
+          routes: app.routes,
+        })
+      )
+      .catch((err: unknown) => {
+        docs = undefined
+        throw err
+      }))
 
   app.get(publicPaths.openapi(), async (c) => c.json((await openApiDocuments()).publicDocument()))
   // Admin document — auth covered by the blanket use() above. It lists only
   // the routes the caller's role may call; a role the registry does not know
   // is refused the way createPermissionMiddleware refuses it.
   app.get('/admin/api/openapi.json', async (c) => {
-    const user = (c as unknown as { get(k: 'user'): { role: string } }).get('user')
-    const role = rolesRegistry[user.role]
+    const user = (c as unknown as { get(k: 'user'): AuthUser | undefined }).get('user')
+    const role = user ? rolesRegistry[user.role] : undefined
     if (!role) {
       return c.json({ ok: false, error: { code: 'INSUFFICIENT_PERMISSION', message: 'Insufficient permission' } }, 403)
     }

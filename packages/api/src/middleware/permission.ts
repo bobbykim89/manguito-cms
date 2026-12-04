@@ -2,7 +2,7 @@ import type { MiddlewareHandler } from 'hono'
 import type { Permission } from '@bobbykim/manguito-cms-core'
 import type { RolesRegistry } from '../auth/registry.js'
 
-type AuthUser = { role: string }
+export type AuthUser = { role: string }
 
 const GATE = Symbol('manguito.permissionGate')
 
