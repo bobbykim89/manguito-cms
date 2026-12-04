@@ -3,6 +3,7 @@ import type { Context, Hono } from 'hono'
 import type { MediaRepository, StorageAdapter } from '@bobbykim/manguito-cms-core'
 import { sign, verify } from 'hono/jwt'
 import type { createPermissionMiddleware } from '../../middleware/permission.js'
+import { parsePagination } from '../query-params.js'
 
 // ─── Accepted MIME types ──────────────────────────────────────────────────────
 
@@ -495,18 +496,9 @@ export function registerAdminMediaRoutes(
 
   // GET /admin/api/media
   app.get('/admin/api/media', requirePermission('media:read'), async (c) => {
-    const pageStr = c.req.query('page')
-    const perPageStr = c.req.query('per_page')
-    const page = pageStr !== undefined ? Number(pageStr) : 1
-    const per_page = perPageStr !== undefined ? Number(perPageStr) : 10
+    const pagination = parsePagination(c.req.query('page'), c.req.query('per_page'))
 
-    if (
-      !Number.isInteger(page) ||
-      page < 1 ||
-      !Number.isInteger(per_page) ||
-      per_page < 1 ||
-      per_page > 100
-    ) {
+    if (!pagination.ok) {
       return c.json(
         {
           ok: false,
@@ -534,7 +526,10 @@ export function registerAdminMediaRoutes(
     const orphaned =
       orphanedParam === 'true' ? true : orphanedParam === 'false' ? false : undefined
 
-    const opts: Parameters<typeof mediaRepo.findMany>[0] = { page, per_page }
+    const opts: Parameters<typeof mediaRepo.findMany>[0] = {
+      page: pagination.page,
+      per_page: pagination.per_page,
+    }
     if (typeParam !== undefined) opts.type = typeParam as 'image' | 'video' | 'file'
     if (orphaned !== undefined) opts.orphaned = orphaned
 
