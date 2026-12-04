@@ -13,7 +13,14 @@ import {
   writeBodySchema,
   type ResponseShape,
 } from '../field-schemas'
-import { ISO_TIMESTAMP, checkFieldValues } from '../../field-values'
+import {
+  DECIMAL_LIMIT,
+  INTEGER_MAX,
+  INTEGER_MIN,
+  ISO_TIMESTAMP,
+  VARCHAR_DEFAULT_LIMIT,
+  checkFieldValues,
+} from '../../field-values'
 import { buildPublicDocument } from '../public-document'
 import { ownKeysOnly } from './own-keys'
 import { makeOpenApiFixture, makeTombstoneFixture } from './openapi.fixture'
@@ -435,6 +442,59 @@ describe('the API\'s value rules (field-values.ts)', () => {
       expect(checkFieldValues(type.fields, { starts_on: value }, registry), value).not.toEqual([])
     }
     expect(bodyProperties(type, registry)['starts_on']).toMatchObject({ type: 'string', pattern: ISO_TIMESTAMP.source })
+  })
+
+  describe('column bounds on a body', () => {
+    const { registry, type } = onlyTypeRegistry('content--oafv_bounds', [
+      { name: 'note', label: 'Note', type: 'text/plain', required: false },
+      { name: 'code', label: 'Code', type: 'text/plain', required: false, limit: 40 },
+      { name: 'count', label: 'Count', type: 'integer', required: false },
+      { name: 'rank', label: 'Rank', type: 'integer', required: false, min: 1 },
+      { name: 'price', label: 'Price', type: 'float', required: false },
+      { name: 'ratio', label: 'Ratio', type: 'float', required: false, min: 0, max: 1 },
+    ])
+    const body = bodyFields(type, registry)
+    const props = bodyProperties(type, registry)
+    // The API's verdict on one value, for parity with the document.
+    const apiAccepts = (name: string, value: unknown) => checkFieldValues(type.fields, { [name]: value }, registry).length === 0
+
+    it('caps a text field without a limit at the default varchar length', () => {
+      // MUTATION: apply only `validation.limit`. A text field without one then
+      // documents no maxLength, though the API refuses more than 255 characters.
+      expect(props['note']).toMatchObject({ maxLength: VARCHAR_DEFAULT_LIMIT })
+      expect(props['code']).toMatchObject({ maxLength: 40 })
+      for (const [value, ok] of [['x'.repeat(VARCHAR_DEFAULT_LIMIT), true], ['x'.repeat(VARCHAR_DEFAULT_LIMIT + 1), false]] as const) {
+        expect(accepts(body['note']!, value)).toBe(ok)
+        expect(apiAccepts('note', value)).toBe(ok)
+      }
+    })
+
+    it("bounds an integer by its column, and by a declared min within it", () => {
+      // MUTATION: apply only `validation.min` and `validation.max`. An integer
+      // then documents no bounds, though Postgres's integer column has them.
+      expect(props['count']).toMatchObject({ type: 'integer', minimum: INTEGER_MIN, maximum: INTEGER_MAX })
+      expect(props['rank']).toMatchObject({ minimum: 1, maximum: INTEGER_MAX })
+      for (const [value, ok] of [[INTEGER_MIN, true], [INTEGER_MAX, true], [INTEGER_MIN - 1, false], [INTEGER_MAX + 1, false]] as const) {
+        expect(accepts(body['count']!, value), String(value)).toBe(ok)
+        expect(apiAccepts('count', value), String(value)).toBe(ok)
+      }
+    })
+
+    it('keeps a float under the decimal column limit, and a declared range inclusive', () => {
+      // MUTATION: stack .gt/.lt(DECIMAL_LIMIT) with a declared .min/.max. The
+      // document then marks the declared bounds exclusive (minimum 0,
+      // exclusiveMinimum true), refusing the 0 and 1 the API takes.
+      expect(props['price']).toMatchObject({
+        minimum: -DECIMAL_LIMIT, exclusiveMinimum: true, maximum: DECIMAL_LIMIT, exclusiveMaximum: true,
+      })
+      expect(props['ratio']).toMatchObject({ minimum: 0, maximum: 1 })
+      expect(props['ratio']).not.toHaveProperty('exclusiveMinimum')
+      expect(props['ratio']).not.toHaveProperty('exclusiveMaximum')
+      for (const [value, ok] of [[DECIMAL_LIMIT - 0.5, true], [-(DECIMAL_LIMIT - 0.5), true], [DECIMAL_LIMIT, false], [-DECIMAL_LIMIT, false]] as const) {
+        expect(accepts(body['price']!, value), String(value)).toBe(ok)
+        expect(apiAccepts('price', value), String(value)).toBe(ok)
+      }
+    })
   })
 })
 

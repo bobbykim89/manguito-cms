@@ -11,12 +11,13 @@ import { isPlainObject, paragraphItemsIn, paragraphTypeOf, type RelationInputErr
 // absent from the body is not checked. Reference and media ids are checked by
 // relation-input.ts.
 
-// Column bounds, as db codegen declares them.
-const VARCHAR_DEFAULT_LIMIT = 255
-const INTEGER_MIN = -2147483648
-const INTEGER_MAX = 2147483647
+// Column bounds, as db codegen declares them. The OpenAPI documents state
+// them on a request body.
+export const VARCHAR_DEFAULT_LIMIT = 255
+export const INTEGER_MIN = -2147483648
+export const INTEGER_MAX = 2147483647
 // decimal(10, 4): at most six digits before the point.
-const DECIMAL_LIMIT = 1_000_000
+export const DECIMAL_LIMIT = 1_000_000
 // An ISO date, optionally with a time and a zone. Its parts are checked as a
 // real calendar date below: Date.parse accepts 2026-02-30, Postgres does not.
 // The OpenAPI documents describe a body date with it too.

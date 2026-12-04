@@ -37,7 +37,15 @@ import type {
   SchemaRegistry,
   SystemField,
 } from '@bobbykim/manguito-cms-core'
-import { ISO_TIMESTAMP, isRealDate, patternOf } from '../field-values.js'
+import {
+  DECIMAL_LIMIT,
+  INTEGER_MAX,
+  INTEGER_MIN,
+  ISO_TIMESTAMP,
+  VARCHAR_DEFAULT_LIMIT,
+  isRealDate,
+  patternOf,
+} from '../field-values.js'
 import { paragraphTypeOf } from '../relation-input.js'
 import { VALID_MEDIA_TYPES } from '../routes/media.js'
 
@@ -108,8 +116,11 @@ function scalarSchema(field: ParsedField, surface: Surface): z.ZodType {
   const { validation } = field
   switch (field.field_type) {
     case 'text/plain': {
+      // A body is held to the column, as the API checks: the declared limit,
+      // or the default varchar length.
+      const limit = validation.limit ?? (surface === 'body' ? VARCHAR_DEFAULT_LIMIT : undefined)
       let s = z.string()
-      if (validation.limit !== undefined) s = s.max(validation.limit)
+      if (limit !== undefined) s = s.max(limit)
       // A pattern that does not compile is left off, as the API skips it.
       const pattern = validation.pattern === undefined ? null : patternOf(validation.pattern)
       if (pattern) s = s.regex(pattern)
@@ -117,12 +128,23 @@ function scalarSchema(field: ParsedField, surface: Surface): z.ZodType {
     }
     case 'text/rich':
       return z.string()
-    case 'integer':
-    case 'float': {
-      if (field.field_type === 'float' && surface !== 'body') return decimal()
-      let s = field.field_type === 'integer' ? z.number().int() : z.number()
+    case 'integer': {
+      // A body is held to the integer column too; the tighter bound wins.
+      let s = z.number().int()
+      if (surface === 'body') s = s.min(INTEGER_MIN).max(INTEGER_MAX)
       if (validation.min !== undefined) s = s.min(validation.min)
       if (validation.max !== undefined) s = s.max(validation.max)
+      return s
+    }
+    case 'float': {
+      if (surface !== 'body') return decimal()
+      // Less than DECIMAL_LIMIT in size, as the API checks. A declared bound
+      // inside that range replaces it on its side: OpenAPI 3.0 cannot state an
+      // exclusive and an inclusive bound on one side.
+      let s = z.number()
+      const { min, max } = validation
+      s = min !== undefined && min > -DECIMAL_LIMIT ? s.min(min) : s.gt(-DECIMAL_LIMIT)
+      s = max !== undefined && max < DECIMAL_LIMIT ? s.max(max) : s.lt(DECIMAL_LIMIT)
       return s
     }
     case 'boolean':
