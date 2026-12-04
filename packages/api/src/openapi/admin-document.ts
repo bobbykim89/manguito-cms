@@ -246,6 +246,14 @@ function taxonomyRoutes(type: ParsedTaxonomyType, registry: SchemaRegistry): Adm
 
 const altBody = z.object({ alt: z.string().optional() })
 
+// The confirm body (routes/admin/media.ts): optional, since an image needs
+// nothing, but a video or file confirm without a non-blank alt answers 422.
+const confirmBody = z.object({
+  alt: z.string().optional().openapi({
+    description: 'Alt text. Required for a video or file upload, optional for an image. Blank counts as missing.',
+  }),
+})
+
 // The presigned-url response (routes/admin/media.ts): `method` and `fields`
 // only for storages that take a multipart POST.
 const presignedUpload = z
@@ -315,7 +323,11 @@ function mediaRoutes(): AdminRoute[] {
         params: z.object({
           id: z.string().openapi({ description: 'The media_id the presigned-url route returned.' }),
         }),
-        body: jsonBody(altBody, false),
+        body: jsonBody(
+          confirmBody,
+          false,
+          'Optional, but alt is required when the presigned upload was a video or file (422 VALIDATION_ERROR otherwise).'
+        ),
       },
       ok: success(itemEnvelope(media), 201),
       errors: { ...UPLOAD_ERRORS, 410: ['PRESIGNED_URL_EXPIRED'] },

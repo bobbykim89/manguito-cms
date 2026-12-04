@@ -259,6 +259,23 @@ describe('buildAdminDocument: what each route documents', () => {
     expect(description).toContain('Later saves may send any subset')
   })
 
+  it('says the presigned confirm needs alt for a video or file upload, and lists its 422', () => {
+    // MUTATION: give the confirm route the shared optional alt body with no
+    // description. The body then reads as optional everywhere, though the
+    // handler refuses a video or file confirm without alt (422).
+    const doc = build(role('admin'))
+    const confirm = op(doc, 'post', '/admin/api/media/confirm/{id}')!
+    expect(confirm.requestBody!.required).toBe(false)
+    expect(confirm.requestBody!.description).toContain('required when the presigned upload was a video or file')
+    const alt = confirm.requestBody!.content['application/json']!.schema.properties!['alt']!
+    expect(alt['description']).toContain('Required for a video or file upload')
+    expect(codes(confirm, '422')).toEqual(['VALIDATION_ERROR'])
+    // The alt edit route keeps its own, unconditional body.
+    const patch = op(doc, 'patch', '/admin/api/media/{id}')!.requestBody!
+    expect(patch.description).toBeUndefined()
+    expect(patch.content['application/json']!.schema.properties!['alt']).not.toHaveProperty('description')
+  })
+
   it('documents the cookie security scheme for the whole document', () => {
     // MUTATION: leave the document-level `security` out.
     const doc = build(role('admin'))
