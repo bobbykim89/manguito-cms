@@ -37,6 +37,7 @@ import type {
   SchemaRegistry,
   SystemField,
 } from '@bobbykim/manguito-cms-core'
+import { patternOf } from '../field-values.js'
 import { paragraphTypeOf } from '../relation-input.js'
 import { VALID_MEDIA_TYPES } from '../routes/media.js'
 
@@ -101,7 +102,9 @@ function scalarSchema(field: ParsedField, surface: Surface): z.ZodType {
     case 'text/plain': {
       let s = z.string()
       if (validation.limit !== undefined) s = s.max(validation.limit)
-      if (validation.pattern !== undefined) s = s.regex(new RegExp(validation.pattern))
+      // A pattern that does not compile is left off, as the API skips it.
+      const pattern = validation.pattern === undefined ? null : patternOf(validation.pattern)
+      if (pattern) s = s.regex(pattern)
       return s
     }
     case 'text/rich':

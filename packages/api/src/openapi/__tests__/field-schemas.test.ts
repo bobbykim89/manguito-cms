@@ -13,6 +13,7 @@ import {
   writeBodySchema,
   type ResponseShape,
 } from '../field-schemas'
+import { buildPublicDocument } from '../public-document'
 import { ownKeysOnly } from './own-keys'
 import { makeOpenApiFixture, makeTombstoneFixture } from './openapi.fixture'
 
@@ -376,6 +377,27 @@ describe('what the API really serves', () => {
       `${ofx.names.card}.input`,
       'MediaItem',
     ]))
+  })
+})
+
+// What a body may hold is decided by field-values.ts, which every admin write
+// runs. The documents describe the same rule rather than a copy of it.
+describe('the API\'s value rules (field-values.ts)', () => {
+  it('builds both surfaces when a declared pattern does not compile, and leaves it off', () => {
+    // MUTATION: compile `validation.pattern` with `new RegExp` and no guard.
+    // The parser never checks the pattern, so building the document throws a
+    // SyntaxError, and both openapi.json routes answer 500.
+    const { registry, type } = onlyTypeRegistry('content--oafv_code', [
+      { name: 'code', label: 'Code', type: 'text/plain', required: false, pattern: '(abc' },
+      { name: 'sku', label: 'SKU', type: 'text/plain', required: false, pattern: '^[A-Z]+$' },
+    ])
+    const doc = buildPublicDocument({ registry, prefix: '/api', name: 'T', rateLimited: false })
+    const item = doc.components?.schemas?.['content--oafv_code.public-item'] as { properties: Record<string, Record<string, unknown>> }
+    expect(item.properties['code']).not.toHaveProperty('pattern')
+    expect(item.properties['sku']).toHaveProperty('pattern', '^[A-Z]+$')
+    const create = writeBodySchema(type, registry, 'create')
+    expect(accepts(create, { slug: 's', code: '(abc' })).toBe(true)
+    expect(accepts(create, { slug: 's', sku: 'abc' })).toBe(false)
   })
 })
 

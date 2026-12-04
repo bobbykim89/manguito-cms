@@ -56,8 +56,9 @@ export function emptyValuesToNull(
 
 // A declared pattern, compiled once. An invalid one (the parser does not
 // check that it compiles) is skipped, as it was before the API checked it.
+// The OpenAPI documents compile it here too, so they skip the same patterns.
 const compiled = new Map<string, RegExp | null>()
-function patternOf(source: string): RegExp | null {
+export function patternOf(source: string): RegExp | null {
   if (!compiled.has(source)) {
     let re: RegExp | null
     try {
