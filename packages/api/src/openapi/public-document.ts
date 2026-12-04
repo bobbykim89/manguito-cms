@@ -43,14 +43,22 @@ function errorResponse(description: string, codes: Codes) {
   return { description, content: json(errorEnvelope(codes)) }
 }
 
+const ERROR_DESCRIPTIONS = {
+  400: 'Invalid query parameters',
+  404: 'Not found',
+  422: 'Validation error',
+  429: 'Too many requests',
+} as const
+type ErrorStatus = Exclude<keyof typeof ERROR_DESCRIPTIONS, 429>
+
 // A route's responses: 200, then its error codes by status. A list route
 // carrying the rate limiter adds its 429.
-function responses(ok: z.ZodType, errors: Record<number, Codes>, rateLimited = false): Responses {
+function responses(ok: z.ZodType, errors: Partial<Record<ErrorStatus, Codes>>, rateLimited = false): Responses {
   const out: Responses = { 200: { description: 'OK', content: json(ok) } }
-  for (const [status, codes] of Object.entries(errors)) {
-    out[status] = errorResponse(status === '404' ? 'Not found' : 'Invalid request', codes)
+  for (const [status, codes] of Object.entries(errors) as Array<[`${ErrorStatus}`, Codes]>) {
+    out[status] = errorResponse(ERROR_DESCRIPTIONS[Number(status) as ErrorStatus], codes)
   }
-  if (rateLimited) out[429] = errorResponse('Too many requests', ['RATE_LIMITED'])
+  if (rateLimited) out[429] = errorResponse(ERROR_DESCRIPTIONS[429], ['RATE_LIMITED'])
   return out
 }
 
@@ -99,7 +107,7 @@ function includeParam(type: ParsedContentType) {
 }
 
 const slugParams = z.object({ slug: z.string() })
-const idParams = z.object({ id: z.string().openapi({ description: 'A UUID' }) })
+const idParams = z.object({ id: z.uuid() })
 
 // ─── Document ─────────────────────────────────────────────────────────────────
 

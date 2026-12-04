@@ -75,6 +75,14 @@ describe('buildPublicDocument', () => {
     expect(names(mediaList)).toEqual(['page', 'per_page', 'type'])
   })
 
+  it('types item ids as UUIDs and slugs as strings', () => {
+    // MUTATION: document `id` as a plain string. Ids are uuid columns.
+    const param = (path: string, name: string) => getOf(doc, path).parameters!.find((p) => p.name === name)!.schema
+    expect(param(`${taxonomyList}/{id}`, 'id')).toMatchObject({ type: 'string', format: 'uuid' })
+    expect(param('/api/media/{id}', 'id')).toMatchObject({ type: 'string', format: 'uuid' })
+    expect(param(`${contentList}/{slug}`, 'slug')).toEqual({ type: 'string' })
+  })
+
   it('documents only GET operations', () => {
     // MUTATION: copy an admin write route (a POST on the post's collection)
     // into the public document.
@@ -83,20 +91,59 @@ describe('buildPublicDocument', () => {
     }
   })
 
-  it("lists a content list's 400 codes, and a 429 only when rate limiting is on", () => {
-    // MUTATION: always add the 429. The rateLimited: false document then has one.
-    const list = getOf(doc, contentList)
-    expect(errorCodes(list, '400')).toEqual(
-      expect.arrayContaining(['INVALID_PAGINATION', 'INVALID_SORT_FIELD', 'INVALID_FILTER_FIELD', 'INVALID_INCLUDE_FIELD'])
-    )
-    expect(list.responses['429']).toBeUndefined()
+  // Every error response each route documents, exactly: the codes its handler
+  // returns, by status, plus the limiter's 429 on the routes that carry it.
+  const singleton = `/api/${fx.singletonBasePath}`
+  const LIMITED = ['/api/content', '/api/taxonomy', contentList, taxonomyList, mediaList]
+  const ERRORS: Record<string, Record<string, string[]>> = {
+    '/api/content': {},
+    '/api/taxonomy': {},
+    [contentList]: { 400: ['INVALID_PAGINATION', 'INVALID_SORT_FIELD', 'INVALID_FILTER_FIELD', 'INVALID_INCLUDE_FIELD'] },
+    [`${contentList}/{slug}`]: { 400: ['INVALID_INCLUDE_FIELD'], 404: ['SLUG_NOT_FOUND'] },
+    [singleton]: { 404: ['NOT_FOUND'] },
+    [taxonomyList]: { 400: ['INVALID_PAGINATION'] },
+    [`${taxonomyList}/{id}`]: { 404: ['NOT_FOUND'] },
+    [mediaList]: { 400: ['INVALID_PAGINATION'], 422: ['VALIDATION_ERROR'] },
+    '/api/media/{id}': { 404: ['NOT_FOUND'] },
+  }
+  const DESCRIPTIONS: Record<string, string> = {
+    400: 'Invalid query parameters',
+    404: 'Not found',
+    422: 'Validation error',
+    429: 'Too many requests',
+  }
 
+  // A route's error responses as { status: codes }.
+  function errorMap(op: Operation): Record<string, unknown> {
+    return Object.fromEntries(
+      Object.keys(op.responses)
+        .filter((status) => status !== '200')
+        .map((status) => [status, errorCodes(op, status)])
+    )
+  }
+
+  it.each([false, true])("lists each route's error codes exactly (rateLimited: %s)", (rateLimited) => {
+    // MUTATION: drop media's 422 VALIDATION_ERROR; or swap the content item's
+    // SLUG_NOT_FOUND for NOT_FOUND; or always add the 429 (the false case
+    // then has one); or rate limit the singleton (the true case then has one).
+    const built = buildPublicDocument({ ...input, rateLimited })
+    expect(Object.keys(ERRORS).sort()).toEqual(Object.keys(built.paths).sort())
+    for (const [path, errors] of Object.entries(ERRORS)) {
+      const expected = rateLimited && LIMITED.includes(path) ? { ...errors, 429: ['RATE_LIMITED'] } : errors
+      expect(errorMap(getOf(built, path)), path).toEqual(expected)
+    }
+  })
+
+  it('describes each error status by what it means', () => {
+    // MUTATION: label every non-404 error 'Invalid request'. The 422 and 429
+    // descriptions then fail.
     const limited = buildPublicDocument({ ...input, rateLimited: true })
-    expect(errorCodes(getOf(limited, contentList), '429')).toEqual(['RATE_LIMITED'])
-    expect(errorCodes(getOf(limited, mediaList), '429')).toEqual(['RATE_LIMITED'])
-    // The singleton and item routes are never rate limited.
-    expect(getOf(limited, `/api/${fx.singletonBasePath}`).responses['429']).toBeUndefined()
-    expect(getOf(limited, `${contentList}/{slug}`).responses['429']).toBeUndefined()
+    for (const path of Object.keys(ERRORS)) {
+      const responses = getOf(limited, path).responses as Record<string, { description: string }>
+      for (const [status, response] of Object.entries(responses)) {
+        if (status !== '200') expect(response.description, `${path} ${status}`).toBe(DESCRIPTIONS[status])
+      }
+    }
   })
 
   it('bounds per_page by the shared pagination limits', () => {

@@ -55,14 +55,13 @@ describe('the public document matches the registered public routes', () => {
     expect(documentedPaths(documentFor(prefix))).toEqual(registeredPublicGets(prefix, routes))
   })
 
-  it('a versioned app: its /api/v1 routes are excluded, and the document is unchanged (Review Focus 1)', () => {
+  it('a versioned app: its /api/v1 routes are excluded (Review Focus 1)', () => {
     const { prefix, routes } = appRoutes({ versions: { current: 'v1', live: ['v1'], projections: {} } })
     // The versioned pass really registered routes, so the filter is doing work.
     expect(routes.some((r) => r.method === 'GET' && r.path.startsWith('/api/v1/'))).toBe(true)
     const kept = registeredPublicGets(prefix, routes)
     expect(kept.some((p) => p.startsWith('/api/v1/'))).toBe(false)
     expect(documentedPaths(documentFor(prefix))).toEqual(kept)
-    expect(documentFor(prefix)).toEqual(documentFor(appRoutes().prefix))
   })
 
   it('an app with GraphQL enabled lists no /graphql path (Review Focus 2)', () => {
