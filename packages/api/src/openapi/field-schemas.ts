@@ -2,7 +2,8 @@
 // request bodies, and the response envelopes (spec docs/v2/openapi-docs.md §6).
 //
 // The scalar, nullability and cardinality rules are the ones the removed routes
-// codegen used, returned as Zod values instead of source text. Relation fields depend on the shape a route returns:
+// codegen used, returned as Zod values instead of source text. Relation fields
+// depend on the shape a route returns:
 //
 //   surface      media         paragraph              reference                    programmatic
 //   public       media object  id(s) | included rows  id(s) | included rows (*)  optional
@@ -36,6 +37,7 @@ import type {
   SchemaRegistry,
   SystemField,
 } from '@bobbykim/manguito-cms-core'
+import { paragraphTypeOf } from '../relation-input.js'
 import { VALID_MEDIA_TYPES } from '../routes/media.js'
 
 // admin-row is the stored row: the admin list returns it, and so do the admin
@@ -130,11 +132,6 @@ function scalarSchema(field: ParsedField, surface: Surface): z.ZodType {
 const isMany = (field: ParsedField) => relationCardinality(field) === 'many'
 const idForm = (many: boolean) => (many ? z.array(uuid()) : uuid())
 const listOf = (many: boolean, item: z.ZodType) => (many ? z.array(item) : item)
-
-function paragraphTypeOf(field: ParsedField, registry: SchemaRegistry): ParsedParagraphType | undefined {
-  const ui = field.ui_component
-  return ui.component === 'paragraph-embed' ? registry.paragraph_types[ui.ref] : undefined
-}
 
 function targetTypeOf(field: ParsedField, registry: SchemaRegistry): DocType | undefined {
   const ui = field.ui_component
