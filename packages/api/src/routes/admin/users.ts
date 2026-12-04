@@ -5,6 +5,7 @@ import type { DrizzlePostgresInstance } from '@bobbykim/manguito-cms-db'
 import { hashPassword, verifyPassword } from '../../auth/password.js'
 import type { createPermissionMiddleware } from '../../middleware/permission.js'
 import type { createHierarchyMiddleware } from '../../middleware/hierarchy.js'
+import { createAdminPaths } from '../../paths.js'
 
 // ─── Types ────────────────────────────────────────────────────────────────────
 
@@ -37,10 +38,12 @@ export function registerUserRoutes(
   requirePermission: ReturnType<typeof createPermissionMiddleware>,
   requireHierarchy: ReturnType<typeof createHierarchyMiddleware>,
 ): void {
+  const paths = createAdminPaths()
+
   // POST /admin/api/users/change-password
   // Registered first — exempt from mustChangePasswordCheck (enforced by path check in that middleware).
   // No requirePermission — available to any authenticated user.
-  app.post('/admin/api/users/change-password', async (c) => {
+  app.post(paths.changePassword(), async (c) => {
     const actingUser = getActingUser(c)
 
     let body: { current_password?: unknown; new_password?: unknown }
@@ -97,7 +100,7 @@ export function registerUserRoutes(
   })
 
   // GET /admin/api/users
-  app.get('/admin/api/users', requirePermission('users:read'), async (c) => {
+  app.get(paths.users(), requirePermission('users:read'), async (c) => {
     const result = await db.execute(
       sql`SELECT u.id, u.email, r.name AS role, u.must_change_password,
                  u.created_at, u.updated_at
@@ -110,8 +113,8 @@ export function registerUserRoutes(
   })
 
   // GET /admin/api/users/:id
-  app.get('/admin/api/users/:id', requirePermission('users:read'), async (c) => {
-    const id = c.req.param('id')
+  app.get(paths.userItem(), requirePermission('users:read'), async (c) => {
+    const id = c.req.param('id')!
 
     const result = await db.execute(
       sql`SELECT u.id, u.email, r.name AS role, u.must_change_password,
@@ -135,7 +138,7 @@ export function registerUserRoutes(
 
   // POST /admin/api/users
   app.post(
-    '/admin/api/users',
+    paths.users(),
     requirePermission('users:create'),
     requireHierarchy(),
     async (c) => {
@@ -230,11 +233,11 @@ export function registerUserRoutes(
 
   // PATCH /admin/api/users/:id
   app.patch(
-    '/admin/api/users/:id',
+    paths.userItem(),
     requirePermission('users:edit'),
     requireHierarchy(),
     async (c) => {
-      const id = c.req.param('id')
+      const id = c.req.param('id')!
       const actingUser = getActingUser(c)
 
       let body: { email?: unknown; role?: unknown }
@@ -340,11 +343,11 @@ export function registerUserRoutes(
 
   // DELETE /admin/api/users/:id
   app.delete(
-    '/admin/api/users/:id',
+    paths.userItem(),
     requirePermission('users:delete'),
     requireHierarchy(),
     async (c) => {
-      const id = c.req.param('id')
+      const id = c.req.param('id')!
       const actingUser = getActingUser(c)
 
       if (actingUser.id === id) {
@@ -377,11 +380,11 @@ export function registerUserRoutes(
 
   // POST /admin/api/users/:id/reset-password
   app.post(
-    '/admin/api/users/:id/reset-password',
+    paths.userResetPassword(),
     requirePermission('users:edit'),
     requireHierarchy(),
     async (c) => {
-      const id = c.req.param('id')
+      const id = c.req.param('id')!
       const actingUser = getActingUser(c)
 
       if (actingUser.id === id) {
