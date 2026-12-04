@@ -2,13 +2,8 @@
 // GET route the app registers, unversioned, built from the same path builders
 // the routes use. Each route lists exactly the query parameters and error
 // codes its handler reads and returns (routes/content.ts, routes/media.ts).
-//
-// The registry and generator come through OpenAPIHono, whose
-// getOpenAPIDocument runs zod-to-openapi's OpenApiGeneratorV3 over its
-// registry: `@hono/zod-openapi` does not re-export either class, and the
-// package it wraps is not a dependency of `api`.
 import { OpenAPIHono, z, type RouteConfig } from '@hono/zod-openapi'
-import type { ParsedContentType, ParsedTaxonomyType, SchemaRegistry } from '@bobbykim/manguito-cms-core'
+import type { ParsedContentType, ParsedTaxonomyType } from '@bobbykim/manguito-cms-core'
 import { createPublicPaths, createVersionedPaths } from '../paths.js'
 import { RELATION_FIELD_TYPES } from '../routes/query-params.js'
 import { VALID_MEDIA_TYPES } from '../routes/media.js'
@@ -21,26 +16,12 @@ import {
   listQueryParams,
   pagination,
   taxonomyIndexEntry,
+  toOpenApiPath,
   type Codes,
+  type DocumentInput,
+  type OpenApiDocument,
   type Responses,
 } from './document-parts.js'
-
-export type OpenApiDocument = ReturnType<OpenAPIHono['getOpenAPIDocument']>
-
-export type DocumentInput = {
-  registry: SchemaRegistry
-  /** Already normalized (normalizePrefix). */
-  prefix: string
-  name: string
-  /** Whether list routes carry the rate limiter, so may answer 429. */
-  rateLimited: boolean
-}
-
-// Hono's ':param' segments in OpenAPI's '{param}' form. Every documented path
-// goes through here.
-export function toOpenApiPath(honoPath: string): string {
-  return honoPath.replace(/:([A-Za-z0-9_]+)/g, '{$1}')
-}
 
 // ─── Responses ────────────────────────────────────────────────────────────────
 
@@ -66,10 +47,11 @@ function responses(ok: z.ZodType, errors: Partial<Record<ErrorStatus, Codes>>, r
 // ─── Parameters ───────────────────────────────────────────────────────────────
 
 // The content list's own query surface, as its handler builds it for the
-// unversioned pass: the shared list parameters, plus live relation fields to
-// include.
+// unversioned pass: the shared list parameters, with the live relation fields
+// to include after the pagination ones.
 function contentListQuery(type: ParsedContentType) {
-  return z.object({ ...listQueryParams(type), include: includeParam(type) })
+  const { page, per_page, ...sortAndFilter } = listQueryParams(type)
+  return z.object({ page, per_page, include: includeParam(type), ...sortAndFilter })
 }
 
 function includeParam(type: ParsedContentType) {

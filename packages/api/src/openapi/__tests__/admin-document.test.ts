@@ -5,7 +5,7 @@ import { getTestDb, testParsedSchema } from '@bobbykim/manguito-cms-test-utils'
 import { createCmsApp } from '../../app'
 import { createLocalAdapter } from '../../storage/adapters/local'
 import { ADMIN_EXCLUDED, buildAdminDocument } from '../admin-document'
-import type { DocumentInput, OpenApiDocument } from '../public-document'
+import type { DocumentInput, OpenApiDocument } from '../document-parts'
 import { makeOpenApiFixture } from './openapi.fixture'
 
 // The admin document (spec §5), built from the routes a real app registers:
@@ -32,7 +32,7 @@ type Schema = Record<string, unknown> & { $ref?: string; properties?: Record<str
 type Operation = {
   'x-permission'?: string
   parameters?: Array<{ name: string; in: string; schema?: Record<string, unknown> }>
-  requestBody?: { required?: boolean; content: Record<string, { schema: Schema }> }
+  requestBody?: { required?: boolean; description?: string; content: Record<string, { schema: Schema }> }
   responses: Record<string, { description: string; content?: Record<string, { schema: Schema }> }>
 }
 type PathItem = Record<string, Operation>
@@ -148,7 +148,8 @@ describe('buildAdminDocument: role filtering', () => {
 
 describe('buildAdminDocument: what each route documents', () => {
   const AUTH = ['TOKEN_EXPIRED', 'TOKEN_INVALID', 'UNAUTHORIZED']
-  const LIST_400 = ['INVALID_FILTER_FIELD', 'INVALID_PAGINATION', 'INVALID_SORT_FIELD']
+  // INVALID_INCLUDE_FIELD although include is undocumented (ruling R5).
+  const LIST_400 = ['INVALID_FILTER_FIELD', 'INVALID_INCLUDE_FIELD', 'INVALID_PAGINATION', 'INVALID_SORT_FIELD']
   const UPLOAD = { 413: ['FILE_TOO_LARGE'], 415: ['UNSUPPORTED_MIME_TYPE'], 422: ['VALIDATION_ERROR'], 502: ['STORAGE_ERROR'] }
   const open = { 401: AUTH, 403: ['PASSWORD_CHANGE_REQUIRED'] }
   const gated = (errors: Record<number, string[]> = {}) => ({
@@ -202,7 +203,8 @@ describe('buildAdminDocument: what each route documents', () => {
   it("lists each route's error codes exactly", () => {
     // MUTATION: drop SLUG_CONFLICT from the collection POST; or document
     // PASSWORD_CHANGE_REQUIRED on change-password; or leave INSUFFICIENT_PRIVILEGE
-    // off the hierarchy-checked routes.
+    // off the hierarchy-checked routes; or drop INVALID_INCLUDE_FIELD from the
+    // admin lists (R5).
     const doc = build(role('admin'))
     expect(Object.keys(ERRORS).sort()).toEqual(operations(doc))
     for (const [route, errors] of Object.entries(ERRORS)) {
@@ -234,6 +236,26 @@ describe('buildAdminDocument: what each route documents', () => {
     }
     expect(forbidden('get', '/admin/api/users')).not.toContain('INSUFFICIENT_PRIVILEGE')
     expect(forbidden('get', post)).toContain('requires `content:read`')
+  })
+
+  it("describes change-password's 401 as also covering a wrong current password", () => {
+    // MUTATION: give change-password the shared 401 text. INVALID_CREDENTIALS
+    // then reads as "Not authenticated".
+    const doc = build(role('admin'))
+    expect(op(doc, 'post', '/admin/api/users/change-password')!.responses['401']!.description).toBe(
+      'Not authenticated, or the current password is wrong (`INVALID_CREDENTIALS`)'
+    )
+    expect(op(doc, 'get', post)!.responses['401']!.description).toBe('Not authenticated')
+  })
+
+  it("says the singleton PUT's first save needs every required field", () => {
+    // MUTATION: drop the PUT body's description. A client then cannot tell
+    // why a partial first save is refused with 422.
+    const doc = build(role('admin'))
+    const description = op(doc, 'put', about)!.requestBody!.description
+    expect(description).toContain('first save creates the row')
+    expect(description).toContain('every required field')
+    expect(description).toContain('Later saves may send any subset')
   })
 
   it('documents the cookie security scheme for the whole document', () => {

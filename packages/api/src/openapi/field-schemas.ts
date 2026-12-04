@@ -78,13 +78,12 @@ const uuid = () => z.uuid()
 // Postgres's text form of `timestamp` (without time zone), which is what the
 // API serves for every timestamp column: the drivers hand it over unparsed.
 const PG_TIMESTAMP = /^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}(\.\d+)?$/
-export function timestamp() {
-  return z.string().regex(PG_TIMESTAMP).openapi({
+const timestamp = () =>
+  z.string().regex(PG_TIMESTAMP).openapi({
     description:
       'Postgres timestamp text without a time zone, as returned with the default ISO DateStyle: YYYY-MM-DD HH:MM:SS[.ffffff]',
     example: '2026-01-02 03:04:05.123456',
   })
-}
 
 // Postgres's text form of `numeric`, which a float field is stored as. The
 // driver returns numeric as a string, so the API serves `"4.5"`, not 4.5.

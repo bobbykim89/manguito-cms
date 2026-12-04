@@ -2,10 +2,11 @@ import { describe, it, expect, beforeAll, afterAll } from 'vitest'
 import { sql } from 'drizzle-orm'
 import { getTestDb, authenticatedRequest, seedRoleUsers } from '@bobbykim/manguito-cms-test-utils'
 import type { DrizzlePostgresInstance } from '@bobbykim/manguito-cms-db'
-import type { z } from '@hono/zod-openapi'
+import { z } from '@hono/zod-openapi'
 import { createCmsApp } from '../../app'
 import { createLocalAdapter } from '../../storage/adapters/local'
 import { itemEnvelope, listEnvelope, mediaItemSchema, typeResponseSchema, createdUserSchema, userSchema } from '../field-schemas'
+import { adminContentIndexEntry, adminTaxonomyIndexEntry } from '../document-parts'
 import {
   createOpenApiTables,
   dropOpenApiTables,
@@ -199,6 +200,19 @@ describe('admin responses match the admin shapes', () => {
         itemEnvelope(createdUserSchema())
       )
       const id = (created.data as Record<string, unknown>)['id'] as string
+      // The list: its envelope, then the created row as the documented User.
+      // The seeded role users' ids fail z.uuid(), so only this row is checked.
+      // MUTATION: leave must_change_password out of userSchema. The strict
+      // schema then rejects the listed row's key.
+      const list = await expectShape(
+        await authenticatedRequest(app, 'admin', 'GET', '/admin/api/users'),
+        200,
+        itemEnvelope(z.array(z.record(z.string(), z.unknown())))
+      )
+      const listed = (list.data as Array<Record<string, unknown>>).find((u) => u['id'] === id)
+      expect(listed).toBeDefined()
+      const issues = userSchema().safeParse(ownKeysOnly(listed)).error?.issues
+      expect(issues?.map((i) => `${i.path.join('.')}: ${i.message}`)).toBeUndefined()
       await expectShape(await authenticatedRequest(app, 'admin', 'GET', `/admin/api/users/${id}`), 200, itemEnvelope(userSchema()))
       await expectShape(
         await authenticatedRequest(app, 'admin', 'PATCH', `/admin/api/users/${id}`, { body: { email } }),
@@ -208,5 +222,14 @@ describe('admin responses match the admin shapes', () => {
     } finally {
       await db.execute(sql`DELETE FROM users WHERE email = ${email}`)
     }
+  })
+
+  it('the content and taxonomy index routes', async () => {
+    // MUTATION: leave count out of the admin index entries. The strict
+    // entries then reject the key every row carries.
+    const content = await expectShape(await authenticatedRequest(app, 'admin', 'GET', '/admin/api/content'), 200, itemEnvelope(z.array(adminContentIndexEntry)))
+    expect(content.data).toContainEqual(expect.objectContaining({ name: fx.names.post, only_one: false }))
+    const taxonomy = await expectShape(await authenticatedRequest(app, 'admin', 'GET', '/admin/api/taxonomy'), 200, itemEnvelope(z.array(adminTaxonomyIndexEntry)))
+    expect(taxonomy.data).toContainEqual(expect.objectContaining({ name: fx.names.tag }))
   })
 })

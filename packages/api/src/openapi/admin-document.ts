@@ -34,17 +34,19 @@ import {
   writeBodySchema,
 } from './field-schemas.js'
 import {
-  contentIndexEntry,
+  adminContentIndexEntry,
+  adminTaxonomyIndexEntry,
   errorResponse,
   idParams,
   json,
   listQueryParams,
   pagination,
-  taxonomyIndexEntry,
+  toOpenApiPath,
   type Codes,
+  type DocumentInput,
+  type OpenApiDocument,
   type Responses,
 } from './document-parts.js'
-import { toOpenApiPath, type DocumentInput, type OpenApiDocument } from './public-document.js'
 import { routeGates, routeKey, type RouteGate } from './route-gates.js'
 
 const paths = createAdminPaths()
@@ -80,6 +82,8 @@ type AdminRoute = {
   errors?: ErrorCodes
   /** Conditions the handler checks beyond the gate, for the 403 text. */
   forbidden?: readonly string[]
+  /** A route's own wording for an error status, where the shared one misleads. */
+  describe?: Partial<Record<Exclude<ErrorStatus, 403>, string>>
 }
 
 const PUBLISHING = 'publishing (`published: true`) also requires `content:edit`'
@@ -87,7 +91,9 @@ const FIRST_SAVE = 'the first save also requires `content:create`'
 const HIERARCHY =
   'the target user\'s role (on create, the role requested) must rank below yours, or the request is refused (`INSUFFICIENT_PRIVILEGE`)'
 
-const LIST_400 = ['INVALID_PAGINATION', 'INVALID_SORT_FIELD', 'INVALID_FILTER_FIELD']
+// INVALID_INCLUDE_FIELD too (ruling R5): the list parses `include`, so a
+// client that sends it gets this code, though the parameter is undocumented.
+const LIST_400 = ['INVALID_PAGINATION', 'INVALID_SORT_FIELD', 'INVALID_FILTER_FIELD', 'INVALID_INCLUDE_FIELD']
 const UPLOAD_ERRORS: ErrorCodes = {
   413: ['FILE_TOO_LARGE'],
   415: ['UNSUPPORTED_MIME_TYPE'],
@@ -99,13 +105,14 @@ function success(schema: z.ZodType, status: 200 | 201 = 200, description = statu
   return { [status]: { description, content: json(schema) } }
 }
 
-function jsonBody(schema: z.ZodType, required = true) {
-  return { required, content: json(schema) }
+function jsonBody(schema: z.ZodType, required = true, description?: string) {
+  return { required, ...(description !== undefined && { description }), content: json(schema) }
 }
 
 // The admin lists' query surface: the shared list parameters, the published
 // filter and free-text search. Not `include`: the admin repositories have no
-// relation map, so the list refuses every relation name (spec §5).
+// relation map, so the list refuses every relation name (spec §5); its 400
+// code is still listed (LIST_400).
 function adminListQuery(type: ParsedContentType | ParsedTaxonomyType) {
   return z.object({
     ...listQueryParams(type),
@@ -144,7 +151,15 @@ function contentRoutes(type: ParsedContentType, registry: SchemaRegistry): Admin
       },
       {
         method: 'put', path: collection, tag, summary: `Save the ${type.label}, creating it on the first save`,
-        request: { body: jsonBody(writeBodySchema(type, registry, 'update')) },
+        request: {
+          // The first save runs the create path (writeNewItem), which checks
+          // required fields; later saves run the update path, which does not.
+          body: jsonBody(
+            writeBodySchema(type, registry, 'update'),
+            true,
+            'The first save creates the row, so it must include every required field (422 VALIDATION_ERROR otherwise). Later saves may send any subset.'
+          ),
+        },
         ok: { ...success(itemEnvelope(row)), ...success(itemEnvelope(row), 201, 'Created by the first save') },
         errors: { 422: ['VALIDATION_ERROR', 'PUBLISH_VALIDATION_ERROR'] },
         forbidden: [PUBLISHING, FIRST_SAVE],
@@ -365,6 +380,7 @@ function userRoutes(): AdminRoute[] {
       request: { body: jsonBody(z.object({ current_password: z.string(), new_password: z.string() })) },
       ok: success(okEnvelope()),
       errors: { 401: ['INVALID_CREDENTIALS'], 422: ['VALIDATION_ERROR'] },
+      describe: { 401: 'Not authenticated, or the current password is wrong (`INVALID_CREDENTIALS`)' },
     },
   ]
 }
@@ -374,11 +390,11 @@ function adminRoutes(registry: SchemaRegistry): AdminRoute[] {
   const indexes: AdminRoute[] = [
     {
       method: 'get', path: paths.contentIndex(), tag: 'Index', summary: 'List the content types, with item counts',
-      ok: success(itemEnvelope(z.array(contentIndexEntry.extend({ count: z.number().int() })))),
+      ok: success(itemEnvelope(z.array(adminContentIndexEntry))),
     },
     {
       method: 'get', path: paths.taxonomyIndex(), tag: 'Index', summary: 'List the taxonomy types, with item counts',
-      ok: success(itemEnvelope(z.array(taxonomyIndexEntry.extend({ count: z.number().int() })))),
+      ok: success(itemEnvelope(z.array(adminTaxonomyIndexEntry))),
     },
   ]
   return [
@@ -446,7 +462,7 @@ function responses(route: AdminRoute, gate: RouteGate): Responses {
   for (const [status, codes] of Object.entries(routeErrors(route, gate)) as Array<[`${ErrorStatus}`, readonly string[]]>) {
     if (codes.length === 0) continue
     const key = Number(status) as ErrorStatus
-    const description = key === 403 ? forbiddenDescription(route, gate) : ERROR_DESCRIPTIONS[key]
+    const description = key === 403 ? forbiddenDescription(route, gate) : (route.describe?.[key] ?? ERROR_DESCRIPTIONS[key])
     out[status] = errorResponse(description, codes as Codes)
   }
   return out

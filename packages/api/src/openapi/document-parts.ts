@@ -1,11 +1,34 @@
-// The pieces the public and admin OpenAPI documents both build from: response
-// helpers, the shared query parameters, and the type index entries. Each
-// document keeps its own routes and error descriptions.
-import { z, type RouteConfig } from '@hono/zod-openapi'
-import type { ParsedContentType, ParsedTaxonomyType } from '@bobbykim/manguito-cms-core'
+// The pieces the public and admin OpenAPI documents both build from: the
+// document types, path conversion, response helpers, the shared query
+// parameters, and the type index entries. Each document keeps its own routes
+// and error descriptions.
+//
+// The registry and generator come through OpenAPIHono, whose
+// getOpenAPIDocument runs zod-to-openapi's OpenApiGeneratorV3 over its
+// registry: `@hono/zod-openapi` does not re-export either class, and the
+// package it wraps is not a dependency of `api`.
+import { z, type OpenAPIHono, type RouteConfig } from '@hono/zod-openapi'
+import type { ParsedContentType, ParsedTaxonomyType, SchemaRegistry } from '@bobbykim/manguito-cms-core'
 import { createFieldKeyMap } from '../field-keys.js'
 import { PAGINATION, SORTABLE_FIELDS } from '../routes/query-params.js'
 import { errorEnvelope } from './field-schemas.js'
+
+export type OpenApiDocument = ReturnType<OpenAPIHono['getOpenAPIDocument']>
+
+export type DocumentInput = {
+  registry: SchemaRegistry
+  /** Already normalized (normalizePrefix). */
+  prefix: string
+  name: string
+  /** Whether list routes carry the rate limiter, so may answer 429. */
+  rateLimited: boolean
+}
+
+// Hono's ':param' segments in OpenAPI's '{param}' form. Every documented path
+// goes through here.
+export function toOpenApiPath(honoPath: string): string {
+  return honoPath.replace(/:([A-Za-z0-9_]+)/g, '{$1}')
+}
 
 export type Codes = readonly [string, ...string[]]
 export type Responses = RouteConfig['responses']
@@ -59,3 +82,7 @@ export function listQueryParams(type: ParsedContentType | ParsedTaxonomyType) {
 
 export const contentIndexEntry = z.strictObject({ name: z.string(), label: z.string(), only_one: z.boolean() })
 export const taxonomyIndexEntry = z.strictObject({ name: z.string(), label: z.string() })
+
+// The admin index routes add each type's item count (routes/admin/schema.ts).
+export const adminContentIndexEntry = contentIndexEntry.extend({ count: z.number().int() })
+export const adminTaxonomyIndexEntry = taxonomyIndexEntry.extend({ count: z.number().int() })

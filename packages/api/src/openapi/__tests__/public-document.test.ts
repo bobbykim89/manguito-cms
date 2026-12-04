@@ -1,7 +1,8 @@
 import { describe, it, expect } from 'vitest'
 import { normalizePrefix } from '../../paths'
 import { PAGINATION } from '../../routes/query-params'
-import { buildPublicDocument, toOpenApiPath, type DocumentInput } from '../public-document'
+import { toOpenApiPath, type DocumentInput } from '../document-parts'
+import { buildPublicDocument } from '../public-document'
 import { makeOpenApiFixture } from './openapi.fixture'
 
 const fx = makeOpenApiFixture('oapd')
@@ -73,6 +74,13 @@ describe('buildPublicDocument', () => {
     expect(names(`/api/${fx.singletonBasePath}`)).toEqual([])
     expect(names(`${taxonomyList}/{id}`)).toEqual(['id'])
     expect(names(mediaList)).toEqual(['page', 'per_page', 'type'])
+  })
+
+  it("orders the content list's parameters as the handler documents them", () => {
+    // MUTATION: spread the shared list parameters before include. include
+    // then follows filter instead of per_page.
+    const order = (getOf(doc, contentList).parameters ?? []).map((p) => p.name)
+    expect(order).toEqual(['page', 'per_page', 'include', 'sort_by', 'sort_order', 'filter'])
   })
 
   it('types item ids as UUIDs and slugs as strings', () => {
