@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto'
 import { describe, it, expect } from 'vitest'
-import { OpenAPIHono, createRoute } from '@hono/zod-openapi'
+import { OpenAPIHono, createRoute, type z } from '@hono/zod-openapi'
 import { buildSchemaRegistry } from '@bobbykim/manguito-cms-core'
 import type { ParsedContentType, ParsedTaxonomyType, SchemaRegistry } from '@bobbykim/manguito-cms-core'
 import { makeCardinalityFixture, parseOrThrow } from '../../__tests__/relation-cardinality.fixture'
@@ -13,6 +13,7 @@ import {
   writeBodySchema,
   type ResponseShape,
 } from '../field-schemas'
+import { ISO_TIMESTAMP, checkFieldValues } from '../../field-values'
 import { buildPublicDocument } from '../public-document'
 import { ownKeysOnly } from './own-keys'
 import { makeOpenApiFixture, makeTombstoneFixture } from './openapi.fixture'
@@ -383,6 +384,23 @@ describe('what the API really serves', () => {
 // What a body may hold is decided by field-values.ts, which every admin write
 // runs. The documents describe the same rule rather than a copy of it.
 describe('the API\'s value rules (field-values.ts)', () => {
+  // A type's create body schema, by field name. The fields come from the
+  // registry, so the static shape names only published and slug.
+  const bodyFields = (type: ParsedContentType, registry: SchemaRegistry) =>
+    writeBodySchema(type, registry, 'create').shape as Record<string, z.ZodType>
+
+  // A type's create body as the document renders it: its properties.
+  function bodyProperties(type: ParsedContentType, registry: SchemaRegistry): Record<string, Record<string, unknown>> {
+    const app = new OpenAPIHono()
+    app.openAPIRegistry.registerPath({
+      method: 'post', path: '/x',
+      request: { body: { content: { 'application/json': { schema: writeBodySchema(type, registry, 'create') } } } },
+      responses: { 200: { description: 'ok' } },
+    })
+    const schemas = app.getOpenAPIDocument({ openapi: '3.0.3', info: { title: 't', version: '1' } }).components?.schemas ?? {}
+    return (schemas[`${type.name}.create`] as { properties: Record<string, Record<string, unknown>> }).properties
+  }
+
   it('builds both surfaces when a declared pattern does not compile, and leaves it off', () => {
     // MUTATION: compile `validation.pattern` with `new RegExp` and no guard.
     // The parser never checks the pattern, so building the document throws a
@@ -398,6 +416,25 @@ describe('the API\'s value rules (field-values.ts)', () => {
     const create = writeBodySchema(type, registry, 'create')
     expect(accepts(create, { slug: 's', code: '(abc' })).toBe(true)
     expect(accepts(create, { slug: 's', sku: 'abc' })).toBe(false)
+  })
+
+  it('takes every date form the API accepts in a body, and refuses what it refuses', () => {
+    // MUTATION: document a body date as z.iso.datetime(), which takes only a
+    // full timestamp ending in Z. The API (ISO_TIMESTAMP and isRealDate) also
+    // takes a bare date, no seconds, a space separator and an offset.
+    const { registry, type } = onlyTypeRegistry('content--oafv_event', [
+      { name: 'starts_on', label: 'Starts on', type: 'date', required: false },
+    ])
+    const date = bodyFields(type, registry)['starts_on']!
+    for (const value of ['2026-10-11', '2026-10-11T09:30', '2026-10-11 09:30:00', '2026-10-11T09:30:00+02:00', '2026-10-11T09:30:00.123Z']) {
+      expect(accepts(date, value), value).toBe(true)
+      expect(checkFieldValues(type.fields, { starts_on: value }, registry), value).toEqual([])
+    }
+    for (const value of ['not-a-date', '2026-02-30', '2026-10-11T24:00']) {
+      expect(accepts(date, value), value).toBe(false)
+      expect(checkFieldValues(type.fields, { starts_on: value }, registry), value).not.toEqual([])
+    }
+    expect(bodyProperties(type, registry)['starts_on']).toMatchObject({ type: 'string', pattern: ISO_TIMESTAMP.source })
   })
 })
 

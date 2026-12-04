@@ -37,7 +37,7 @@ import type {
   SchemaRegistry,
   SystemField,
 } from '@bobbykim/manguito-cms-core'
-import { patternOf } from '../field-values.js'
+import { ISO_TIMESTAMP, isRealDate, patternOf } from '../field-values.js'
 import { paragraphTypeOf } from '../relation-input.js'
 import { VALID_MEDIA_TYPES } from '../routes/media.js'
 
@@ -87,6 +87,14 @@ const timestamp = () =>
     example: '2026-01-02 03:04:05.123456',
   })
 
+// A date as a body may send it: the rule the API checks (field-values.ts).
+const isoDate = () =>
+  z.string().regex(ISO_TIMESTAMP).refine(isRealDate).openapi({
+    description:
+      'An ISO 8601 date, optionally with a time (after T or a space) and a zone (Z or an offset). It must name a real calendar date and time.',
+    example: '2026-10-11T09:30:00Z',
+  })
+
 // Postgres's text form of `numeric`, which a float field is stored as. The
 // driver returns numeric as a string, so the API serves `"4.5"`, not 4.5.
 const PG_NUMERIC = /^-?\d+(\.\d+)?$/
@@ -120,7 +128,7 @@ function scalarSchema(field: ParsedField, surface: Surface): z.ZodType {
     case 'boolean':
       return z.boolean()
     case 'date':
-      return surface === 'body' ? z.iso.datetime() : timestamp()
+      return surface === 'body' ? isoDate() : timestamp()
     case 'enum': {
       const values = validation.allowed_values ?? []
       return values.length === 0 ? z.string() : z.enum(values as [string, ...string[]])

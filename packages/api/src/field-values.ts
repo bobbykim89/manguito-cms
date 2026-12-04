@@ -19,7 +19,8 @@ const INTEGER_MAX = 2147483647
 const DECIMAL_LIMIT = 1_000_000
 // An ISO date, optionally with a time and a zone. Its parts are checked as a
 // real calendar date below: Date.parse accepts 2026-02-30, Postgres does not.
-const ISO_TIMESTAMP =
+// The OpenAPI documents describe a body date with it too.
+export const ISO_TIMESTAMP =
   /^(\d{4})-(\d{2})-(\d{2})(?:[T ](\d{2}):(\d{2})(?::(\d{2})(?:\.\d+)?)?(?:Z|[+-]\d{2}:?\d{2})?)?$/
 // How Postgres returns a numeric column: a decimal string, such as "9.9900".
 const DECIMAL_STRING = /^-?\d+(?:\.\d+)?$/
@@ -74,7 +75,7 @@ export function patternOf(source: string): RegExp | null {
 // Whether an ISO date string names a real moment Postgres can store: a month
 // and day that exist (no 2026-02-30), a year from 1, hours, minutes and
 // seconds in range.
-function isRealDate(value: string): boolean {
+export function isRealDate(value: string): boolean {
   const m = ISO_TIMESTAMP.exec(value)
   if (!m) return false
   const [y, mo, d, h = 0, mi = 0, sec = 0] = m.slice(1).map((part) => (part === undefined ? undefined : Number(part)))
