@@ -300,6 +300,9 @@ describe('what the API really serves', () => {
       expect(Object.keys(typeResponseSchema(oTag, or, shape).shape), shape).not.toContain('base_path_id')
     }
     // A singleton still takes no slug: the API sets it.
+    // MUTATION: make hasSlug always false. The collection's body then loses
+    // its required slug.
+    expect(hasSlug(oPost)).toBe(true)
     expect(hasSlug(oAbout)).toBe(false)
     expect(Object.keys(writeBodySchema(oAbout, or, 'create').shape)).not.toContain('slug')
   })

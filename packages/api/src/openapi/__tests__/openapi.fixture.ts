@@ -1,6 +1,11 @@
 import { sql } from 'drizzle-orm'
 import { buildSchemaRegistry } from '@bobbykim/manguito-cms-core'
-import type { ProgrammaticFieldDefinition, SchemaRegistry } from '@bobbykim/manguito-cms-core'
+import type {
+  JunctionTable,
+  ParsedField,
+  ProgrammaticFieldDefinition,
+  SchemaRegistry,
+} from '@bobbykim/manguito-cms-core'
 import type { DrizzlePostgresInstance } from '@bobbykim/manguito-cms-db'
 import { testParsedSchema } from '@bobbykim/manguito-cms-test-utils'
 import { createMediaRepository } from '../../repositories/media'
@@ -202,16 +207,25 @@ async function basePathId(db: DrizzlePostgresInstance, path: string): Promise<st
   return (res.rows[0] as { id: string }).id
 }
 
-async function link(
+// Links `left` to each of `rights` through the named many-to-many field's own
+// link table, writing positions only when that table keeps them.
+async function linkRows(
   db: DrizzlePostgresInstance,
-  owner: { db: { junction_tables: Array<{ table_name: string; left_column: string; right_column: string }> } },
+  owner: { fields: ParsedField[] },
+  field: string,
   left: string,
   rights: string[]
 ): Promise<void> {
-  const j = owner.db.junction_tables[0]!
+  const j: JunctionTable | undefined = owner.fields.find((f) => f.name === field)?.db_column?.junction
+  if (!j) throw new Error(`fixture: '${field}' is not a many-to-many field`)
+  const table = sql.raw(`"${j.table_name}"`)
+  const l = sql.raw(`"${j.left_column}"`)
+  const r = sql.raw(`"${j.right_column}"`)
   for (const [order, right] of rights.entries()) {
     await db.execute(
-      sql`INSERT INTO ${sql.raw(`"${j.table_name}"`)} (${sql.raw(`"${j.left_column}"`)}, ${sql.raw(`"${j.right_column}"`)}, "order") VALUES (${left}, ${right}, ${order})`
+      j.order_column
+        ? sql`INSERT INTO ${table} (${l}, ${r}, "order") VALUES (${left}, ${right}, ${order})`
+        : sql`INSERT INTO ${table} (${l}, ${r}) VALUES (${left}, ${right})`
     )
   }
 }
@@ -237,8 +251,8 @@ export async function seedOpenApiRows(db: DrizzlePostgresInstance, fx: OpenApiFi
   await paragraph(t.link, [tagA, t.tag, 'tag_link'], { url: 'https://a.test' })
   await paragraph(t.link, [tagB, t.tag, 'tag_link'], { url: 'https://b.test' })
   const tag = fx.registry.taxonomy_types[n.tag]!
-  await link(db, tag, tagA, [tagB])
-  await link(db, tag, tagB, [tagA])
+  await linkRows(db, tag, 'related_tags', tagA, [tagB])
+  await linkRows(db, tag, 'related_tags', tagB, [tagA])
 
   const postSlug = 'filled'
   const post = await insertRow(db, t.post, {
@@ -254,7 +268,7 @@ export async function seedOpenApiRows(db: DrizzlePostgresInstance, fx: OpenApiFi
   await paragraph(t.link, [post, t.post, 'link'], { url: 'https://post.test' })
   const card = await paragraph(t.card, [post, t.post, 'cards'], { heading: 'Card', card_image: media.id, card_tag: tagB })
   await paragraph(t.link, [card, t.card, 'card_link'], { url: 'https://card.test' })
-  await link(db, fx.registry.content_types[n.post]!, post, [tagA, tagB])
+  await linkRows(db, fx.registry.content_types[n.post]!, 'tags', post, [tagA, tagB])
 
   await insertRow(db, t.about, {
     slug: n.about,

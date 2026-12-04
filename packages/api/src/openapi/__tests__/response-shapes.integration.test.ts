@@ -74,7 +74,12 @@ describe('public responses match the public shapes', () => {
     // MUTATION: leave base_path_id out of content rows. Every content
     // response then carries an undocumented key.
     await expectShape(await app.request(`/api/${fx.basePath}/${ids.postSlug}`), 200, publicItem(post))
-    await expectShape(await app.request(`/api/${fx.basePath}/${ids.postSlug}?include=${INCLUDE_ALL}`), 200, publicItem(post))
+    const included = await expectShape(await app.request(`/api/${fx.basePath}/${ids.postSlug}?include=${INCLUDE_ALL}`), 200, publicItem(post))
+    // MUTATION: drop `include` from the item request. The id branch of each
+    // union then validates, and these expansions are missing.
+    const data = included.data as Record<string, unknown>
+    expect(data['owner']).toMatchObject({ id: ids.tagA, name: 'tag-a' })
+    expect(data['cards']).toEqual([expect.objectContaining({ heading: 'Card' })])
   })
 
   it('an included one-to-one reference reads null when its target is unpublished', async () => {
