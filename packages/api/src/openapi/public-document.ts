@@ -9,11 +9,21 @@
 // package it wraps is not a dependency of `api`.
 import { OpenAPIHono, z, type RouteConfig } from '@hono/zod-openapi'
 import type { ParsedContentType, ParsedTaxonomyType, SchemaRegistry } from '@bobbykim/manguito-cms-core'
-import { createFieldKeyMap } from '../field-keys.js'
 import { createPublicPaths, createVersionedPaths } from '../paths.js'
-import { PAGINATION, RELATION_FIELD_TYPES, SORTABLE_FIELDS } from '../routes/query-params.js'
+import { RELATION_FIELD_TYPES } from '../routes/query-params.js'
 import { VALID_MEDIA_TYPES } from '../routes/media.js'
-import { errorEnvelope, itemEnvelope, listEnvelope, mediaItemSchema, typeResponseSchema } from './field-schemas.js'
+import { itemEnvelope, listEnvelope, mediaItemSchema, typeResponseSchema } from './field-schemas.js'
+import {
+  contentIndexEntry,
+  errorResponse,
+  idParams,
+  json,
+  listQueryParams,
+  pagination,
+  taxonomyIndexEntry,
+  type Codes,
+  type Responses,
+} from './document-parts.js'
 
 export type OpenApiDocument = ReturnType<OpenAPIHono['getOpenAPIDocument']>
 
@@ -33,15 +43,6 @@ export function toOpenApiPath(honoPath: string): string {
 }
 
 // ─── Responses ────────────────────────────────────────────────────────────────
-
-type Codes = readonly [string, ...string[]]
-type Responses = RouteConfig['responses']
-
-const json = (schema: z.ZodType) => ({ 'application/json': { schema } })
-
-function errorResponse(description: string, codes: Codes) {
-  return { description, content: json(errorEnvelope(codes)) }
-}
 
 const ERROR_DESCRIPTIONS = {
   400: 'Invalid query parameters',
@@ -64,38 +65,11 @@ function responses(ok: z.ZodType, errors: Partial<Record<ErrorStatus, Codes>>, r
 
 // ─── Parameters ───────────────────────────────────────────────────────────────
 
-const pagination = {
-  page: z.number().int().min(1).default(PAGINATION.DEFAULT_PAGE),
-  per_page: z.number().int().min(1).max(PAGINATION.MAX_PER_PAGE).default(PAGINATION.DEFAULT_PER_PAGE),
-}
-
-// One field's filter: a value to match, or bounds to compare against.
-const filterValue = z
-  .union([z.string(), z.strictObject({ gt: z.string(), gte: z.string(), lt: z.string(), lte: z.string() }).partial()])
-  .openapi('FilterValue')
-
 // The content list's own query surface, as its handler builds it for the
-// unversioned pass: live column-backed fields and system fields filter, the
-// SORTABLE_FIELDS among them sort, and live relation fields include.
+// unversioned pass: the shared list parameters, plus live relation fields to
+// include.
 function contentListQuery(type: ParsedContentType) {
-  const labels = createFieldKeyMap(type.fields).labels
-  const filterable = [...labels, ...type.system_fields.map((f) => f.name)]
-  const sortable = [...SORTABLE_FIELDS].filter((f) => filterable.includes(f))
-  const filter = z
-    .object(Object.fromEntries(filterable.map((f) => [f, filterValue])))
-    .partial()
-    .optional()
-    .openapi({
-      param: { style: 'deepObject', explode: true },
-      description: 'filter[field]=value matches a value; filter[field][gt|gte|lt|lte]=value compares.',
-    })
-  return z.object({
-    ...pagination,
-    include: includeParam(type),
-    sort_by: z.enum(sortable as [string, ...string[]]).default('created_at'),
-    sort_order: z.enum(['asc', 'desc']).default('asc'),
-    filter,
-  })
+  return z.object({ ...listQueryParams(type), include: includeParam(type) })
 }
 
 function includeParam(type: ParsedContentType) {
@@ -107,12 +81,8 @@ function includeParam(type: ParsedContentType) {
 }
 
 const slugParams = z.object({ slug: z.string() })
-const idParams = z.object({ id: z.uuid() })
 
 // ─── Document ─────────────────────────────────────────────────────────────────
-
-const contentIndexEntry = z.strictObject({ name: z.string(), label: z.string(), only_one: z.boolean() })
-const taxonomyIndexEntry = z.strictObject({ name: z.string(), label: z.string() })
 
 export function buildPublicDocument(input: DocumentInput): OpenApiDocument {
   const { registry, prefix, rateLimited } = input

@@ -1,13 +1,18 @@
 import { describe, it, expect, beforeAll } from 'vitest'
-import { getTestDb, seedRoleUsers } from '@bobbykim/manguito-cms-test-utils'
+import { randomUUID } from 'node:crypto'
+import type { RouterRoute } from 'hono/types'
+import { authenticatedRequest, getTestDb, seedRoleUsers, testParsedSchema } from '@bobbykim/manguito-cms-test-utils'
 import type { DrizzlePostgresInstance } from '@bobbykim/manguito-cms-db'
 import { createCmsApp, type CreateCmsAppOptions } from '../../app'
 import { createLocalAdapter } from '../../storage/adapters/local'
+import { ADMIN_EXCLUDED, buildAdminDocument } from '../admin-document'
 import { buildPublicDocument, type OpenApiDocument } from '../public-document'
+import { routeGates, routeKey } from '../route-gates'
 import { makeOpenApiFixture } from './openapi.fixture'
 
-// Spec §8 test 1: the public document lists exactly the public GET routes the
-// app registers. Building the app touches no table, so no rows are seeded.
+// Spec §8 tests 1 and 2: each document lists exactly the routes the app
+// registers on its surface, less the explicit exclusions. Building the app
+// touches no table, so no rows are seeded.
 
 const fx = makeOpenApiFixture('oapp')
 
@@ -81,4 +86,75 @@ describe('the public document matches the registered public routes', () => {
     expect(documentedPaths(doc)).toEqual(registeredPublicGets(prefix, routes))
     for (const path of Object.keys(doc.paths)) expect(path.startsWith('/v2api/'), path).toBe(true)
   })
+})
+
+// ─── Admin ────────────────────────────────────────────────────────────────────
+
+type Operation = { 'x-permission'?: string }
+
+// Each documented operation as a route key in the app's ':param' form, with
+// the permission the document records for it.
+function documentedAdmin(doc: OpenApiDocument): Map<string, string | null> {
+  const out = new Map<string, string | null>()
+  for (const [path, item] of Object.entries(doc.paths as Record<string, Record<string, Operation>>)) {
+    for (const [method, op] of Object.entries(item)) {
+      out.set(routeKey(method, path.replace(/\{([^}]+)\}/g, ':$1')), op['x-permission'] ?? null)
+    }
+  }
+  return out
+}
+
+// The registered admin routes neither documented nor excluded.
+function undocumentedAdmin(routes: readonly RouterRoute[], doc: OpenApiDocument): string[] {
+  const documented = documentedAdmin(doc)
+  const registered = new Set(
+    routes.filter((r) => r.method !== 'ALL' && r.path.startsWith('/admin/api/')).map((r) => routeKey(r.method, r.path))
+  )
+  return [...registered].filter((k) => !documented.has(k) && !ADMIN_EXCLUDED.includes(k)).sort()
+}
+
+const adminRole = testParsedSchema.roles.roles.find((r) => r.name === 'admin')!
+const adminDocumentFor = (routes: readonly RouterRoute[]) =>
+  buildAdminDocument({ registry: fx.registry, prefix: '/api', name: 'Manguito CMS', rateLimited: false, routes }, adminRole)
+
+describe('the admin document matches the registered admin routes (spec §8 test 2)', () => {
+  it('documents or excludes every admin route, with the gate the route enforces', () => {
+    // MUTATION: drop the media confirm route from buildAdminDocument. The
+    // registered POST /admin/api/media/confirm/:id is then undocumented.
+    const { app } = createCmsApp({ registry: fx.registry, db, storage: createLocalAdapter(), resolvers: fx.resolvers })
+    const doc = adminDocumentFor(app.routes)
+    expect(undocumentedAdmin(app.routes, doc)).toEqual([])
+
+    // MUTATION: record each operation's permission from a hand-written table
+    // that says content:edit for the content POST. Its gate is content:create.
+    const gates = routeGates(app.routes)
+    for (const [key, permission] of documentedAdmin(doc)) {
+      expect(ADMIN_EXCLUDED, key).not.toContain(key)
+      expect(gates.get(key)?.permission, key).toBe(permission)
+    }
+  })
+
+  it('fails for an admin route registered without documentation', () => {
+    // The negative control: the check above really catches a new route.
+    const { app } = createCmsApp({ registry: fx.registry, db, storage: createLocalAdapter(), resolvers: fx.resolvers })
+    app.get('/admin/api/extra', (c) => c.json({ ok: true }))
+    expect(undocumentedAdmin(app.routes, adminDocumentFor(app.routes))).toEqual(['GET /admin/api/extra'])
+  })
+
+  it.each(['users:read', 'content:delete', 'media:delete'])(
+    'the viewer, lacking %s, is refused a route the document gates on it',
+    async (permission) => {
+      // MUTATION: make requirePermission call next() without checking the
+      // role. The viewer's request then gets past the gate.
+      const viewer = testParsedSchema.roles.roles.find((r) => r.name === 'viewer')!
+      expect(viewer.permissions).not.toContain(permission)
+      const { app } = createCmsApp({ registry: fx.registry, db, storage: createLocalAdapter(), resolvers: fx.resolvers })
+      const route = [...documentedAdmin(adminDocumentFor(app.routes))].find(([, p]) => p === permission)?.[0]
+      expect(route, permission).toBeDefined()
+      const [method, path] = route!.split(' ') as [string, string]
+      const res = await authenticatedRequest(app, 'viewer', method, path.replace(/:[A-Za-z0-9_]+/g, randomUUID()))
+      expect(res.status).toBe(403)
+      expect(await res.json()).toMatchObject({ ok: false, error: { code: 'INSUFFICIENT_PERMISSION' } })
+    }
+  )
 })

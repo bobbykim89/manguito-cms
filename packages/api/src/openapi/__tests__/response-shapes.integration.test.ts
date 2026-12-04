@@ -5,7 +5,7 @@ import type { DrizzlePostgresInstance } from '@bobbykim/manguito-cms-db'
 import type { z } from '@hono/zod-openapi'
 import { createCmsApp } from '../../app'
 import { createLocalAdapter } from '../../storage/adapters/local'
-import { itemEnvelope, listEnvelope, mediaItemSchema, typeResponseSchema } from '../field-schemas'
+import { itemEnvelope, listEnvelope, mediaItemSchema, typeResponseSchema, createdUserSchema, userSchema } from '../field-schemas'
 import {
   createOpenApiTables,
   dropOpenApiTables,
@@ -128,8 +128,8 @@ describe('admin responses match the admin shapes', () => {
   const base = `/admin/api/content/${fx.names.post}`
 
   it('the content list', async () => {
-    // MUTATION: make admin-list include paragraph fields as required.
-    await expectShape(await authenticatedRequest(app, 'admin', 'GET', base), 200, listEnvelope(typeResponseSchema(post, r, 'admin-list')))
+    // MUTATION: make admin-row include paragraph fields as required.
+    await expectShape(await authenticatedRequest(app, 'admin', 'GET', base), 200, listEnvelope(typeResponseSchema(post, r, 'admin-row')))
   })
 
   it('the content item', async () => {
@@ -140,7 +140,7 @@ describe('admin responses match the admin shapes', () => {
   it('create and update responses', async () => {
     // MUTATION: document a write response as admin-item. The stored row it
     // returns has no paragraph or many-to-many keys, and cards is required.
-    const write = itemEnvelope(typeResponseSchema(post, r, 'admin-list'))
+    const write = itemEnvelope(typeResponseSchema(post, r, 'admin-row'))
     const created = await expectShape(
       await authenticatedRequest(app, 'admin', 'POST', base, {
         body: {
@@ -153,5 +153,60 @@ describe('admin responses match the admin shapes', () => {
     )
     const id = (created.data as Record<string, unknown>)['id'] as string
     await expectShape(await authenticatedRequest(app, 'admin', 'PATCH', `${base}/${id}`, { body: { title: 'Changed' } }), 200, write)
+  })
+
+  it('taxonomy create and update responses', async () => {
+    // MUTATION: document a taxonomy write as admin-item. The stored row has
+    // no tag_link or related_tags key, and both are required.
+    const write = itemEnvelope(typeResponseSchema(tag, r, 'admin-row'))
+    const path = `/admin/api/taxonomy/${fx.names.tag}`
+    const created = await expectShape(
+      await authenticatedRequest(app, 'admin', 'POST', path, {
+        body: { name: 'tag-c', tag_image: ids.media, tag_link: { url: 'https://c.test' }, related_tags: [ids.tagA], published: true },
+      }),
+      201,
+      write
+    )
+    const id = (created.data as Record<string, unknown>)['id'] as string
+    await expectShape(await authenticatedRequest(app, 'admin', 'PATCH', `${path}/${id}`, { body: { name: 'tag-c2' } }), 200, write)
+  })
+
+  it('the singleton PUT, saving the row and creating it on the first save', async () => {
+    // MUTATION: leave slug off singleton rows, as Task 4 did. Both PUT
+    // responses then carry an undocumented key. (The fixture singleton has
+    // no relation field, so admin-item and admin-row coincide for it.)
+    const write = itemEnvelope(typeResponseSchema(about, r, 'admin-row'))
+    const path = `/admin/api/content/${fx.names.about}`
+    await expectShape(await authenticatedRequest(app, 'admin', 'PUT', path, { body: { body: 'Saved' } }), 200, write)
+    await db.execute(sql`DELETE FROM ${sql.raw(`"${fx.tables.about}"`)}`)
+    const first = await expectShape(
+      await authenticatedRequest(app, 'admin', 'PUT', path, { body: { body: 'First save', published: true } }),
+      201,
+      write
+    )
+    expect(first.data).toMatchObject({ body: 'First save', slug: fx.names.about })
+  })
+
+  it('a user create, read and update', async () => {
+    // MUTATION: type a user's created_at as an ISO date-time. The raw SELECT
+    // returns Postgres timestamp text. (The seeded role users' fixed ids are
+    // not RFC 4122 UUIDs, so this checks a user the API creates.)
+    const email = 'oars-user@test.local'
+    try {
+      const created = await expectShape(
+        await authenticatedRequest(app, 'admin', 'POST', '/admin/api/users', { body: { email, role: 'viewer' } }),
+        201,
+        itemEnvelope(createdUserSchema())
+      )
+      const id = (created.data as Record<string, unknown>)['id'] as string
+      await expectShape(await authenticatedRequest(app, 'admin', 'GET', `/admin/api/users/${id}`), 200, itemEnvelope(userSchema()))
+      await expectShape(
+        await authenticatedRequest(app, 'admin', 'PATCH', `/admin/api/users/${id}`, { body: { email } }),
+        200,
+        itemEnvelope(userSchema())
+      )
+    } finally {
+      await db.execute(sql`DELETE FROM users WHERE email = ${email}`)
+    }
   })
 })

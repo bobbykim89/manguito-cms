@@ -20,7 +20,7 @@ const fx = makeCardinalityFixture('oafs')
 const r = fx.registry
 const post = r.content_types[fx.names.post]!
 
-const SHAPES: ResponseShape[] = ['public-list', 'public-item', 'admin-list', 'admin-item']
+const SHAPES: ResponseShape[] = ['public-list', 'public-item', 'admin-row', 'admin-item']
 // Timestamps as the API serves them: Postgres's text form, no time zone.
 const NOW = '2026-01-02 03:04:05.123456'
 
@@ -127,8 +127,8 @@ describe('nullability follows the relation contract', () => {
 
 describe('relation fields by response shape', () => {
   it('leaves paragraph and many-to-many fields out of the admin list', () => {
-    // MUTATION: build admin-list like admin-item.
-    const keys = Object.keys(typeResponseSchema(post, r, 'admin-list').shape)
+    // MUTATION: build admin-row like admin-item.
+    const keys = Object.keys(typeResponseSchema(post, r, 'admin-row').shape)
     expect(keys).not.toContain('cards')
     expect(keys).not.toContain('link')
     expect(keys).not.toContain('tags')
@@ -169,7 +169,7 @@ describe('relation fields by response shape', () => {
     expect(accepts(typeResponseSchema(type, registry, 'public-item'), { ...row, image: null })).toBe(true)
     expect(accepts(typeResponseSchema(type, registry, 'public-item'), { ...row, image: media.id })).toBe(false)
     expect(accepts(typeResponseSchema(type, registry, 'admin-item'), { ...row, image: media.id })).toBe(true)
-    expect(accepts(typeResponseSchema(type, registry, 'admin-list'), { ...row, image: media })).toBe(false)
+    expect(accepts(typeResponseSchema(type, registry, 'admin-row'), { ...row, image: media })).toBe(false)
     expect(accepts(mediaItemSchema(), media)).toBe(true)
   })
 
@@ -240,7 +240,7 @@ describe('programmatic fields (Review Focus 4)', () => {
   it('are absent from admin shapes and request bodies', () => {
     // MUTATION: keep programmatic fields on admin shapes.
     expect(accepts(typeResponseSchema(type, registry, 'admin-item'), { ...row, reading_time: 4 })).toBe(false)
-    expect(Object.keys(typeResponseSchema(type, registry, 'admin-list').shape)).not.toContain('reading_time')
+    expect(Object.keys(typeResponseSchema(type, registry, 'admin-row').shape)).not.toContain('reading_time')
     expect(Object.keys(writeBodySchema(type, registry, 'create').shape)).not.toContain('reading_time')
   })
 })
@@ -265,7 +265,7 @@ describe('what the API really serves', () => {
   it('types timestamps as Postgres timestamp text, on every row and in media', () => {
     // MUTATION: keep z.iso.datetime() for timestamp columns. Both drivers
     // return timestamps unparsed, so the API serves `2026-01-02 03:04:05.1`.
-    const item = typeResponseSchema(oPost, or, 'admin-list')
+    const item = typeResponseSchema(oPost, or, 'admin-row')
     expect(accepts(item, oPostRow({ published_on: '2026-01-02 03:04:05' }))).toBe(true)
     expect(accepts(item, oPostRow({ published_on: '2026-01-02T03:04:05.000Z' }))).toBe(false)
     expect(accepts(item, { ...oPostRow(), created_at: '2026-01-02T03:04:05.000Z' })).toBe(false)
@@ -342,10 +342,10 @@ describe('what the API really serves', () => {
     expect(accepts(adminItem, publicPostRow({ owner: null }))).toBe(false)
   })
 
-  it('documents a write response as the stored row: admin-list, without the required paragraph', () => {
-    // MUTATION: make admin-list include paragraph fields as required. A POST
+  it('documents a write response as the stored row: admin-row, without the required paragraph', () => {
+    // MUTATION: make admin-row include paragraph fields as required. A POST
     // or PATCH returns RETURNING *, which has no cards key.
-    const row = typeResponseSchema(oPost, or, 'admin-list')
+    const row = typeResponseSchema(oPost, or, 'admin-row')
     expect(accepts(row, oPostRow())).toBe(true)
     expect(accepts(typeResponseSchema(oPost, or, 'admin-item'), oPostRow())).toBe(false)
   })

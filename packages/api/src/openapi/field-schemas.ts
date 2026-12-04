@@ -39,9 +39,9 @@ import type {
 } from '@bobbykim/manguito-cms-core'
 import { VALID_MEDIA_TYPES } from '../routes/media.js'
 
-// admin-list is also the shape of the admin write responses (POST, PATCH and
-// the singleton PUT): each returns the stored row, as the list does.
-export type ResponseShape = 'public-list' | 'public-item' | 'admin-list' | 'admin-item'
+// admin-row is the stored row: the admin list returns it, and so do the admin
+// write responses (POST, PATCH and the singleton PUT).
+export type ResponseShape = 'public-list' | 'public-item' | 'admin-row' | 'admin-item'
 
 type DocType = ParsedContentType | ParsedTaxonomyType
 type Surface = 'public' | 'row' | 'admin-item' | 'body'
@@ -59,7 +59,7 @@ function componentName(machineName: string, shape: ResponseShape | 'included' | 
 const SURFACE: Record<ResponseShape | 'included', Surface> = {
   'public-list': 'public',
   'public-item': 'public',
-  'admin-list': 'row',
+  'admin-row': 'row',
   'admin-item': 'admin-item',
   included: 'row',
 }
@@ -78,12 +78,13 @@ const uuid = () => z.uuid()
 // Postgres's text form of `timestamp` (without time zone), which is what the
 // API serves for every timestamp column: the drivers hand it over unparsed.
 const PG_TIMESTAMP = /^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}(\.\d+)?$/
-const timestamp = () =>
-  z.string().regex(PG_TIMESTAMP).openapi({
+export function timestamp() {
+  return z.string().regex(PG_TIMESTAMP).openapi({
     description:
       'Postgres timestamp text without a time zone, as returned with the default ISO DateStyle: YYYY-MM-DD HH:MM:SS[.ffffff]',
     example: '2026-01-02 03:04:05.123456',
   })
+}
 
 // Postgres's text form of `numeric`, which a float field is stored as. The
 // driver returns numeric as a string, so the API serves `"4.5"`, not 4.5.
@@ -295,6 +296,26 @@ export function mediaItemSchema() {
       updated_at: timestamp(),
     })
     .openapi('MediaItem')
+}
+
+// A user as the admin user routes SELECT it (routes/admin/users.ts): never the
+// password hash or token version.
+const userEntries = () => ({
+  id: uuid(),
+  email: z.string(),
+  role: z.string(),
+  must_change_password: z.boolean(),
+  created_at: timestamp(),
+  updated_at: timestamp(),
+})
+
+export function userSchema() {
+  return z.strictObject(userEntries()).openapi('User')
+}
+
+// The create response: the user, plus the one-time password it must change.
+export function createdUserSchema() {
+  return z.strictObject({ ...userEntries(), temporary_password: z.string() }).openapi('CreatedUser')
 }
 
 // ─── Envelopes ────────────────────────────────────────────────────────────────
