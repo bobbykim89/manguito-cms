@@ -4,7 +4,7 @@ status: accepted
 
 # One rule decides whether a relation holds one item or a list
 
-`relationCardinality(field)` in core (`packages/core/src/registry/cardinality.ts`) is the only place that maps a relation's `rel` to one item or a list. Every layer that shapes, validates or renders a relation value calls it: the API's REST and GraphQL reads, admin write validation, the write-schema codegen, and the admin's paragraph editor, reference picker and form defaults. The admin imports it from the browser-safe subpath `@bobbykim/manguito-cms-core/cardinality`, because core's main entry also carries Node-only code.
+`relationCardinality(field)` in core (`packages/core/src/registry/cardinality.ts`) is the only place that maps a relation's `rel` to one item or a list. Every layer that shapes, validates or renders a relation value calls it: the API's REST and GraphQL reads, admin write validation, the OpenAPI field schemas (`packages/api/src/openapi/field-schemas.ts`), and the admin's paragraph editor, reference picker and form defaults. The admin imports it from the browser-safe subpath `@bobbykim/manguito-cms-core/cardinality`, because core's main entry also carries Node-only code.
 
 | `field_type` | `rel` | Holds |
 |---|---|---|

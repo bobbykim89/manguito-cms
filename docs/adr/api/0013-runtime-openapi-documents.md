@@ -40,7 +40,7 @@ The module, in `packages/api/src/openapi/`:
   - a cached read: under 0.02 ms.
 
   If a cold build grows slow enough to matter on a large schema, the fallback is to build the documents ahead of time in `manguito build`.
-- Drift fails CI. Parity tests compare each document with `app.routes`. An undocumented route fails the build, and so does a documented route the app doesn't serve. An admin route must be documented or listed in `ADMIN_EXCLUDED`.
-- Response schemas follow what the API actually serves, which an integration test pins against real responses. Timestamps are Postgres timestamp text, not ISO 8601, and float fields are decimal strings. The admin list and the admin write responses share one shape, the stored row (`admin-row`).
+- Drift fails CI. Parity tests (`packages/api/src/openapi/__tests__/document-parity.integration.test.ts`) compare each document with `app.routes`. An undocumented route fails the build, and so does a documented route the app doesn't serve. An admin route must be documented or listed in `ADMIN_EXCLUDED`.
+- Response schemas follow what the API actually serves, which an integration test (`packages/api/src/openapi/__tests__/response-shapes.integration.test.ts`) pins against real responses. Timestamps are Postgres timestamp text, not ISO 8601, and float fields are decimal strings. The admin list and the admin write responses share one shape, the stored row (`admin-row`).
 - The documents are not versioned ([ADR api/0012](./0012-multi-version-public-api.md)). They list only the working schema's unversioned paths, plus media.
 - Existing projects keep stale `.manguito/routes.ts` and `dist/generated/routes.ts` files. They can be deleted; the CLI doesn't delete them.

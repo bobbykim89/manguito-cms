@@ -102,7 +102,7 @@ _Avoid_: roles cache, permissions table
 
 **requirePermission / requireHierarchy**:
 The middleware factories. `requirePermission` checks a `target:action` against the acting role; `requireHierarchy` enforces that the acting user outranks the target role (lower `hierarchy_level`).
-_Avoid_: guard, authorize, gate
+_Avoid_: guard, authorize, gate (when meaning the middleware; the permission one route checks is its **Route gate**)
 
 **Route gate**:
 The permission a route's `requirePermission` middleware checks, read from the registered routes: `requirePermission` tags the middleware it returns, and `routeGates` reads that tag from `app.routes`. The admin OpenAPI document lists a route only for roles that hold its gate; a route with no gate is listed for every role. A permission is never written down a second time for the document.

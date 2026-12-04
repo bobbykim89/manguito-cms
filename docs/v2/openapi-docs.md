@@ -446,15 +446,20 @@ Each test should be written to fail against today's stub first.
   - The admin list leaves out paragraph and many-to-many fields, required ones
     included. Decide whether that's intended for list views.
 
-## 11. Left to the builder
+## 11. Resolved during implementation
 
-- Where the document builder and the admin path builder (§2) live in
-  `packages/api/src`, and how their files are split.
-- How each admin route's required permission is recorded once, so the
-  registration and the document both read it. For example, a small table both
-  use, or a wrapper around `requirePermission` that also records the route.
-  The constraint: the permission must not be written twice in two places that
-  can disagree.
-- How the `include` union is expressed in OpenAPI (§6).
-- The wording of summaries, descriptions and tags. Tags are the type's label,
-  as today.
+The questions this section left to the builder are settled:
+
+- **Where the code lives:** `packages/api/src/openapi/`, one file per
+  responsibility, and the admin path builder `createAdminPaths` in
+  `packages/api/src/paths.ts`. The file list is in
+  [ADR api/0013](../adr/api/0013-runtime-openapi-documents.md).
+- **How each admin route's permission is recorded once:** `requirePermission`
+  and `requireHierarchy` tag the middleware they return, and `routeGates` reads
+  the tags from `app.routes` (§5). The table both would read was rejected; ADR
+  api/0013 records why.
+- **How the `include` union is expressed:** an `anyOf` of the id form and the
+  included row's schema (§6). Component names are `{machine name}.{shape}`
+  (§6).
+- **Summaries, descriptions and tags:** chosen in the code. Tags are the type's
+  label, as before.
