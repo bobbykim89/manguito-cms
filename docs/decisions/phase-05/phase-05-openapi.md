@@ -45,6 +45,12 @@
 
 ## Codegen Pipeline
 
+> **Superseded (2026-12):** the documents are no longer generated at build
+> time. The app builds them at runtime, on the first request, and caches
+> them; the admin document is filtered by role. `routes.ts` and the api's
+> `./codegen` export are removed. See
+> [ADR api/0013](../../adr/api/0013-runtime-openapi-documents.md).
+
 ```
 ParsedSchema registry
         ↓

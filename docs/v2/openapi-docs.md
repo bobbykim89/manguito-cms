@@ -1,14 +1,16 @@
 # OpenAPI Documents — Design
 
 **Date:** 2026-12-04
-**Status:** Approved design (pre-implementation)
+**Status:** Implemented
 **Issue:** [#68](https://github.com/bobbykim89/manguito-cms/issues/68)
 **Scope:** Serve real OpenAPI documents at `/api/openapi.json` and
 `/admin/api/openapi.json`. Build them at runtime from the parsed registry and the
 app's own route paths, and stop generating `routes.ts`.
 
-> This is a decision document, not an implementation plan. No code changes with
-> it.
+> This is a decision document, not an implementation plan. It is implemented,
+> and recorded in [ADR api/0013](../adr/api/0013-runtime-openapi-documents.md).
+> Where the implementation found the design wrong, the sections below now say
+> what the code does.
 
 ---
 
@@ -131,8 +133,14 @@ unchanged.
 **Responses.** The `{ ok: true, data }` envelope (ADR 0002), with the list
 `meta` (`total`, `page`, `per_page`, `total_pages`, `has_next`, `has_prev`).
 Errors are `{ ok: false, error: { code, message } }`, listed per status with the
-codes that route can return: 400 for invalid query parameters, 404 for items,
-429 when rate limiting is configured.
+codes that route can return:
+
+- 400 for invalid query parameters;
+- 404 on item routes and the singleton GET (`SLUG_NOT_FOUND` for a content
+  item, `NOT_FOUND` otherwise);
+- 422 `VALIDATION_ERROR` on the media list, for a `type` that isn't `image`,
+  `video` or `file`. That is what its handler returns, not a 400;
+- 429 on the list and index routes, when rate limiting is configured.
 
 ## 5. The admin document: `/admin/api/openapi.json`
 
@@ -180,7 +188,10 @@ its 403 response describes the condition:
   target.
 
 The gate permission is recorded once, and the registration and the document
-both read it (§11). The in-handler conditions are described in the 403 text.
+both read it: `requirePermission` and `requireHierarchy` tag the middleware
+they return, and `routeGates` reads those tags from `app.routes`. Each listed
+gated route carries its permission in an `x-permission` extension. The
+in-handler conditions are described in the 403 text.
 Test 3 in §8 checks each gate against what the route enforces.
 
 **Request bodies.** Each one is exactly what its handler reads:
@@ -197,8 +208,10 @@ Programmatic fields (read-only) and removed fields are never in a request body.
 **`include` on admin routes.** The admin list parses `include`, but the admin
 repositories have no relation map. So every valid relation name is refused
 with 400 `INVALID_INCLUDE_FIELD` whenever the page has rows. The admin document
-leaves `include` out until that's fixed. Fixing it is a follow-up issue (§10),
-not part of this work.
+leaves the `include` parameter out until that's fixed. The admin content and
+taxonomy lists still list 400 `INVALID_INCLUDE_FIELD`, because a client that
+sends `include` gets it. Fixing it is a follow-up issue (§10), not part of this
+work.
 
 **Errors.** Each route lists the codes it can return. That includes the codes
 issue #68 found missing:
@@ -220,50 +233,97 @@ documented route's response uses the schema of the shape that route returns:
 
 | Shape | Media fields | Paragraph fields | Reference fields | Programmatic fields |
 |---|---|---|---|---|
-| **Public** (list and item) | always the resolved media object | the id, or the paragraph object when `include` names the field | the id (ids for many-to-many), or the related item when `include` names the field | present |
-| **Admin item** (`GET /{id}`, and write responses) | the id | the full paragraph row | the id, or an array of ids for many-to-many | absent |
-| **Admin list** | the id | absent | absent for many-to-many; the id for one-to-one | absent |
+| **Public** (list and item) | the resolved media object | the id (ids for a list paragraph), or the included paragraph rows when `include` names the field | the id (ids for many-to-many), or the included rows when `include` names the field; an included one-to-one target is `null` when unpublished | present, but optional |
+| **Admin item** (`GET /{id}`) | the id | the full paragraph rows, with their system columns | the id, or an array of ids for many-to-many | absent |
+| **Admin row** (the admin list, and the `POST`, `PATCH` and singleton `PUT` responses) | the id | absent | the id for one-to-one; absent for many-to-many | absent |
+| **Included row** (a row a public route expands through `include`) | the id | absent | the id for one-to-one; absent for many-to-many | absent |
 
-That table describes how the code behaves today, from the reviewer's reading:
-`repositories/content.ts`, `relations.ts`, `routes/content.ts`, and
-`loadRelationsForEdit` in `admin/content.ts`. Confirm each cell against a real
-response before relying on it. Test 4 in §8 pins every cell. Where a cell turns
-out wrong, the document follows the code, not this table.
+The admin row and the included row are both the row as its table stores it
+(`SELECT *` or `RETURNING *`). A paragraph or many-to-many field has no column,
+so a stored row never carries it. Its other relations stay ids. That is also
+what stops a self-referencing type from expanding forever.
 
-On the admin list, required relation fields are absent. So that shape marks
-every relation field optional or leaves it out, whatever `required` says.
-Whether the admin list should return them is a follow-up question (§10), not
-something this work changes.
+How each cell reads in practice:
 
-**Rules reused from today's codegen** (`fieldEntrySchema`, `acceptsNull`,
-`relationCardinality`), which hold for every shape:
+- **Write responses are admin rows, not admin items.** Content and taxonomy
+  `POST` and `PATCH`, and the singleton `PUT`, return `RETURNING *`. Only the
+  content and taxonomy `GET /{id}` loads paragraphs and many-to-many ids for
+  editing.
+- **Media is resolved only on the requested type's own rows.** Inside an
+  included row, reference or paragraph, media is its uuid.
+- **An included paragraph** is its stored row: its own nested paragraph fields
+  are absent, its media and references are ids, and it carries the paragraph
+  system columns.
+- **An included reference** is the target's stored row: its paragraph and
+  many-to-many fields are absent, even when required, and it has no
+  programmatic fields. Public reads filter targets by `published`, so an
+  included one-to-one reference is `null` when its target is unpublished, even
+  when the field is required. An included many-to-many list drops unpublished
+  targets.
+- **Programmatic fields** are resolved for the requested type's rows only, and
+  are optional there, because a list leaves out `on_list: false` fields.
 
-- system fields (`id`, `slug` on collections, `published`, `created_at`,
-  `updated_at`);
+On the admin row, paragraph and many-to-many fields are absent, required ones
+included. So that shape leaves them out, whatever `required` says. Whether the
+admin list should return them is a follow-up question (§10), not something
+this work changes.
+
+Test 4 in §8 (`response-shapes.integration.test.ts`) pins every cell against
+real responses.
+
+**Rules carried over from the removed codegen** (`fieldEntrySchema`,
+`acceptsNull`, `relationCardinality`), which hold for every shape:
+
 - a required scalar field must be present. A field that isn't required may be
   absent;
 - nullability follows the column, or for a column-less "one" relation, the
   field (`acceptsNull`);
 - a list relation is an array and never null.
 
-Codegen's relation types are **not** reused. They type every paragraph as an
+**Rules that follow what the database returns:**
+
+- **System columns.** Every row carries all of its table's system columns
+  (`type.system_fields`), because every response row is read with `SELECT *` or
+  `RETURNING *`:
+  - content, collections and singletons alike: `id`, `slug`, `base_path_id`,
+    `published`, `created_at`, `updated_at`. A singleton's `slug` is its type's
+    machine name;
+  - taxonomy: `id`, `published`, `created_at`, `updated_at`;
+  - paragraph: `id`, `parent_id`, `parent_type`, `parent_field`, `order`,
+    `created_at`, `updated_at`.
+- **Timestamps** (system timestamps, `date` fields, and the media timestamps)
+  are served as Postgres `timestamp` text, `YYYY-MM-DD HH:MM:SS[.ffffff]` with
+  no time zone, not ISO 8601. Drizzle sets the timestamp and date parsers to
+  identity on both node-postgres and neon-http. Request bodies still take ISO
+  8601 for `date` fields.
+- **Float fields** are served as decimal strings (`"4.5"`), since Postgres
+  `numeric` comes back from the driver as text. Request bodies still take a
+  number.
+
+Codegen's relation types are **not** reused. They typed every paragraph as an
 object and every reference as an id, which matches none of the shapes above.
 
-**Changes from today's codegen:**
+**Changes from the removed codegen:**
 
 - **Removed fields are skipped** (`field.removed === true`), in every schema
   and request body. The API neither serves nor accepts them
   (`createFieldKeyMap`, `checkFieldValues`), and `core/versions/types.ts` asks
   every consumer that exposes fields to skip them.
-- **The builders return Zod schemas, not source text.** Today
-  `fieldToZodSchema` returns a string such as `'z.string().nullable()'` for a
-  generated file. It becomes a function that returns a Zod schema. The rules
+- **The builders return Zod schemas, not source text.** Codegen's
+  `fieldToZodSchema` returned a string such as `'z.string().nullable()'` for a
+  generated file. `field-schemas.ts` returns Zod schemas instead. The rules
   stay the same; only the output changes.
 - **Relations with `include`.** On public routes, a paragraph or reference
-  field is its id (or ids) unless `include` names it, and then it's the related
-  object. The schema documents both cases. The builder chooses how to express
-  that, for example a `oneOf` of the id and the related type's schema. Test 4
-  in §8 checks it.
+  field is its id (or ids) unless `include` names it, and then it's the
+  included row (or rows). The schema documents both cases as a union, which
+  OpenAPI renders as an `anyOf` of the id form and the included row's schema.
+  Test 4 in §8 checks it.
+
+**Component names** are `{machine name}.{shape}`, for example
+`content--post.public-item`, `content--post.admin-row` and
+`paragraph--card.included`. Request bodies are `.create` and `.update`, and a
+paragraph inside a body is `.input`. The shared schemas are `MediaItem`,
+`User`, `CreatedUser`, `PresignedUpload` and `FilterValue`.
 
 ## 7. Building and caching
 
@@ -279,23 +339,33 @@ schema changes. The cache lives in the app's own closure, so the new app starts
 with an empty cache, and no explicit invalidation is needed. A test pins that.
 
 **Cost:** the build walks the registry once and converts the Zod schemas to
-OpenAPI JSON. Measure it during implementation, cold and cached, on the sandbox
-schema and on the test fixtures, and record the numbers in the PR. If a cold
-build is slow enough to matter on a large schema, the fallback is to build the
-documents ahead of time in `manguito build`. That is a separate change, not part
-of this one.
+OpenAPI JSON. Measured on the sandbox schema and the test fixtures:
 
-**Library:** `@hono/zod-openapi` is already a dependency of `api` (it re-exports
-`@asteasolutions/zod-to-openapi`'s registry and generator). Use it, or Zod 4's
-own JSON Schema output, whichever fits better. No new dependency. Keep the
-documents at OpenAPI 3.0.3, the version they declare today.
+- loading the builder module: about 40 ms, once per app;
+- the public document's cold build: 31–45 ms;
+- the admin document's cold build: 62–91 ms for a role holding every
+  permission, 32–42 ms for a viewer;
+- a cached read: under 0.02 ms.
 
-**Lazy import:** no runtime code imports `@hono/zod-openapi` today. Only the
-generated file mentions it. So the document builder module is loaded with a
-dynamic `import()` on the first docs request, the way the GraphQL module is
-loaded. A Lambda cold start that serves no docs request then never loads the
-builder or its library. A test checks that creating the app and serving a
-content route doesn't load the builder module.
+If a cold build grows slow enough to matter on a large schema, the fallback is
+to build the documents ahead of time in `manguito build`. That is a separate
+change, not part of this one.
+
+**Library:** `@hono/zod-openapi`, already a dependency of `api`. It does not
+re-export `@asteasolutions/zod-to-openapi`'s `OpenAPIRegistry` or
+`OpenApiGeneratorV3`, so each document is built through a throwaway
+`new OpenAPIHono()`: routes are registered with `.openAPIRegistry.registerPath`,
+then `getOpenAPIDocument` generates the document at OpenAPI 3.0.3, the version
+the documents declared before. No new dependency.
+
+**Lazy import:** before this work, no runtime code imported
+`@hono/zod-openapi`; only the generated file mentioned it. So the document
+builder module (`openapi/handler.ts`) is loaded with a dynamic `import()` on
+the first docs request, the way the GraphQL module is loaded. A Lambda cold
+start that serves no docs request then never loads the builder or its library.
+A test checks that creating the app and serving a content route doesn't load
+the builder module. A failed import is not cached: that request answers 500,
+and the next docs request tries the import again.
 
 **`info`:** `title` from the config's `name` (`"<name> Public API"` /
 `"<name> Admin API"`). `version` stays `1.0.0`, since the document isn't

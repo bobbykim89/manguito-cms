@@ -1,6 +1,6 @@
 # Api
 
-The HTTP layer of Manguito CMS. It generates REST routes from the parsed registry, enforces auth and permissions, runs uploads through storage adapters, and serves the OpenAPI spec. It imports from core and db (db only via injected repositories). See [docs/adr/api](../../docs/adr/api) for the decisions that shape it.
+The HTTP layer of Manguito CMS. It generates REST routes from the parsed registry, enforces auth and permissions, runs uploads through storage adapters, and serves the OpenAPI spec. The public and admin OpenAPI documents are built at runtime on their first request, from the registry and the app's registered routes, then cached: one public document and one admin document per role ([ADR api/0013](../../docs/adr/api/0013-runtime-openapi-documents.md)). It imports from core and db (db only via injected repositories). See [docs/adr/api](../../docs/adr/api) for the decisions that shape it.
 
 ## Language
 
@@ -103,6 +103,10 @@ _Avoid_: roles cache, permissions table
 **requirePermission / requireHierarchy**:
 The middleware factories. `requirePermission` checks a `target:action` against the acting role; `requireHierarchy` enforces that the acting user outranks the target role (lower `hierarchy_level`).
 _Avoid_: guard, authorize, gate
+
+**Route gate**:
+The permission a route's `requirePermission` middleware checks, read from the registered routes: `requirePermission` tags the middleware it returns, and `routeGates` reads that tag from `app.routes`. The admin OpenAPI document lists a route only for roles that hold its gate; a route with no gate is listed for every role. A permission is never written down a second time for the document.
+_Avoid_: route permission, required permission
 
 **must_change_password**:
 The user flag that blocks every admin route except the change-password endpoint until a forced password change is completed.
