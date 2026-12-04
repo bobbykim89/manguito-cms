@@ -33,7 +33,7 @@ describe('PAGINATION limits', () => {
     })
   })
 
-  it('every REST list route refuses per_page above PAGINATION.MAX_PER_PAGE', async () => {
+  it('the public and admin media lists refuse per_page above PAGINATION.MAX_PER_PAGE', async () => {
     // MUTATION: change PAGINATION.MAX_PER_PAGE to 50 while a media handler keeps its own literal 100.
     const routes: Array<[string, (qs: string) => Promise<Response>]> = [
       ['public media', (qs) => Promise.resolve(app.request(`/api/media?${qs}`))],
