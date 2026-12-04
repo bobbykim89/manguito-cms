@@ -80,7 +80,8 @@ const uuid = () => z.uuid()
 const PG_TIMESTAMP = /^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}(\.\d+)?$/
 const timestamp = () =>
   z.string().regex(PG_TIMESTAMP).openapi({
-    description: 'Postgres timestamp text, no time zone: YYYY-MM-DD HH:MM:SS[.ffffff]',
+    description:
+      'Postgres timestamp text without a time zone, as returned with the default ISO DateStyle: YYYY-MM-DD HH:MM:SS[.ffffff]',
     example: '2026-01-02 03:04:05.123456',
   })
 
