@@ -27,8 +27,9 @@ import { createMediaRepository } from './repositories/media.js'
 import { createFieldKeyMap, type FieldKeyMap } from './field-keys.js'
 import { SORTABLE_FIELDS } from './routes/query-params.js'
 import { buildProjectors, type Projectors } from './projector.js'
-import { normalizePrefix, createPublicPaths, createVersionedPaths, type VersionedPaths } from './paths.js'
+import { normalizePrefix, createPublicPaths, type VersionedPaths } from './paths.js'
 import { buildVersionSurface, classifyVersion, deprecationHeaders, type BakedVersionModel } from './versions.js'
+import type { OpenApiDocuments } from './openapi/handler.js'
 
 export type CreateCmsAppOptions = {
   /** CMS display name shown in GET /admin/api/config. Defaults to 'Manguito CMS'. */
@@ -99,11 +100,6 @@ export function createCmsApp(options: CreateCmsAppOptions): ManguitoCmsAPIAdapte
 
   const prefix = normalizePrefix(options.prefix)
   const publicPaths = createPublicPaths(prefix)
-  // Unversioned paths — used only to document the OpenAPI spec below, which
-  // always describes the current schema's own shape regardless of how many
-  // versions are live. The actual public routes are registered per version
-  // further down (one pass per live version, plus one unversioned pass).
-  const versionedPaths = createVersionedPaths(prefix, null)
   const { storage, registry, db, rateLimit, media, cors } = options
   const cmsName = options.name ?? 'Manguito CMS'
   const maxFileSize = media?.max_file_size
@@ -288,47 +284,37 @@ export function createCmsApp(options: CreateCmsAppOptions): ManguitoCmsAPIAdapte
   app.use('/admin/api/*', authMiddleware)
   app.use('/admin/api/*', mustChangePasswordCheck)
 
-  // ── OpenAPI spec endpoints ────────────────────────────────────────────────────
+  // ── OpenAPI documents (spec docs/v2/openapi-docs.md §7) ─────────────────────
+  //
+  // Loaded via a DYNAMIC import on the first docs request, so a cold start
+  // that serves no docs request never loads the builder or `@hono/zod-openapi`.
+  // The promise, and with it the document cache, lives in this closure: an app
+  // swapped in by `manguito dev` starts with an empty cache. `app.routes` is
+  // read at that first request, when every route is registered.
+  let docs: Promise<OpenApiDocuments> | undefined
+  const openApiDocuments = () =>
+    (docs ??= import('./openapi/handler.js').then((m) =>
+      m.createOpenApiDocuments({
+        registry,
+        prefix,
+        name: cmsName,
+        rateLimited: listRateLimit !== undefined,
+        routes: app.routes,
+      })
+    ))
 
-  app.get(publicPaths.openapi(), (c) => {
-    const paths: Record<string, unknown> = {}
-
-    for (const ct of Object.values(registry.content_types) as ParsedContentType[]) {
-      const base = ct.default_base_path
-      if (ct.only_one) {
-        paths[versionedPaths.collection(base)] = { get: { summary: `Get ${ct.label}`, tags: [ct.label] } }
-      } else {
-        paths[versionedPaths.collection(base)] = { get: { summary: `List published ${ct.label}`, tags: [ct.label] } }
-        paths[versionedPaths.item(base).replace(':slug', '{slug}')] = {
-          get: { summary: `Get ${ct.label} by slug`, tags: [ct.label] },
-        }
-      }
+  app.get(publicPaths.openapi(), async (c) => c.json((await openApiDocuments()).publicDocument()))
+  // Admin document — auth covered by the blanket use() above. It lists only
+  // the routes the caller's role may call; a role the registry does not know
+  // is refused the way createPermissionMiddleware refuses it.
+  app.get('/admin/api/openapi.json', async (c) => {
+    const user = (c as unknown as { get(k: 'user'): { role: string } }).get('user')
+    const role = rolesRegistry[user.role]
+    if (!role) {
+      return c.json({ ok: false, error: { code: 'INSUFFICIENT_PERMISSION', message: 'Insufficient permission' } }, 403)
     }
-
-    for (const tt of Object.values(registry.taxonomy_types) as ParsedTaxonomyType[]) {
-      paths[versionedPaths.taxonomyCollection(tt.name)] = { get: { summary: `List published ${tt.label}`, tags: [tt.label] } }
-      paths[versionedPaths.taxonomyItem(tt.name).replace(':id', '{id}')] = {
-        get: { summary: `Get ${tt.label} by id`, tags: [tt.label] },
-      }
-    }
-
-    paths[publicPaths.mediaCollection()] = { get: { summary: 'List media items', tags: ['Media'] } }
-    paths[publicPaths.mediaItem().replace(':id', '{id}')] = { get: { summary: 'Get media item by id', tags: ['Media'] } }
-
-    return c.json({
-      openapi: '3.0.3',
-      info: { title: 'Manguito CMS Public API', version: '1.0.0' },
-      paths,
-    })
+    return c.json((await openApiDocuments()).adminDocument(role))
   })
-  // Admin spec — auth covered by the blanket use() above
-  app.get('/admin/api/openapi.json', (c) =>
-    c.json({
-      openapi: '3.0.3',
-      info: { title: 'Manguito CMS Admin API', version: '1.0.0' },
-      paths: {},
-    })
-  )
 
   // ── Public routes ─────────────────────────────────────────────────────────────
   //
