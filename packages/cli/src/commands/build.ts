@@ -8,7 +8,6 @@ import { build as tsupBuild } from 'tsup'
 import { findSchemaDeprecations } from '@bobbykim/manguito-cms-core'
 import { generateSchemaFile } from '@bobbykim/manguito-cms-db'
 import { generateSchemaRegistry } from '../codegen/registry.js'
-import { generateRoutes } from '../codegen/routes.js'
 import { generateForms } from '../codegen/forms.js'
 import { generateServerEntries } from '../codegen/server-entries.js'
 import { generateProgrammaticRegistry } from '../codegen/programmatic-registry.js'
@@ -89,7 +88,6 @@ export async function runBuild(
 
   writeFileSync(join(generatedDir, 'schema.ts'), generateSchemaFile(registry), 'utf8')
   await generateSchemaRegistry(registry, generatedDir)
-  await generateRoutes(registry, generatedDir)
   await generateForms(registry, join(generatedDir, 'forms'))
 
   await generateVersionModel(versions.value.model, generatedDir)

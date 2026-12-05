@@ -1,0 +1,140 @@
+// The public OpenAPI document (spec docs/v2/openapi-docs.md §4): every public
+// GET route the app registers, unversioned, built from the same path builders
+// the routes use. Each route lists exactly the query parameters and error
+// codes its handler reads and returns (routes/content.ts, routes/media.ts).
+import { OpenAPIHono, z, type RouteConfig } from '@hono/zod-openapi'
+import type { ParsedContentType, ParsedTaxonomyType } from '@bobbykim/manguito-cms-core'
+import { createPublicPaths, createVersionedPaths } from '../paths.js'
+import { RELATION_FIELD_TYPES } from '../routes/query-params.js'
+import { VALID_MEDIA_TYPES } from '../routes/media.js'
+import { itemEnvelope, listEnvelope, mediaItemSchema, typeResponseSchema } from './field-schemas.js'
+import {
+  contentIndexEntry,
+  errorResponse,
+  idParams,
+  json,
+  listQueryParams,
+  pagination,
+  taxonomyIndexEntry,
+  toOpenApiPath,
+  type Codes,
+  type DocumentInput,
+  type OpenApiDocument,
+  type Responses,
+} from './document-parts.js'
+
+// ─── Responses ────────────────────────────────────────────────────────────────
+
+const ERROR_DESCRIPTIONS = {
+  400: 'Invalid query parameters',
+  404: 'Not found',
+  422: 'Validation error',
+  429: 'Too many requests',
+} as const
+type ErrorStatus = Exclude<keyof typeof ERROR_DESCRIPTIONS, 429>
+
+// A route's responses: 200, then its error codes by status. A list route
+// carrying the rate limiter adds its 429.
+function responses(ok: z.ZodType, errors: Partial<Record<ErrorStatus, Codes>>, rateLimited = false): Responses {
+  const out: Responses = { 200: { description: 'OK', content: json(ok) } }
+  for (const [status, codes] of Object.entries(errors) as Array<[`${ErrorStatus}`, Codes]>) {
+    out[status] = errorResponse(ERROR_DESCRIPTIONS[Number(status) as ErrorStatus], codes)
+  }
+  if (rateLimited) out[429] = errorResponse(ERROR_DESCRIPTIONS[429], ['RATE_LIMITED'])
+  return out
+}
+
+// ─── Parameters ───────────────────────────────────────────────────────────────
+
+// The content list's own query surface, as its handler builds it for the
+// unversioned pass: the shared list parameters, with the live relation fields
+// to include after the pagination ones.
+function contentListQuery(type: ParsedContentType) {
+  const { page, per_page, ...sortAndFilter } = listQueryParams(type)
+  return z.object({ page, per_page, include: includeParam(type), ...sortAndFilter })
+}
+
+function includeParam(type: ParsedContentType) {
+  const relations = type.fields.filter((f) => f.removed !== true && RELATION_FIELD_TYPES.has(f.field_type)).map((f) => f.name)
+  return z
+    .string()
+    .optional()
+    .openapi({ description: `Comma-separated relation fields to expand: ${relations.join(', ') || 'none'}.` })
+}
+
+const slugParams = z.object({ slug: z.string() })
+
+// ─── Document ─────────────────────────────────────────────────────────────────
+
+export function buildPublicDocument(input: DocumentInput): OpenApiDocument {
+  const { registry, prefix, rateLimited } = input
+  const paths = createVersionedPaths(prefix, null)
+  const fixed = createPublicPaths(prefix)
+  const api = new OpenAPIHono()
+
+  const get = (path: string, tag: string, summary: string, rest: Pick<RouteConfig, 'request' | 'responses'>) =>
+    api.openAPIRegistry.registerPath({ method: 'get', path: toOpenApiPath(path), tags: [tag], summary, ...rest })
+
+  get(paths.collection('content'), 'Index', 'List the content types', {
+    responses: responses(itemEnvelope(z.array(contentIndexEntry)), {}, rateLimited),
+  })
+  get(paths.collection('taxonomy'), 'Index', 'List the taxonomy types', {
+    responses: responses(itemEnvelope(z.array(taxonomyIndexEntry)), {}, rateLimited),
+  })
+
+  for (const type of Object.values(registry.content_types) as ParsedContentType[]) {
+    const base = type.default_base_path
+    const item = itemEnvelope(typeResponseSchema(type, registry, 'public-item'))
+    if (type.only_one) {
+      get(paths.collection(base), type.label, `Get the ${type.label}`, {
+        responses: responses(item, { 404: ['NOT_FOUND'] }),
+      })
+      continue
+    }
+    get(paths.collection(base), type.label, `List published ${type.label}`, {
+      request: { query: contentListQuery(type) },
+      responses: responses(
+        listEnvelope(typeResponseSchema(type, registry, 'public-list')),
+        { 400: ['INVALID_PAGINATION', 'INVALID_SORT_FIELD', 'INVALID_FILTER_FIELD', 'INVALID_INCLUDE_FIELD'] },
+        rateLimited
+      ),
+    })
+    get(paths.item(base), type.label, `Get a published ${type.label} by slug`, {
+      request: { params: slugParams, query: z.object({ include: includeParam(type) }) },
+      responses: responses(item, { 400: ['INVALID_INCLUDE_FIELD'], 404: ['SLUG_NOT_FOUND'] }),
+    })
+  }
+
+  for (const type of Object.values(registry.taxonomy_types) as ParsedTaxonomyType[]) {
+    get(paths.taxonomyCollection(type.name), type.label, `List published ${type.label}`, {
+      request: { query: z.object(pagination) },
+      responses: responses(
+        listEnvelope(typeResponseSchema(type, registry, 'public-list')),
+        { 400: ['INVALID_PAGINATION'] },
+        rateLimited
+      ),
+    })
+    get(paths.taxonomyItem(type.name), type.label, `Get a published ${type.label} by id`, {
+      request: { params: idParams },
+      responses: responses(itemEnvelope(typeResponseSchema(type, registry, 'public-item')), { 404: ['NOT_FOUND'] }),
+    })
+  }
+
+  get(fixed.mediaCollection(), 'Media', 'List media items', {
+    request: { query: z.object({ ...pagination, type: z.enum([...VALID_MEDIA_TYPES]).optional() }) },
+    responses: responses(
+      listEnvelope(mediaItemSchema()),
+      { 400: ['INVALID_PAGINATION'], 422: ['VALIDATION_ERROR'] },
+      rateLimited
+    ),
+  })
+  get(fixed.mediaItem(), 'Media', 'Get a media item by id', {
+    request: { params: idParams },
+    responses: responses(itemEnvelope(mediaItemSchema()), { 404: ['NOT_FOUND'] }),
+  })
+
+  return api.getOpenAPIDocument({
+    openapi: '3.0.3',
+    info: { title: `${input.name} Public API`, version: '1.0.0' },
+  })
+}

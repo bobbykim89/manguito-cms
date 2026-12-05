@@ -28,7 +28,6 @@ vi.mock('@bobbykim/manguito-cms-core', () => ({
   }),
 }))
 vi.mock('../src/codegen/registry.js', () => ({ generateSchemaRegistry: vi.fn().mockResolvedValue(undefined) }))
-vi.mock('../src/codegen/routes.js', () => ({ generateRoutes: vi.fn().mockResolvedValue(undefined) }))
 vi.mock('../src/codegen/forms.js', () => ({ generateForms: vi.fn().mockResolvedValue(undefined) }))
 vi.mock('../src/codegen/server-entries.js', () => ({ generateServerEntries: vi.fn().mockResolvedValue(undefined) }))
 vi.mock('../src/codegen/programmatic-registry.js', () => ({ generateProgrammaticRegistry: vi.fn().mockResolvedValue(undefined) }))
@@ -57,7 +56,6 @@ import {
   validateCrossReferences,
 } from '@bobbykim/manguito-cms-core'
 import { generateSchemaRegistry } from '../src/codegen/registry.js'
-import { generateRoutes } from '../src/codegen/routes.js'
 import { generateForms } from '../src/codegen/forms.js'
 import { generateVersionModel } from '../src/codegen/version-model.js'
 import { build as viteBuild } from 'vite'
@@ -97,7 +95,6 @@ describe('runBuild', () => {
     vi.mocked(findSchemaDeprecations).mockReturnValue([])
     vi.mocked(validateCrossReferences).mockReturnValue([])
     vi.mocked(generateSchemaRegistry).mockResolvedValue(undefined)
-    vi.mocked(generateRoutes).mockResolvedValue(undefined)
     vi.mocked(generateForms).mockResolvedValue(undefined)
     vi.mocked(generateVersionModel).mockResolvedValue(undefined)
     vi.mocked(viteBuild).mockResolvedValue({} as never)
@@ -109,14 +106,13 @@ describe('runBuild', () => {
   it('calls all codegen steps in correct order when schemas are valid', async () => {
     const callOrder: string[] = []
     vi.mocked(generateSchemaRegistry).mockImplementation(async () => { callOrder.push('registry'); })
-    vi.mocked(generateRoutes).mockImplementation(async () => { callOrder.push('routes'); })
     vi.mocked(generateForms).mockImplementation(async () => { callOrder.push('forms'); })
     vi.mocked(viteBuild).mockImplementation(async () => { callOrder.push('vite'); return {} as never })
     vi.mocked(tsupBuild).mockImplementation(async () => { callOrder.push('tsup'); return [] as never })
 
     await runBuild({}, { cwd: FAKE_CWD })
 
-    expect(callOrder).toEqual(['registry', 'routes', 'forms', 'vite', 'tsup'])
+    expect(callOrder).toEqual(['registry', 'forms', 'vite', 'tsup'])
   })
 
   it('lists all parse errors and calls process.exit(1) without running codegen', async () => {

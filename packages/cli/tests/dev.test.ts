@@ -37,7 +37,6 @@ vi.mock('@bobbykim/manguito-cms-core', () => ({
 }))
 vi.mock('../src/codegen/drizzle-config.js', () => ({ generateDrizzleConfig: vi.fn().mockResolvedValue(undefined) }))
 vi.mock('../src/codegen/registry.js', () => ({ generateSchemaRegistry: vi.fn().mockResolvedValue(undefined) }))
-vi.mock('../src/codegen/routes.js', () => ({ generateRoutes: vi.fn().mockResolvedValue(undefined) }))
 vi.mock('../src/codegen/forms.js', () => ({ generateForms: vi.fn().mockResolvedValue(undefined) }))
 vi.mock('../src/codegen/nav.js', () => ({ generateNav: vi.fn().mockResolvedValue(undefined) }))
 vi.mock('../src/codegen/version-model.js', () => ({
@@ -100,7 +99,6 @@ import { createServer as createViteServer } from 'vite'
 import { createServer as httpCreateServer } from 'node:http'
 import { generateDrizzleConfig } from '../src/codegen/drizzle-config.js'
 import { generateSchemaRegistry } from '../src/codegen/registry.js'
-import { generateRoutes } from '../src/codegen/routes.js'
 import { generateForms } from '../src/codegen/forms.js'
 import { generateNav } from '../src/codegen/nav.js'
 import { reduceVersionModel } from '../src/codegen/version-model.js'
@@ -188,7 +186,6 @@ describe('runDev', () => {
     vi.mocked(ensureLinkConstraints).mockResolvedValue([])
     vi.mocked(generateDrizzleConfig).mockResolvedValue(undefined)
     vi.mocked(generateSchemaRegistry).mockResolvedValue(undefined)
-    vi.mocked(generateRoutes).mockResolvedValue(undefined)
     vi.mocked(generateForms).mockResolvedValue(undefined)
     vi.mocked(generateNav).mockResolvedValue(undefined)
     vi.mocked(loadProgrammaticResolvers).mockResolvedValue(new Map())
@@ -221,7 +218,6 @@ describe('runDev', () => {
     expect(walkSchemaDirectory).toHaveBeenCalled()
     expect(generateDrizzleConfig).toHaveBeenCalled()
     expect(generateSchemaRegistry).toHaveBeenCalled()
-    expect(generateRoutes).toHaveBeenCalled()
     expect(generateForms).toHaveBeenCalled()
     expect(generateNav).toHaveBeenCalled()
     expect(createCmsApp).toHaveBeenCalled()
@@ -393,7 +389,7 @@ describe('runDev', () => {
     await vi.waitFor(() => expect(validateCrossReferences).toHaveBeenCalledTimes(2))
 
     expect(process.stderr.write).toHaveBeenCalledWith(expect.stringContaining('Changes not applied'))
-    expect(generateRoutes).toHaveBeenCalledTimes(1) // startup only
+    expect(generateSchemaRegistry).toHaveBeenCalledTimes(1) // startup only
   })
 
   it('keeps running when an edit has a schema parse error', async () => {
@@ -412,7 +408,7 @@ describe('runDev', () => {
       await vi.waitFor(() => expect(process.stderr.write).toHaveBeenCalledWith(expect.stringContaining('Changes not applied')))
 
       expect(exitSpy).not.toHaveBeenCalled()
-      expect(generateRoutes).toHaveBeenCalledTimes(1) // startup only
+      expect(generateSchemaRegistry).toHaveBeenCalledTimes(1) // startup only
     } finally {
       exitSpy.mockRestore()
     }
@@ -438,7 +434,6 @@ describe('runDev', () => {
     expect(generateDrizzleConfig).toHaveBeenCalledTimes(1)
     expect(writeFile).toHaveBeenCalledTimes(1)
     expect(generateSchemaRegistry).toHaveBeenCalledTimes(1)
-    expect(generateRoutes).toHaveBeenCalledTimes(1)
     expect(generateForms).toHaveBeenCalledTimes(1)
     expect(generateNav).toHaveBeenCalledTimes(1)
     expect(runDevMigration).toHaveBeenCalledTimes(1)

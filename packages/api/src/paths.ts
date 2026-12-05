@@ -54,3 +54,43 @@ export function createVersionedPaths(prefix: string, version: string | null): Ve
     taxonomyItem: (typeName) => `${root}/taxonomy/${typeName}/:id`,
   }
 }
+
+/** The admin surface. Fixed prefix, never versioned, independent of api.prefix. */
+export type AdminPaths = {
+  contentIndex(): string
+  taxonomyIndex(): string
+  contentCollection(typeName: string): string
+  contentItem(typeName: string): string
+  taxonomyCollection(typeName: string): string
+  taxonomyItem(typeName: string): string
+  mediaCollection(): string
+  mediaItem(): string
+  mediaUpload(kind: 'image' | 'video' | 'file'): string
+  mediaPresignedUrl(): string
+  mediaConfirm(): string
+  users(): string
+  userItem(): string
+  userResetPassword(): string
+  changePassword(): string
+}
+
+export function createAdminPaths(): AdminPaths {
+  const root = '/admin/api'
+  return {
+    contentIndex: () => `${root}/content`,
+    taxonomyIndex: () => `${root}/taxonomy`,
+    contentCollection: (typeName) => `${root}/content/${typeName}`,
+    contentItem: (typeName) => `${root}/content/${typeName}/:id`,
+    taxonomyCollection: (typeName) => `${root}/taxonomy/${typeName}`,
+    taxonomyItem: (typeName) => `${root}/taxonomy/${typeName}/:id`,
+    mediaCollection: () => `${root}/media`,
+    mediaItem: () => `${root}/media/:id`,
+    mediaUpload: (kind) => `${root}/media/${kind}`,
+    mediaPresignedUrl: () => `${root}/media/presigned-url`,
+    mediaConfirm: () => `${root}/media/confirm/:id`,
+    users: () => `${root}/users`,
+    userItem: () => `${root}/users/:id`,
+    userResetPassword: () => `${root}/users/:id/reset-password`,
+    changePassword: () => `${root}/users/change-password`,
+  }
+}
