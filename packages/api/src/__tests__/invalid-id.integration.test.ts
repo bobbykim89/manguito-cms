@@ -3,6 +3,7 @@ import { authenticatedRequest, getTestDb, seedRoleUsers } from '@bobbykim/mangui
 import type { DrizzlePostgresInstance } from '@bobbykim/manguito-cms-db'
 import { createCmsApp } from '../app'
 import { createLocalAdapter } from '../storage/adapters/local'
+import { singleQueryName } from '../graphql/naming'
 import { createOpenApiTables, dropOpenApiTables, makeOpenApiFixture, seedOpenApiRows, type SeededIds } from '../openapi/__tests__/openapi.fixture'
 
 // #105: an id that isn't a uuid must never reach Postgres's uuid cast and come
@@ -57,5 +58,25 @@ describe('a non-uuid id', () => {
     const res = await authenticatedRequest(app, 'admin', 'GET', `/admin/api/media/${ids.media.toUpperCase()}`)
     expect(res.status).toBe(200)
     expect(((await res.json()) as { data: { id: string } }).data.id).toBe(ids.media)
+  })
+
+  it('gets null from a GraphQL taxonomy lookup, like an unknown uuid', async () => {
+    // MUTATION: drop the uuid check from the taxonomy single resolver. The
+    // id then reaches Postgres's uuid cast and the query answers an error.
+    const { app } = createCmsApp({
+      registry: fx.registry, db, storage: createLocalAdapter(), resolvers: fx.resolvers,
+      graphql: { enabled: true, maxDepth: 8, maxComplexity: 1000, graphiql: false, introspection: false },
+    })
+    const field = singleQueryName(fx.names.tag)
+    const lookup = async (id: string) => {
+      const res = await app.request('/graphql', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ query: `query($id: ID!) { ${field}(id: $id) { id } }`, variables: { id } }),
+      })
+      return { status: res.status, body: await res.json() }
+    }
+    expect(await lookup(UNKNOWN)).toEqual({ status: 200, body: { data: { [field]: null } } })
+    expect(await lookup('not-a-uuid')).toEqual({ status: 200, body: { data: { [field]: null } } })
   })
 })

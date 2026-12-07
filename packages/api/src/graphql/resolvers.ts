@@ -3,6 +3,7 @@ import type { ParsedField } from '@bobbykim/manguito-cms-core'
 import type { GraphQLContext } from './context.js'
 import { translateFilters } from './filters.js'
 import { isColumnBacked, type FieldKeyMap } from '../field-keys.js'
+import { isUuid } from '../uuid.js'
 
 type Row = Record<string, unknown>
 
@@ -163,6 +164,8 @@ export function singletonResolver(typeName: string) {
 
 export function taxonomySingleResolver(typeName: string) {
   return async (_root: unknown, args: { id: string }, ctx: GraphQLContext): Promise<Row | null> => {
+    // A malformed id names no row; sent on, it would fail Postgres's uuid cast.
+    if (!isUuid(args.id)) return null
     const repo = ctx.repos[typeName]!
     const item = (await repo.findOne(args.id)) as Row | null
     return isPublished(item) ? item : null
