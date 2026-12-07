@@ -11,15 +11,17 @@ import { isPlainObject, paragraphItemsIn, paragraphTypeOf, type RelationInputErr
 // absent from the body is not checked. Reference and media ids are checked by
 // relation-input.ts.
 
-// Column bounds, as db codegen declares them.
-const VARCHAR_DEFAULT_LIMIT = 255
-const INTEGER_MIN = -2147483648
-const INTEGER_MAX = 2147483647
+// Column bounds, as db codegen declares them. The OpenAPI documents state
+// them on a request body.
+export const VARCHAR_DEFAULT_LIMIT = 255
+export const INTEGER_MIN = -2147483648
+export const INTEGER_MAX = 2147483647
 // decimal(10, 4): at most six digits before the point.
-const DECIMAL_LIMIT = 1_000_000
+export const DECIMAL_LIMIT = 1_000_000
 // An ISO date, optionally with a time and a zone. Its parts are checked as a
 // real calendar date below: Date.parse accepts 2026-02-30, Postgres does not.
-const ISO_TIMESTAMP =
+// The OpenAPI documents describe a body date with it too.
+export const ISO_TIMESTAMP =
   /^(\d{4})-(\d{2})-(\d{2})(?:[T ](\d{2}):(\d{2})(?::(\d{2})(?:\.\d+)?)?(?:Z|[+-]\d{2}:?\d{2})?)?$/
 // How Postgres returns a numeric column: a decimal string, such as "9.9900".
 const DECIMAL_STRING = /^-?\d+(?:\.\d+)?$/
@@ -56,8 +58,9 @@ export function emptyValuesToNull(
 
 // A declared pattern, compiled once. An invalid one (the parser does not
 // check that it compiles) is skipped, as it was before the API checked it.
+// The OpenAPI documents compile it here too, so they skip the same patterns.
 const compiled = new Map<string, RegExp | null>()
-function patternOf(source: string): RegExp | null {
+export function patternOf(source: string): RegExp | null {
   if (!compiled.has(source)) {
     let re: RegExp | null
     try {
@@ -73,7 +76,7 @@ function patternOf(source: string): RegExp | null {
 // Whether an ISO date string names a real moment Postgres can store: a month
 // and day that exist (no 2026-02-30), a year from 1, hours, minutes and
 // seconds in range.
-function isRealDate(value: string): boolean {
+export function isRealDate(value: string): boolean {
   const m = ISO_TIMESTAMP.exec(value)
   if (!m) return false
   const [y, mo, d, h = 0, mi = 0, sec = 0] = m.slice(1).map((part) => (part === undefined ? undefined : Number(part)))

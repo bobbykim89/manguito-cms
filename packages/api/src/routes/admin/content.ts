@@ -44,6 +44,7 @@ import type { createPermissionMiddleware } from '../../middleware/permission.js'
 import type { ContentRepos } from '../content.js'
 import { isColumnBacked } from '../../field-keys.js'
 import { projectRow, type Projectors } from '../../projector.js'
+import { createAdminPaths } from '../../paths.js'
 
 // ─── SQL helpers ─────────────────────────────────────────────────────────────
 
@@ -430,10 +431,11 @@ export function registerAdminContentRoutes(
   requirePermission: ReturnType<typeof createPermissionMiddleware>,
   db?: DrizzlePostgresInstance,
 ): void {
+  const paths = createAdminPaths()
+
   // ── Content type routes ───────────────────────────────────────────────────
 
   for (const [typeName, contentType] of Object.entries(registry.content_types)) {
-    const basePath = `content/${typeName}`
     const repo = repos[typeName]
     if (!repo) continue
 
@@ -469,7 +471,7 @@ export function registerAdminContentRoutes(
 
     // GET /admin/api/{base_path}
     app.get(
-      `/admin/api/${basePath}`,
+      paths.contentCollection(typeName),
       requirePermission('content:read'),
       async (c) => {
         const parsed = parseListQuery(c.req.url, schemaFieldNames, relationFieldNames, fieldKeys.columnFor)
@@ -513,10 +515,10 @@ export function registerAdminContentRoutes(
 
     // GET /admin/api/{base_path}/:id
     app.get(
-      `/admin/api/${basePath}/:id`,
+      paths.contentItem(typeName),
       requirePermission('content:read'),
       async (c) => {
-        const id = c.req.param('id')
+        const id = c.req.param('id')!
         const item = await repo.findOne(id)
 
         if (!item) {
@@ -539,7 +541,7 @@ export function registerAdminContentRoutes(
 
     // POST /admin/api/{base_path}
     app.post(
-      `/admin/api/${basePath}`,
+      paths.contentCollection(typeName),
       requirePermission('content:create'),
       async (c) => {
         const body = emptyValuesToNull(contentType.fields, (await c.req.json()) as Record<string, unknown>, registry)
@@ -693,10 +695,10 @@ export function registerAdminContentRoutes(
 
     // PATCH /admin/api/{base_path}/:id
     app.patch(
-      `/admin/api/${basePath}/:id`,
+      paths.contentItem(typeName),
       requirePermission('content:edit'),
       async (c) => {
-        const id = c.req.param('id')
+        const id = c.req.param('id')!
         const body = emptyValuesToNull(contentType.fields, (await c.req.json()) as Record<string, unknown>, registry)
 
         const existing = await repo.findOne(id)
@@ -838,7 +840,7 @@ export function registerAdminContentRoutes(
     // Registered only for singletons — collections keep POST/PATCH.
     if (contentType.only_one) {
       app.put(
-        `/admin/api/${basePath}`,
+        paths.contentCollection(typeName),
         requirePermission('content:edit'),
         async (c) => {
           const body = emptyValuesToNull(contentType.fields, (await c.req.json()) as Record<string, unknown>, registry)
@@ -861,10 +863,10 @@ export function registerAdminContentRoutes(
 
     // DELETE /admin/api/{base_path}/:id
     app.delete(
-      `/admin/api/${basePath}/:id`,
+      paths.contentItem(typeName),
       requirePermission('content:delete'),
       async (c) => {
-        const id = c.req.param('id')
+        const id = c.req.param('id')!
         const item = await repo.findOne(id)
 
         if (!item) {
@@ -926,7 +928,7 @@ export function registerAdminContentRoutes(
 
     // GET /admin/api/taxonomy/{type}
     app.get(
-      `/admin/api/taxonomy/${typeName}`,
+      paths.taxonomyCollection(typeName),
       requirePermission('content:read'),
       async (c) => {
         const parsed = parseListQuery(c.req.url, schemaFieldNames, relationFieldNames, fieldKeys.columnFor)
@@ -970,10 +972,10 @@ export function registerAdminContentRoutes(
 
     // GET /admin/api/taxonomy/{type}/:id
     app.get(
-      `/admin/api/taxonomy/${typeName}/:id`,
+      paths.taxonomyItem(typeName),
       requirePermission('content:read'),
       async (c) => {
-        const id = c.req.param('id')
+        const id = c.req.param('id')!
         const item = await repo.findOne(id)
 
         if (!item) {
@@ -995,7 +997,7 @@ export function registerAdminContentRoutes(
 
     // POST /admin/api/taxonomy/{type}
     app.post(
-      `/admin/api/taxonomy/${typeName}`,
+      paths.taxonomyCollection(typeName),
       requirePermission('content:create'),
       async (c) => {
         const body = emptyValuesToNull(taxonomyType.fields, (await c.req.json()) as Record<string, unknown>, registry)
@@ -1059,10 +1061,10 @@ export function registerAdminContentRoutes(
 
     // PATCH /admin/api/taxonomy/{type}/:id
     app.patch(
-      `/admin/api/taxonomy/${typeName}/:id`,
+      paths.taxonomyItem(typeName),
       requirePermission('content:edit'),
       async (c) => {
-        const id = c.req.param('id')
+        const id = c.req.param('id')!
         const body = emptyValuesToNull(taxonomyType.fields, (await c.req.json()) as Record<string, unknown>, registry)
 
         // Inbound boundary: the request body arrives label-keyed; everything
@@ -1142,10 +1144,10 @@ export function registerAdminContentRoutes(
 
     // DELETE /admin/api/taxonomy/{type}/:id
     app.delete(
-      `/admin/api/taxonomy/${typeName}/:id`,
+      paths.taxonomyItem(typeName),
       requirePermission('content:delete'),
       async (c) => {
-        const id = c.req.param('id')
+        const id = c.req.param('id')!
         const item = await repo.findOne(id)
 
         if (!item) {

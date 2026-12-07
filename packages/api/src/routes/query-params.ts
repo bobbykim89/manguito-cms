@@ -18,15 +18,21 @@ export const RELATION_FIELD_TYPES = new Set([
   'file',
 ])
 
+export const PAGINATION = {
+  DEFAULT_PAGE: 1,
+  DEFAULT_PER_PAGE: 10,
+  MAX_PER_PAGE: 100,
+} as const
+
 export function parsePagination(
   pageStr: string | undefined,
   perPageStr: string | undefined
 ): { ok: true; page: number; per_page: number } | { ok: false } {
-  const page = pageStr !== undefined ? Number(pageStr) : 1
-  const per_page = perPageStr !== undefined ? Number(perPageStr) : 10
+  const page = pageStr !== undefined ? Number(pageStr) : PAGINATION.DEFAULT_PAGE
+  const per_page = perPageStr !== undefined ? Number(perPageStr) : PAGINATION.DEFAULT_PER_PAGE
 
   if (!Number.isInteger(page) || page < 1) return { ok: false }
-  if (!Number.isInteger(per_page) || per_page < 1 || per_page > 100) return { ok: false }
+  if (!Number.isInteger(per_page) || per_page < 1 || per_page > PAGINATION.MAX_PER_PAGE) return { ok: false }
   return { ok: true, page, per_page }
 }
 

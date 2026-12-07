@@ -25,7 +25,6 @@ import {
 } from '@bobbykim/manguito-cms-core'
 import { generateDrizzleConfig } from '../codegen/drizzle-config.js'
 import { generateSchemaRegistry } from '../codegen/registry.js'
-import { generateRoutes } from '../codegen/routes.js'
 import { generateForms } from '../codegen/forms.js'
 import { generateNav } from '../codegen/nav.js'
 import { reduceVersionModel } from '../codegen/version-model.js'
@@ -161,7 +160,6 @@ export async function runDev(
 
   // 7. Write .manguito/ artifacts (drizzle config and schema.ts already written above)
   await generateSchemaRegistry(registry, manguitoDir)
-  await generateRoutes(registry, manguitoDir)
   await generateForms(registry, join(manguitoDir, 'forms'))
   await generateNav(registry, manguitoDir)
 
@@ -353,7 +351,6 @@ async function onSchemaFileChange(args: OnSchemaFileChangeArgs): Promise<void> {
   await generateDrizzleConfig(config, manguitoDir)
   await writeFile(join(manguitoDir, 'schema.ts'), generateSchemaFile(registry), 'utf8')
   await generateSchemaRegistry(registry, manguitoDir)
-  await generateRoutes(registry, manguitoDir)
   await generateForms(registry, join(manguitoDir, 'forms'))
   await generateNav(registry, manguitoDir)
 

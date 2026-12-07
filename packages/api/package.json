@@ -43,16 +43,6 @@
         "default": "./dist/runtime/index.js"
       }
     },
-    "./codegen": {
-      "import": {
-        "types": "./dist/codegen/index.d.mts",
-        "default": "./dist/codegen/index.mjs"
-      },
-      "require": {
-        "types": "./dist/codegen/index.d.ts",
-        "default": "./dist/codegen/index.js"
-      }
-    },
     "./graphql": {
       "import": {
         "types": "./dist/graphql/index.d.mts",

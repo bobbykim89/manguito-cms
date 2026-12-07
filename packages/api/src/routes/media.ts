@@ -1,20 +1,13 @@
 import type { Hono, Handler, MiddlewareHandler } from 'hono'
 import type { MediaRepository } from '@bobbykim/manguito-cms-core'
 import type { PublicPaths } from '../paths.js'
+import { parsePagination } from './query-params.js'
 
-const VALID_MEDIA_TYPES = new Set(['image', 'video', 'file'])
-
-function parsePagination(
-  pageStr: string | undefined,
-  perPageStr: string | undefined
-): { ok: true; page: number; per_page: number } | { ok: false } {
-  const page = pageStr !== undefined ? Number(pageStr) : 1
-  const per_page = perPageStr !== undefined ? Number(perPageStr) : 10
-
-  if (!Number.isInteger(page) || page < 1) return { ok: false }
-  if (!Number.isInteger(per_page) || per_page < 1 || per_page > 100) return { ok: false }
-  return { ok: true, page, per_page }
-}
+export const VALID_MEDIA_TYPES: ReadonlySet<'image' | 'video' | 'file'> = new Set([
+  'image',
+  'video',
+  'file',
+])
 
 export function registerPublicMediaRoutes(
   app: Hono,
@@ -38,7 +31,7 @@ export function registerPublicMediaRoutes(
     }
 
     const typeParam = c.req.query('type')
-    if (typeParam !== undefined && !VALID_MEDIA_TYPES.has(typeParam)) {
+    if (typeParam !== undefined && !(VALID_MEDIA_TYPES as ReadonlySet<string>).has(typeParam)) {
       return c.json(
         {
           ok: false,

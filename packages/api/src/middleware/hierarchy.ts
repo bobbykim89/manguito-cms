@@ -3,12 +3,20 @@ import type { RolesRegistry } from '../auth/registry.js'
 
 type AuthUser = { role: string }
 
+const HIERARCHY_CHECK = Symbol('manguito.hierarchyCheck')
+
+type TaggedHandler = MiddlewareHandler & { [HIERARCHY_CHECK]?: true }
+
+export function isHierarchyCheck(handler: unknown): boolean {
+  return typeof handler === 'function' && (handler as TaggedHandler)[HIERARCHY_CHECK] === true
+}
+
 export function createHierarchyMiddleware(
   registry: RolesRegistry,
   getUserRole: (id: string) => Promise<string | null>,
 ) {
   return function requireHierarchy(): MiddlewareHandler {
-    return async (c, next) => {
+    const handler: TaggedHandler = async (c, next) => {
       const user = c.get('user') as AuthUser | undefined
       const actingRole = user ? registry[user.role] : undefined
 
@@ -88,5 +96,7 @@ export function createHierarchyMiddleware(
 
       await next()
     }
+    handler[HIERARCHY_CHECK] = true
+    return handler
   }
 }

@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { createPublicPaths, createVersionedPaths, normalizePrefix } from '../paths'
+import { createAdminPaths, createPublicPaths, createVersionedPaths, normalizePrefix } from '../paths'
 
 describe('normalizePrefix', () => {
   it('defaults to /api', () => {
@@ -60,5 +60,28 @@ describe('createPublicPaths', () => {
     const p = createPublicPaths('/api') as Record<string, unknown>
     expect(p['collection']).toBeUndefined()
     expect(p['taxonomyCollection']).toBeUndefined()
+  })
+})
+
+describe('createAdminPaths', () => {
+  const p = createAdminPaths()
+
+  it('builds every admin route path', () => {
+    // MUTATION: contentCollection returning `/admin/api/${typeName}` (the generated file's bug)
+    expect(p.contentIndex()).toBe('/admin/api/content')
+    expect(p.taxonomyIndex()).toBe('/admin/api/taxonomy')
+    expect(p.contentCollection('content--post')).toBe('/admin/api/content/content--post')
+    expect(p.contentItem('content--post')).toBe('/admin/api/content/content--post/:id')
+    expect(p.taxonomyCollection('taxonomy--tag')).toBe('/admin/api/taxonomy/taxonomy--tag')
+    expect(p.taxonomyItem('taxonomy--tag')).toBe('/admin/api/taxonomy/taxonomy--tag/:id')
+    expect(p.mediaCollection()).toBe('/admin/api/media')
+    expect(p.mediaItem()).toBe('/admin/api/media/:id')
+    expect(p.mediaUpload('video')).toBe('/admin/api/media/video')
+    expect(p.mediaPresignedUrl()).toBe('/admin/api/media/presigned-url')
+    expect(p.mediaConfirm()).toBe('/admin/api/media/confirm/:id')
+    expect(p.users()).toBe('/admin/api/users')
+    expect(p.userItem()).toBe('/admin/api/users/:id')
+    expect(p.userResetPassword()).toBe('/admin/api/users/:id/reset-password')
+    expect(p.changePassword()).toBe('/admin/api/users/change-password')
   })
 })

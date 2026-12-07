@@ -2,11 +2,19 @@ import type { MiddlewareHandler } from 'hono'
 import type { Permission } from '@bobbykim/manguito-cms-core'
 import type { RolesRegistry } from '../auth/registry.js'
 
-type AuthUser = { role: string }
+export type AuthUser = { role: string }
+
+const GATE = Symbol('manguito.permissionGate')
+
+type GatedHandler = MiddlewareHandler & { [GATE]?: Permission }
+
+export function gateOf(handler: unknown): Permission | undefined {
+  return typeof handler === 'function' ? (handler as GatedHandler)[GATE] : undefined
+}
 
 export function createPermissionMiddleware(registry: RolesRegistry) {
   return function requirePermission(permission: Permission): MiddlewareHandler {
-    return async (c, next) => {
+    const handler: GatedHandler = async (c, next) => {
       const user = c.get('user') as AuthUser | undefined
       const role = user ? registry[user.role] : undefined
 
@@ -22,5 +30,7 @@ export function createPermissionMiddleware(registry: RolesRegistry) {
 
       await next()
     }
+    handler[GATE] = permission
+    return handler
   }
 }
