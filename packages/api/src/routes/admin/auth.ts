@@ -243,6 +243,6 @@ export function registerAuthRoutes(app: Hono, db: DrizzlePostgresInstance): void
     clearAuthCookie(c, 'auth_token')
     clearAuthCookie(c, 'refresh_token', '/admin/api/auth')
 
-    return c.json({ ok: true })
+    return c.json({ message: 'logged out' })
   })
 }

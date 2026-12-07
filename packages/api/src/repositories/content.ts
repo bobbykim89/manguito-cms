@@ -186,7 +186,7 @@ export function createDrizzleContentRepository<T>(
         throw codeError('INVALID_SORT_FIELD', `'${sort_by}' is not sortable.`)
       }
 
-      const offset = (page - 1) * per_page
+      const offset = page * per_page
       const conds = buildConditions(published_only, filters, search)
       const where = whereFragment(conds)
       const sortCol = sql.raw(quoteIdent(sort_by))
