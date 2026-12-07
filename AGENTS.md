@@ -83,7 +83,7 @@ Scripts live in the root package.json. The non-obvious ones:
 - Before pushing, run the `ci` steps locally: `pnpm lint`, `pnpm build:packages`, `pnpm typecheck`, `pnpm test`, `pnpm smoke`.
 - A test that reads a new environment variable needs it declared in turbo.json `passThroughEnv` for the `test` task: Turborepo hides undeclared variables, and `.env.test` masks the omission locally, so it fails only in CI.
 - The `ci` job name in .github/workflows/ci.yml is the check .github/rulesets/master.json requires; rename both together, and keep the workflow free of `paths` filters.
-- Releases: follow RELEASE.md. `scripts/release-pr.sh` (or the user-invoked `/release-pr` skill) prepares the version-bump PR on a `release/<date>` branch and asks before pushing; publishing then runs from master.
+- Releases: follow RELEASE.md. `scripts/release-pr.sh` prepares the version-bump PR on a `release/<date>` branch and asks before pushing; publishing then runs from master.
 
 ## Do not
 
@@ -99,7 +99,7 @@ These guidelines are for automated pull-request reviewers. Report only P0 and P1
 **P0 — blocks merge**
 
 - An import in shipped source that crosses a forbidden layer boundary: core imports db, api, admin or cli; db imports any workspace package but core; api imports admin or cli; admin imports db, api or cli. Tests may also import the private `@bobbykim/manguito-cms-test-fixtures` and `@bobbykim/manguito-cms-test-utils` packages. See "Layer boundaries" above.
-- An admin route (under `/admin/api`) registered without its permission middleware: `requirePermission`, or `requireHierarchy` where rank matters. The deliberately ungated routes are listed in `ADMIN_EXCLUDED` (packages/api/src/openapi/admin-document.ts) and `UNGATED` (its test, packages/api/src/openapi/__tests__/admin-document.test.ts). A new ungated route must be added to those lists, and the admin document's parity test fails if it isn't.
+- An admin route (under `/admin/api`) registered without its permission middleware: `requirePermission`, or `requireHierarchy` where rank matters. The deliberately ungated routes are pinned by `UNGATED` in packages/api/src/openapi/__tests__/admin-document.test.ts, plus the auth routes (login, refresh, logout) that `ADMIN_EXCLUDED` in packages/api/src/openapi/admin-document.ts keeps out of the admin OpenAPI document. `ADMIN_EXCLUDED` lists routes the document leaves out; it doesn't make a route ungated. Any route a PR adds to `ADMIN_EXCLUDED` or `UNGATED` must still be checked for its permission middleware, because the parity test skips routes in `ADMIN_EXCLUDED`.
 - Real or production-looking credentials, tokens, private keys or connection strings in the diff, including in `.env*` files other than `*.example`. Obviously fake test values, such as fixture passwords and `localhost` test URLs, are fine.
 - A `throw` for an expected control-flow failure (bad input, not found, conflict) where docs/adr/0001-throw-vs-result-boundary.md says to return a Result or an `{ ok: false, error }` envelope. Throwing is correct for fatal setup and lifecycle errors, as that ADR describes. An api request path that throws a coded error (`codeError(...)`), which the error handler turns into the envelope, follows the existing pattern.
 

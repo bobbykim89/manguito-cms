@@ -18,7 +18,7 @@ Facts the commands below rely on:
 
 Codex doesn't review drafts. If `gh pr view $PR --json isDraft -q .isDraft` is `true`, tell the maintainer to mark the PR ready (`gh pr ready`) and stop. Don't wait.
 
-Read the review state:
+Read the review state. Run it as one Bash call: shell variables don't carry over to the next call.
 
 ```bash
 HEAD=$(gh pr view $PR --json headRefOid -q .headRefOid)
@@ -26,23 +26,28 @@ STATE=$(gh api "repos/{owner}/{repo}/issues/$PR/comments" --paginate \
   --jq '.[] | select((.user.login // "")|startswith("chatgpt-codex-connector")) | .body' \
 | grep -o 'codex-review-state:v1 {.*} -->' | tail -1 \
 | sed 's/^codex-review-state:v1 //; s/ -->$//')
-printf '%s' "${STATE:-null}" | jq -r --arg h "$HEAD" 'if .code_review.status=="completed" and .code_review.commit_sha==$h then "complete" else "pending" end'
+printf '%s' "${STATE:-null}" | jq -c --arg h "$HEAD" '{verdict: (if .code_review.status != "completed" then "pending" elif .code_review.commit_sha == $h then "complete" else "stale" end), code_review}'
 ```
 
-- **`complete`**: keep `$STATE` (step 2 reads `code_review.has_any_findings` and `has_unresolved_findings` from it) and go on.
-- **`pending`**: wait. Use the Monitor tool with an until-loop that re-runs the commands about every 60 seconds and stops at `complete`. Give up after 30 minutes and tell the maintainer the review never finished.
-- **A completed review whose `commit_sha` is an older commit** is stale. Codex does not re-review on push. If nobody asked for a re-review after the head moved, tell the maintainer instead of waiting out the timeout.
+It prints one line of JSON: a `verdict`, plus the `code_review` object step 2 needs (`has_any_findings`, `has_unresolved_findings`). Keep that line in your notes.
+
+- **`complete`**: the review covers the head commit. Go on.
+- **`pending`**: Codex hasn't finished, or hasn't started (no summary comment yet). Wait: run the same command in a background loop (Bash `run_in_background` with an until-loop, or the Monitor tool) about every 60 seconds. Stop at `complete` or `stale`, and give up after 30 minutes. If it times out, tell the maintainer the review never finished.
+- **`stale`**: Codex finished, but on an older commit. Codex doesn't re-review on push. Stop and tell the maintainer, and offer to comment `@codex review` (an outward step, so wait for their yes). Don't wait out the timeout.
 
 ## 2. Collect the findings
 
 ```bash
-gh api graphql -F o='{owner}' -F n='{repo}' -F p=$PR -f query='query($o:String!,$n:String!,$p:Int!){repository(owner:$o,name:$n){pullRequest(number:$p){reviewThreads(first:100){nodes{id isResolved isOutdated path line comments(first:20){nodes{author{login} body url}}}}}}}' \
-  --jq '[.data.repository.pullRequest.reviewThreads.nodes[] | select(.isResolved|not) | select((.comments.nodes[0].author.login // "")|startswith("chatgpt-codex-connector"))]'
+gh api graphql --paginate -F o='{owner}' -F n='{repo}' -F p=$PR -f query='query($o:String!,$n:String!,$p:Int!,$endCursor:String){repository(owner:$o,name:$n){pullRequest(number:$p){reviewThreads(first:100,after:$endCursor){pageInfo{hasNextPage endCursor} nodes{id isResolved isOutdated path line comments(first:20){nodes{author{login} body url}}}}}}}' \
+  --jq '.data.repository.pullRequest.reviewThreads.nodes[] | select(.isResolved|not) | select((.comments.nodes[0].author.login // "")|startswith("chatgpt-codex-connector"))' \
+| jq -s .
 ```
+
+`--paginate` follows `endCursor` through every page of threads, so a long PR loses none. Each thread fetches at most 20 comments: Codex's claim plus the replies. Only the first comment decides the verdict.
 
 Each element is one finding. The first comment is Codex's claim, and later comments are the replies already on the thread. `isOutdated: true` means the lines it points at have changed since.
 
-If the list is empty and `has_any_findings` is false, report that Codex found nothing and stop. If the list is empty but `has_unresolved_findings` is true, the findings are somewhere this query doesn't reach. Look at `gh pr view $PR --comments` and the review bodies (`gh api "repos/{owner}/{repo}/pulls/$PR/reviews"`) before reporting.
+Read `has_any_findings` and `has_unresolved_findings` from step 1's JSON line. If the list is empty and `has_any_findings` is false, report that Codex found nothing and stop. If the list is empty but `has_unresolved_findings` is true, the findings are somewhere this query doesn't reach. Look at `gh pr view $PR --comments` and the review bodies (`gh api "repos/{owner}/{repo}/pulls/$PR/reviews"`) before reporting.
 
 ## 3. Sort each finding
 
@@ -91,7 +96,7 @@ Until that yes, nothing leaves this machine: no commit push, no thread reply, no
 
 ## 6. One re-review
 
-If you pushed fixes, comment `gh pr comment $PR --body "@codex review"`. Wait as in step 1; the head is now your fix commit. Then run step 2 again. Its list now holds the real threads you left open in round 1, which you recognise by the noted ids, plus any new findings.
+If you pushed fixes, comment `gh pr comment $PR --body "@codex review"`. Wait as in step 1; the head is now your fix commit, so a `stale` verdict means Codex hasn't picked up the request yet. Keep waiting on `stale` here, up to the same 30 minutes. Then run step 2 again. Its list now holds the real threads you left open in round 1, which you recognise by the noted ids, plus any new findings.
 
 Sort the new findings as in step 3. For each round-1 thread, add a row:
 
