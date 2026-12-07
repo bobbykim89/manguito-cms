@@ -88,7 +88,7 @@ describe('GET /admin/api/users/:id', () => {
   it('does not include password_hash, token_version, or temporary_password', async () => {
     // The DB query only selects safe columns; this test confirms nothing leaks
     const safeRow = {
-      id: 'user-id-1',
+      id: '00000000-0000-4000-8000-000000000001',
       email: 'user@example.com',
       role: 'editor',
       must_change_password: false,
@@ -100,7 +100,7 @@ describe('GET /admin/api/users/:id', () => {
     }
     const app = buildApp(db)
 
-    const res = await app.request('/admin/api/users/user-id-1')
+    const res = await app.request('/admin/api/users/00000000-0000-4000-8000-000000000001')
 
     expect(res.status).toBe(200)
     const body = await res.json() as { ok: boolean; data: Record<string, unknown> }
@@ -108,7 +108,7 @@ describe('GET /admin/api/users/:id', () => {
     expect('password_hash' in body.data).toBe(false)
     expect('token_version' in body.data).toBe(false)
     expect('temporary_password' in body.data).toBe(false)
-    expect(body.data['id']).toBe('user-id-1')
+    expect(body.data['id']).toBe('00000000-0000-4000-8000-000000000001')
     expect(body.data['email']).toBe('user@example.com')
     expect(body.data['role']).toBe('editor')
   })
@@ -116,7 +116,7 @@ describe('GET /admin/api/users/:id', () => {
 
 describe('PATCH /admin/api/users/:id', () => {
   it('self role change → 403 INSUFFICIENT_PRIVILEGE', async () => {
-    const actingUserId = 'self-user-id'
+    const actingUserId = '00000000-0000-4000-8000-0000000000aa'
     const db: DbMock = { execute: vi.fn() }
     const app = buildApp(db, actingUserId)
 
@@ -138,7 +138,7 @@ describe('PATCH /admin/api/users/:id', () => {
 
 describe('DELETE /admin/api/users/:id', () => {
   it('self delete → 403 INSUFFICIENT_PRIVILEGE', async () => {
-    const actingUserId = 'self-user-id'
+    const actingUserId = '00000000-0000-4000-8000-0000000000aa'
     const db: DbMock = { execute: vi.fn() }
     const app = buildApp(db, actingUserId)
 

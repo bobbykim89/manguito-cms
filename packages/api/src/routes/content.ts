@@ -15,6 +15,7 @@ import {
   parseInclude,
   parseFilters,
 } from './query-params.js'
+import { requireUuidParam } from '../middleware/uuid-param.js'
 
 export type ContentRepos = Record<string, ContentRepository<unknown>>
 
@@ -383,7 +384,7 @@ export function registerPublicContentRoutes(
       return c.json({ ...result, data })
     })
 
-    app.get(paths.taxonomyItem(typeName), async (c) => {
+    app.get(paths.taxonomyItem(typeName), requireUuidParam('Taxonomy term not found'), async (c) => {
       // See the ':slug' comment above — same widened-string-return caveat applies.
       const id = c.req.param('id')!
       const item = await repo.findOne(id)

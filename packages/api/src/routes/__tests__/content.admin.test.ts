@@ -308,10 +308,10 @@ describe('admin content routes', () => {
 
   describe('PATCH — publish validation', () => {
     it('PATCH with published: true and missing required fields returns 422 PUBLISH_VALIDATION_ERROR', async () => {
-      const existingItem = { id: 'item-1', blog_title: '', blog_meta_title: '', published: false }
+      const existingItem = { id: '00000000-0000-4000-8000-000000000001', blog_title: '', blog_meta_title: '', published: false }
       ;(mockBlogRepo.findOne as ReturnType<typeof vi.fn>).mockResolvedValue(existingItem)
 
-      const res = await app.request('/admin/api/content/blog-post/item-1', {
+      const res = await app.request('/admin/api/content/blog-post/00000000-0000-4000-8000-000000000001', {
         method: 'PATCH',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ published: true }),
@@ -329,12 +329,12 @@ describe('admin content routes', () => {
     })
 
     it('PATCH with published: false succeeds even when required fields are empty', async () => {
-      const existingItem = { id: 'item-1', blog_title: '', blog_meta_title: '', published: true }
+      const existingItem = { id: '00000000-0000-4000-8000-000000000001', blog_title: '', blog_meta_title: '', published: true }
       const updatedItem = { ...existingItem, published: false }
       ;(mockBlogRepo.findOne as ReturnType<typeof vi.fn>).mockResolvedValue(existingItem)
       ;(mockBlogRepo.update as ReturnType<typeof vi.fn>).mockResolvedValue(updatedItem)
 
-      const res = await app.request('/admin/api/content/blog-post/item-1', {
+      const res = await app.request('/admin/api/content/blog-post/00000000-0000-4000-8000-000000000001', {
         method: 'PATCH',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ published: false }),
@@ -408,7 +408,7 @@ describe('admin content routes', () => {
   describe('media reference counting — top-level image field', () => {
     it('POST with an image set increments that media id', async () => {
       ;(mockMediaTypeRepo.create as ReturnType<typeof vi.fn>).mockResolvedValue({
-        id: 'item-1',
+        id: '00000000-0000-4000-8000-000000000001',
         slug: 'page-1',
         hero_image: 'media-a',
       })
@@ -426,7 +426,7 @@ describe('admin content routes', () => {
 
     it('POST with no image set does not touch reference counts', async () => {
       ;(mockMediaTypeRepo.create as ReturnType<typeof vi.fn>).mockResolvedValue({
-        id: 'item-1',
+        id: '00000000-0000-4000-8000-000000000001',
         slug: 'page-1',
         hero_image: null,
       })
@@ -444,16 +444,16 @@ describe('admin content routes', () => {
 
     it('PATCH replacing the image decrements the old id and increments the new one', async () => {
       ;(mockMediaTypeRepo.findOne as ReturnType<typeof vi.fn>).mockResolvedValue({
-        id: 'item-1',
+        id: '00000000-0000-4000-8000-000000000001',
         slug: 'page-1',
         hero_image: 'media-old',
       })
       ;(mockMediaTypeRepo.update as ReturnType<typeof vi.fn>).mockResolvedValue({
-        id: 'item-1',
+        id: '00000000-0000-4000-8000-000000000001',
         hero_image: 'media-new',
       })
 
-      const res = await app.request('/admin/api/content/page-with-image/item-1', {
+      const res = await app.request('/admin/api/content/page-with-image/00000000-0000-4000-8000-000000000001', {
         method: 'PATCH',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ hero_image: 'media-new' }),
@@ -466,16 +466,16 @@ describe('admin content routes', () => {
 
     it('PATCH resending the same image id is a no-op for reference counts', async () => {
       ;(mockMediaTypeRepo.findOne as ReturnType<typeof vi.fn>).mockResolvedValue({
-        id: 'item-1',
+        id: '00000000-0000-4000-8000-000000000001',
         slug: 'page-1',
         hero_image: 'media-a',
       })
       ;(mockMediaTypeRepo.update as ReturnType<typeof vi.fn>).mockResolvedValue({
-        id: 'item-1',
+        id: '00000000-0000-4000-8000-000000000001',
         hero_image: 'media-a',
       })
 
-      const res = await app.request('/admin/api/content/page-with-image/item-1', {
+      const res = await app.request('/admin/api/content/page-with-image/00000000-0000-4000-8000-000000000001', {
         method: 'PATCH',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ hero_image: 'media-a' }),
@@ -488,16 +488,16 @@ describe('admin content routes', () => {
 
     it('PATCH clearing the image only decrements the old id', async () => {
       ;(mockMediaTypeRepo.findOne as ReturnType<typeof vi.fn>).mockResolvedValue({
-        id: 'item-1',
+        id: '00000000-0000-4000-8000-000000000001',
         slug: 'page-1',
         hero_image: 'media-old',
       })
       ;(mockMediaTypeRepo.update as ReturnType<typeof vi.fn>).mockResolvedValue({
-        id: 'item-1',
+        id: '00000000-0000-4000-8000-000000000001',
         hero_image: null,
       })
 
-      const res = await app.request('/admin/api/content/page-with-image/item-1', {
+      const res = await app.request('/admin/api/content/page-with-image/00000000-0000-4000-8000-000000000001', {
         method: 'PATCH',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ hero_image: null }),
@@ -510,16 +510,16 @@ describe('admin content routes', () => {
 
     it('PATCH not touching the image field does not change reference counts', async () => {
       ;(mockMediaTypeRepo.findOne as ReturnType<typeof vi.fn>).mockResolvedValue({
-        id: 'item-1',
+        id: '00000000-0000-4000-8000-000000000001',
         slug: 'page-1',
         hero_image: 'media-a',
       })
       ;(mockMediaTypeRepo.update as ReturnType<typeof vi.fn>).mockResolvedValue({
-        id: 'item-1',
+        id: '00000000-0000-4000-8000-000000000001',
         slug: 'page-1-renamed',
       })
 
-      const res = await app.request('/admin/api/content/page-with-image/item-1', {
+      const res = await app.request('/admin/api/content/page-with-image/00000000-0000-4000-8000-000000000001', {
         method: 'PATCH',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ slug: 'page-1-renamed' }),
@@ -584,7 +584,7 @@ describe('admin content routes', () => {
 
     it('POST content with published: false succeeds under the same selective stub', async () => {
       ;(mockBlogRepo.create as ReturnType<typeof vi.fn>).mockResolvedValue({
-        id: 'item-1',
+        id: '00000000-0000-4000-8000-000000000001',
         slug: 'draft-attempt',
         blog_title: 'Test',
         blog_meta_title: 'Meta',
@@ -738,12 +738,12 @@ describe('admin publish validation with a divergent field label', () => {
 
   it('publishes when the required value is already stored under its column', async () => {
     const repo = makeMockRepo()
-    const existing = { id: 'item-1', slug: 'a', published: false, blog_title: 'Hello' }
+    const existing = { id: '00000000-0000-4000-8000-000000000001', slug: 'a', published: false, blog_title: 'Hello' }
     ;(repo.findOne as ReturnType<typeof vi.fn>).mockResolvedValue(existing)
     ;(repo.update as ReturnType<typeof vi.fn>).mockResolvedValue({ ...existing, published: true })
     const app = buildDivergentAdminApp(repo, [requiredDivergentField])
 
-    const res = await app.request('/admin/api/content/divergent-post/item-1', {
+    const res = await app.request('/admin/api/content/divergent-post/00000000-0000-4000-8000-000000000001', {
       method: 'PATCH',
       headers: { 'content-type': 'application/json' },
       body: JSON.stringify({ published: true }),
@@ -757,11 +757,11 @@ describe('admin publish validation with a divergent field label', () => {
 
   it('still refuses to publish when the storage column is empty', async () => {
     const repo = makeMockRepo()
-    const existing = { id: 'item-1', slug: 'a', published: false, blog_title: '' }
+    const existing = { id: '00000000-0000-4000-8000-000000000001', slug: 'a', published: false, blog_title: '' }
     ;(repo.findOne as ReturnType<typeof vi.fn>).mockResolvedValue(existing)
     const app = buildDivergentAdminApp(repo, [requiredDivergentField])
 
-    const res = await app.request('/admin/api/content/divergent-post/item-1', {
+    const res = await app.request('/admin/api/content/divergent-post/00000000-0000-4000-8000-000000000001', {
       method: 'PATCH',
       headers: { 'content-type': 'application/json' },
       body: JSON.stringify({ published: true }),
@@ -843,7 +843,7 @@ describe('admin reads project nested rows recursively', () => {
   it('projects paragraph children to labels on an admin read', async () => {
     const repo = makeMockRepo()
     ;(repo.findOne as ReturnType<typeof vi.fn>).mockResolvedValue({
-      id: 'p1',
+      id: '00000000-0000-4000-8000-0000000000b1',
       slug: 'a',
       published: false,
       blog_title: 'Hi',
@@ -851,10 +851,10 @@ describe('admin reads project nested rows recursively', () => {
 
     const app = adminAppForDivergentPostWithCards(repo, {
       // loadParagraphRows reads through db.execute; return one storage-keyed child.
-      execute: async () => ({ rows: [{ id: 'c1', parent_id: 'p1', blog_title: 'One', order: 0 }] }),
+      execute: async () => ({ rows: [{ id: 'c1', parent_id: '00000000-0000-4000-8000-0000000000b1', blog_title: 'One', order: 0 }] }),
     })
 
-    const res = await app.request('/admin/api/content/divergent-post/p1')
+    const res = await app.request('/admin/api/content/divergent-post/00000000-0000-4000-8000-0000000000b1')
     const body = await res.json()
 
     expect(res.status).toBe(200)

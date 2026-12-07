@@ -6,6 +6,7 @@ import { hashPassword, verifyPassword } from '../../auth/password.js'
 import type { createPermissionMiddleware } from '../../middleware/permission.js'
 import type { createHierarchyMiddleware } from '../../middleware/hierarchy.js'
 import { createAdminPaths } from '../../paths.js'
+import { requireUuidParam } from '../../middleware/uuid-param.js'
 
 // ─── Types ────────────────────────────────────────────────────────────────────
 
@@ -113,7 +114,7 @@ export function registerUserRoutes(
   })
 
   // GET /admin/api/users/:id
-  app.get(paths.userItem(), requirePermission('users:read'), async (c) => {
+  app.get(paths.userItem(), requirePermission('users:read'), requireUuidParam('User not found.'), async (c) => {
     const id = c.req.param('id')!
 
     const result = await db.execute(
@@ -235,6 +236,7 @@ export function registerUserRoutes(
   app.patch(
     paths.userItem(),
     requirePermission('users:edit'),
+    requireUuidParam('User not found.'),
     requireHierarchy(),
     async (c) => {
       const id = c.req.param('id')!
@@ -345,6 +347,7 @@ export function registerUserRoutes(
   app.delete(
     paths.userItem(),
     requirePermission('users:delete'),
+    requireUuidParam('User not found.'),
     requireHierarchy(),
     async (c) => {
       const id = c.req.param('id')!
@@ -382,6 +385,7 @@ export function registerUserRoutes(
   app.post(
     paths.userResetPassword(),
     requirePermission('users:edit'),
+    requireUuidParam('User not found.'),
     requireHierarchy(),
     async (c) => {
       const id = c.req.param('id')!

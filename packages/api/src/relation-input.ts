@@ -2,6 +2,7 @@ import { sql } from 'drizzle-orm'
 import { relationCardinality } from '@bobbykim/manguito-cms-core'
 import type { ParsedField, SchemaRegistry } from '@bobbykim/manguito-cms-core'
 import type { DrizzlePostgresInstance } from '@bobbykim/manguito-cms-db'
+import { isUuid } from './uuid.js'
 
 // Checks on relation values in an admin write, all run before any write.
 // checkRelationInput (shape), checkRequiredInParagraphItems and
@@ -16,13 +17,6 @@ import type { DrizzlePostgresInstance } from '@bobbykim/manguito-cms-db'
 // update leaves them untouched. Reference ids must be UUIDs: Postgres refuses
 // anything else (22P02) only after earlier statements of the write have run.
 export type RelationInputError = { field: string; message: string }
-
-// The canonical 8-4-4-4-12 hex form, which Postgres's uuid type accepts.
-const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
-
-function isUuid(v: unknown): v is string {
-  return typeof v === 'string' && UUID_RE.test(v)
-}
 
 export function isPlainObject(v: unknown): v is Record<string, unknown> {
   return typeof v === 'object' && v !== null && !Array.isArray(v)

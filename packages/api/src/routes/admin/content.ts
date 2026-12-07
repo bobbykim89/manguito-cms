@@ -45,6 +45,7 @@ import type { ContentRepos } from '../content.js'
 import { isColumnBacked } from '../../field-keys.js'
 import { projectRow, type Projectors } from '../../projector.js'
 import { createAdminPaths } from '../../paths.js'
+import { requireUuidParam } from '../../middleware/uuid-param.js'
 
 // ─── SQL helpers ─────────────────────────────────────────────────────────────
 
@@ -517,6 +518,7 @@ export function registerAdminContentRoutes(
     app.get(
       paths.contentItem(typeName),
       requirePermission('content:read'),
+      requireUuidParam('Not found'),
       async (c) => {
         const id = c.req.param('id')!
         const item = await repo.findOne(id)
@@ -697,6 +699,7 @@ export function registerAdminContentRoutes(
     app.patch(
       paths.contentItem(typeName),
       requirePermission('content:edit'),
+      requireUuidParam('Not found'),
       async (c) => {
         const id = c.req.param('id')!
         const body = emptyValuesToNull(contentType.fields, (await c.req.json()) as Record<string, unknown>, registry)
@@ -865,6 +868,7 @@ export function registerAdminContentRoutes(
     app.delete(
       paths.contentItem(typeName),
       requirePermission('content:delete'),
+      requireUuidParam('Not found'),
       async (c) => {
         const id = c.req.param('id')!
         const item = await repo.findOne(id)
@@ -974,6 +978,7 @@ export function registerAdminContentRoutes(
     app.get(
       paths.taxonomyItem(typeName),
       requirePermission('content:read'),
+      requireUuidParam('Taxonomy term not found'),
       async (c) => {
         const id = c.req.param('id')!
         const item = await repo.findOne(id)
@@ -1063,6 +1068,7 @@ export function registerAdminContentRoutes(
     app.patch(
       paths.taxonomyItem(typeName),
       requirePermission('content:edit'),
+      requireUuidParam('Taxonomy term not found'),
       async (c) => {
         const id = c.req.param('id')!
         const body = emptyValuesToNull(taxonomyType.fields, (await c.req.json()) as Record<string, unknown>, registry)
@@ -1146,6 +1152,7 @@ export function registerAdminContentRoutes(
     app.delete(
       paths.taxonomyItem(typeName),
       requirePermission('content:delete'),
+      requireUuidParam('Taxonomy term not found'),
       async (c) => {
         const id = c.req.param('id')!
         const item = await repo.findOne(id)
