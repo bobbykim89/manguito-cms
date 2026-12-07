@@ -89,7 +89,7 @@ type AdminRoute = {
 const PUBLISHING = 'publishing (`published: true`) also requires `content:edit`'
 const FIRST_SAVE = 'the first save also requires `content:create`'
 const HIERARCHY =
-  'the target user\'s role (on create, the role requested) must rank below yours, or the request is refused (`INSUFFICIENT_PRIVILEGE`)'
+  'the target user\'s current role, and any role the request gives them, must rank below yours, or the request is refused (`INSUFFICIENT_PRIVILEGE`)'
 
 // INVALID_INCLUDE_FIELD too (ruling R5): the list parses `include`, so a
 // client that sends it gets this code, though the parameter is undocumented.
@@ -370,7 +370,7 @@ function userRoutes(): AdminRoute[] {
       method: 'patch', path: paths.userItem(), tag, summary: "Edit a user's email or role",
       request: { params: idParams, body: jsonBody(z.object({ email: z.string(), role: z.string() }).partial()) },
       ok: success(itemEnvelope(userSchema())),
-      errors: { 400: ['INVALID_ROLE'], 404: ['NOT_FOUND'], 409: ['EMAIL_CONFLICT'] },
+      errors: { 400: ['INVALID_ROLE'], 404: ['NOT_FOUND'], 409: ['EMAIL_CONFLICT'], 422: ['VALIDATION_ERROR'] },
       forbidden: ['changing your own role is refused'],
     },
     {

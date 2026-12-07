@@ -33,7 +33,10 @@ export function createHierarchyMiddleware(
       const method = c.req.method
       const targetId = c.req.param('id') as string | undefined
 
-      let targetRoleName: string | null = null
+      // Every role the acting user must outrank: the role being given, and on an
+      // existing user also the role they hold now, so a lower rank can neither
+      // grant a role above itself nor demote someone above it.
+      const roleNames: string[] = []
 
       if (method === 'POST' && !targetId) {
         // POST /admin/api/users — create; role must be in request body
@@ -43,8 +46,7 @@ export function createHierarchyMiddleware(
         } catch {
           // malformed body — role is absent, treated as INVALID_ROLE below
         }
-        targetRoleName = typeof body.role === 'string' ? body.role : null
-        if (!targetRoleName) {
+        if (typeof body.role !== 'string' || !body.role) {
           return c.json(
             {
               ok: false,
@@ -53,45 +55,45 @@ export function createHierarchyMiddleware(
             400,
           )
         }
-      } else if (method === 'PATCH' && targetId) {
-        // PATCH /admin/api/users/:id — update; role from body if present, else from DB
-        let bodyRole: string | undefined
-        try {
-          const body = await c.req.json<{ role?: unknown }>()
-          if (typeof body.role === 'string') bodyRole = body.role
-        } catch {
-          // no JSON body — fall through to DB lookup
-        }
-        targetRoleName = bodyRole ?? (await getUserRole(targetId))
+        roleNames.push(body.role)
       } else if (targetId) {
-        // DELETE /admin/api/users/:id or POST /admin/api/users/:id/reset-password
-        targetRoleName = await getUserRole(targetId)
+        // PATCH, DELETE or reset-password on /admin/api/users/:id
+        const currentRole = await getUserRole(targetId)
+        // Target user not found — let the route handler return 404
+        if (currentRole === null) return next()
+        roleNames.push(currentRole)
+
+        if (method === 'PATCH') {
+          try {
+            const body = await c.req.json<{ role?: unknown }>()
+            if (typeof body.role === 'string') roleNames.push(body.role)
+          } catch {
+            // no JSON body — only the current role applies
+          }
+        }
       }
 
-      // Target user not found — let the route handler return 404
-      if (targetRoleName === null) {
-        return next()
-      }
+      for (const roleName of roleNames) {
+        const targetRole = registry[roleName]
+        if (!targetRole) {
+          return c.json(
+            {
+              ok: false,
+              error: { code: 'INVALID_ROLE', message: `Role "${roleName}" is not valid` },
+            },
+            400,
+          )
+        }
 
-      const targetRole = registry[targetRoleName]
-      if (!targetRole) {
-        return c.json(
-          {
-            ok: false,
-            error: { code: 'INVALID_ROLE', message: `Role "${targetRoleName}" is not valid` },
-          },
-          400,
-        )
-      }
-
-      if (actingRole.hierarchy_level >= targetRole.hierarchy_level) {
-        return c.json(
-          {
-            ok: false,
-            error: { code: 'INSUFFICIENT_PRIVILEGE', message: 'Insufficient privilege' },
-          },
-          403,
-        )
+        if (actingRole.hierarchy_level >= targetRole.hierarchy_level) {
+          return c.json(
+            {
+              ok: false,
+              error: { code: 'INSUFFICIENT_PRIVILEGE', message: 'Insufficient privilege' },
+            },
+            403,
+          )
+        }
       }
 
       await next()

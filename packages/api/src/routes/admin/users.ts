@@ -270,6 +270,13 @@ export function registerUserRoutes(
         )
       }
 
+      if (body.email !== undefined && (typeof body.email !== 'string' || !body.email.trim())) {
+        return c.json(
+          { ok: false, error: { code: 'VALIDATION_ERROR', message: 'email must be a non-empty string.' } },
+          422,
+        )
+      }
+
       const existingResult = await db.execute(
         sql`SELECT id, email, role_id FROM users WHERE id = ${id} LIMIT 1`,
       )
