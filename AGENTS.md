@@ -91,3 +91,32 @@ Scripts live in the root package.json. The non-obvious ones:
 - Create JavaScript files — TypeScript only
 - Import across forbidden layer boundaries
 - Throw exceptions for expected failure conditions — use Result type
+
+## Review guidelines
+
+These guidelines are for automated pull-request reviewers. Report only P0 and P1 findings, and tie each one to a concrete failure or to a rule below. Don't report a finding that rests on a rule this file doesn't contain.
+
+**P0 — blocks merge**
+
+- An import that crosses a forbidden layer boundary: core imports db, api, admin or cli; db imports anything but core; api imports admin or cli; admin imports db, api or cli. See "Layer boundaries" above.
+- An admin route (under `/admin/api`) registered without its permission middleware (`requirePermission`, or `requireHierarchy` where rank matters). The exceptions are the routes that are deliberately ungated, which are behind the auth middleware only: auth (login, refresh, logout), config, schema, the admin OpenAPI document, the content and taxonomy index lists (`GET /admin/api/content`, `GET /admin/api/taxonomy`), and change-password.
+- Credentials, tokens, private keys or real connection strings in the diff, including test fixtures and `.env*` files other than `*.example`.
+- A `throw` for an expected failure (bad input, not found, conflict) where the surrounding code returns a Result or an `{ ok: false, error }` envelope. See "Coding conventions".
+
+**P1 — should fix**
+
+- An HTTP response body outside the `{ ok, data }` / `{ ok, error: { code, message } }` envelope.
+- A change inside a published package (`packages/*` except test-fixtures and test-utils) with no `.changeset/*.md` that names it. Docs, `.github/` and tooling changes don't need one. See "Workflow and CI".
+- A test that reads a new environment variable that isn't in `turbo.json` `passThroughEnv` for the `test` task. It passes locally and fails in CI.
+- A test that would still pass if the behaviour it is named for were removed: no assertion on the outcome, an assertion that matches the old behaviour too, or only mock calls asserted.
+- An error message that suggests a fix with no test proving the fix clears the error.
+- A new dependency in `@bobbykim/manguito-cms-core` (docs/adr/core/0006-core-shared-kernel-dependencies.md).
+- A new JavaScript file, a class where the public API uses factory functions, or a barrel `index.ts` inside an internal submodule.
+
+**Don't flag**
+
+- Formatting or style that ESLint covers (`pnpm lint` runs in CI).
+- A choice recorded in an ADR under `docs/adr/`, unless the diff contradicts that ADR.
+- Anything in lines the pull request didn't change.
+- Speculative refactors ("consider extracting…") with no concrete failure.
+- That `master` can only change through a pull request with a passing `ci` check (docs/adr/0006-protected-master-and-ci-gate.md). That's deliberate.
