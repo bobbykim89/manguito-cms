@@ -94,22 +94,22 @@ Scripts live in the root package.json. The non-obvious ones:
 
 ## Review guidelines
 
-These guidelines are for automated pull-request reviewers. Report only P0 and P1 findings, and tie each one to a concrete failure or to a rule below. Don't report a finding that rests on a rule this file doesn't contain.
+These guidelines are for automated pull-request reviewers. Report only P0 and P1 findings. A correctness or security bug with a concrete failure is always in scope, whether or not a rule below names it: rate it P0 if it loses or exposes data or breaks a published package for its users, and P1 otherwise. The rules below are this project's own; tie every finding to a concrete failure or to one of them.
 
 **P0 — blocks merge**
 
-- An import that crosses a forbidden layer boundary: core imports db, api, admin or cli; db imports anything but core; api imports admin or cli; admin imports db, api or cli. See "Layer boundaries" above.
-- An admin route (under `/admin/api`) registered without its permission middleware (`requirePermission`, or `requireHierarchy` where rank matters). The exceptions are the routes that are deliberately ungated, which are behind the auth middleware only: auth (login, refresh, logout), config, schema, the admin OpenAPI document, the content and taxonomy index lists (`GET /admin/api/content`, `GET /admin/api/taxonomy`), and change-password.
-- Credentials, tokens, private keys or real connection strings in the diff, including test fixtures and `.env*` files other than `*.example`.
-- A `throw` for an expected failure (bad input, not found, conflict) where the surrounding code returns a Result or an `{ ok: false, error }` envelope. See "Coding conventions".
+- An import in shipped source that crosses a forbidden layer boundary: core imports db, api, admin or cli; db imports any workspace package but core; api imports admin or cli; admin imports db, api or cli. Tests may also import the private `@bobbykim/manguito-cms-test-fixtures` and `@bobbykim/manguito-cms-test-utils` packages. See "Layer boundaries" above.
+- An admin route (under `/admin/api`) registered without its permission middleware: `requirePermission`, or `requireHierarchy` where rank matters. The deliberately ungated routes are listed in `ADMIN_EXCLUDED` (packages/api/src/openapi/admin-document.ts) and `UNGATED` (its test, packages/api/src/openapi/__tests__/admin-document.test.ts). A new ungated route must be added to those lists, and the admin document's parity test fails if it isn't.
+- Real or production-looking credentials, tokens, private keys or connection strings in the diff, including in `.env*` files other than `*.example`. Obviously fake test values, such as fixture passwords and `localhost` test URLs, are fine.
+- A `throw` for an expected control-flow failure (bad input, not found, conflict) where docs/adr/0001-throw-vs-result-boundary.md says to return a Result or an `{ ok: false, error }` envelope. Throwing is correct for fatal setup and lifecycle errors, as that ADR describes. An api request path that throws a coded error (`codeError(...)`), which the error handler turns into the envelope, follows the existing pattern.
 
 **P1 — should fix**
 
 - An HTTP response body outside the `{ ok, data }` / `{ ok, error: { code, message } }` envelope.
-- A change inside a published package (`packages/*` except test-fixtures and test-utils) with no `.changeset/*.md` that names it. Docs, `.github/` and tooling changes don't need one. See "Workflow and CI".
-- A test that reads a new environment variable that isn't in `turbo.json` `passThroughEnv` for the `test` task. It passes locally and fails in CI.
-- A test that would still pass if the behaviour it is named for were removed: no assertion on the outcome, an assertion that matches the old behaviour too, or only mock calls asserted.
-- An error message that suggests a fix with no test proving the fix clears the error.
+- A change to shipped code in a published package (`packages/<pkg>/src` outside `__tests__`, or anything else the package's `files` field publishes) with no `.changeset/*.md` that names the package. Tests, docs, `.github/` and tooling changes don't need one, and neither do `release/` version-bump PRs, which consume the changesets. See "Workflow and CI".
+- A test that reads a new environment variable missing from `turbo.json` `passThroughEnv` for the `test` task. It passes locally and fails in CI.
+- A test that would still pass if the behaviour it is named for were removed: no assertion on the outcome, an assertion the old behaviour also satisfies, or only mock calls asserted.
+- An error message that suggests a fix, with no test proving that fix clears the error.
 - A new dependency in `@bobbykim/manguito-cms-core` (docs/adr/core/0006-core-shared-kernel-dependencies.md).
 - A new JavaScript file, a class where the public API uses factory functions, or a barrel `index.ts` inside an internal submodule.
 
@@ -117,6 +117,6 @@ These guidelines are for automated pull-request reviewers. Report only P0 and P1
 
 - Formatting or style that ESLint covers (`pnpm lint` runs in CI).
 - A choice recorded in an ADR under `docs/adr/`, unless the diff contradicts that ADR.
-- Anything in lines the pull request didn't change.
+- A problem this pull request didn't introduce or make worse. A bug the PR causes in code it didn't edit, such as an untouched caller of a changed function, is in scope.
 - Speculative refactors ("consider extracting…") with no concrete failure.
-- That `master` can only change through a pull request with a passing `ci` check (docs/adr/0006-protected-master-and-ci-gate.md). That's deliberate.
+- The rule that `master` changes only through a pull request with a passing `ci` check (docs/adr/0006-protected-master-and-ci-gate.md). That's deliberate.
