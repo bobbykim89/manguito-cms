@@ -79,6 +79,7 @@ Scripts live in the root package.json. The non-obvious ones:
 
 - Work on a branch (`feat/`, `fix/`, `docs/`, `chore/`, `release/`), then open a PR against master.
 - Commit messages are conventional commits: `type(scope): subject`.
+- Write `@codex` only in a deliberate `@codex review` comment on a PR, never in PR descriptions, commit messages, issues or other comments. The Codex GitHub connector treats any mention as a request and may start a cloud task instead of reviewing.
 - Changes that ship inside a published package carry a changeset (`pnpm changeset`); docs, `.github/` and tooling changes do not.
 - Before pushing, run the `ci` steps locally: `pnpm lint`, `pnpm build:packages`, `pnpm typecheck`, `pnpm test`, `pnpm smoke`.
 - A test that reads a new environment variable needs it declared in turbo.json `passThroughEnv` for the `test` task: Turborepo hides undeclared variables, and `.env.test` masks the omission locally, so it fails only in CI.
