@@ -34,8 +34,9 @@ function generateTempPassword(): string {
 
 const UNIQUE_VIOLATION = '23505'
 
-// Emails are stored lowercased, so the unique constraint on users.email also
-// refuses one that differs from an existing user's only in letter case.
+// The API lowercases an email before storing it, so the unique constraint on
+// users.email also refuses one that differs only in letter case from an email
+// the API stored.
 function emailConflict(c: Context) {
   return c.json(
     { ok: false, error: { code: 'EMAIL_CONFLICT', message: 'A user with this email already exists.' } },
