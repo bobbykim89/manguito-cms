@@ -22,17 +22,22 @@ Read the review state. Run it as one Bash call: shell variables don't carry over
 
 ```bash
 HEAD=$(gh pr view $PR --json headRefOid -q .headRefOid)
-STATE=$(gh api "repos/{owner}/{repo}/issues/$PR/comments" --paginate \
-  --jq '.[] | select((.user.login // "")|startswith("chatgpt-codex-connector")) | .body' \
-| grep -o 'codex-review-state:v1 {.*} -->' | tail -1 \
-| sed 's/^codex-review-state:v1 //; s/ -->$//')
-printf '%s' "${STATE:-null}" | jq -c --arg h "$HEAD" '{verdict: (if .code_review.status != "completed" then "pending" elif .code_review.commit_sha == $h then "complete" else "stale" end), code_review}'
+gh api "repos/{owner}/{repo}/issues/$PR/comments" --paginate --jq '.[] | {user: (.user.login // ""), at: .created_at, body}' | jq -s . \
+| jq -c --arg h "$HEAD" '
+  ([.[] | select(.user|startswith("chatgpt-codex-connector"))]) as $codex
+  | ([$codex[].body | capture("codex-review-state:v1 (?<j>\\{.*\\}) -->").j] | last) as $state
+  | ([.[] | select((.user|startswith("chatgpt-codex-connector")|not) and (.body|test("@codex review"))) | .at] | max) as $asked
+  | if $state != null then ($state|fromjson) as $s
+      | {verdict: (if $s.code_review.status != "completed" then "pending" elif $s.code_review.commit_sha == $h then "complete" else "stale" end), code_review: $s.code_review}
+    elif ($codex|length) > 0 and ($asked == null or ($codex|last|.at) > $asked) then {verdict: "blocked", codex_said: ($codex|last|.body[0:400])}
+    else {verdict: "pending", code_review: null} end'
 ```
 
-It prints one line of JSON: a `verdict`, plus the `code_review` object step 2 needs (`has_any_findings`, `has_unresolved_findings`). Keep that line in your notes.
+It prints one line of JSON: a `verdict`, plus either the `code_review` object step 2 needs (`has_any_findings`, `has_unresolved_findings`) or what Codex said. Keep that line in your notes.
 
 - **`complete`**: the review covers the head commit. Go on.
 - **`pending`**: Codex hasn't finished, or hasn't started (no summary comment yet). Wait: run the same command in a background loop (Bash `run_in_background` with an until-loop, or the Monitor tool) about every 60 seconds. Stop at `complete` or `stale`, and give up after 30 minutes. If it times out, tell the maintainer the review never finished.
+- **`blocked`**: Codex answered the PR, or the latest `@codex review`, without starting a review. For example, it asked for a Codex cloud environment. Stop, show the maintainer `codex_said`, and don't wait. Once they've fixed the cause, a new `@codex review` comment restarts the review (an outward step, so wait for their yes).
 - **`stale`**: Codex finished, but on an older commit. Codex doesn't re-review on push. Stop and tell the maintainer, and offer to comment `@codex review` (an outward step, so wait for their yes). Don't wait out the timeout.
 
 ## 2. Collect the findings
