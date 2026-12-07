@@ -2,6 +2,7 @@ import type { Hono, Handler, MiddlewareHandler } from 'hono'
 import type { MediaRepository } from '@bobbykim/manguito-cms-core'
 import type { PublicPaths } from '../paths.js'
 import { parsePagination } from './query-params.js'
+import { requireUuidParam } from '../middleware/uuid-param.js'
 
 export const VALID_MEDIA_TYPES: ReadonlySet<'image' | 'video' | 'file'> = new Set([
   'image',
@@ -62,7 +63,7 @@ export function registerPublicMediaRoutes(
     app.get(paths.mediaCollection(), mediaListHandler)
   }
 
-  app.get(paths.mediaItem(), async (c) => {
+  app.get(paths.mediaItem(), requireUuidParam('Media item not found'), async (c) => {
     // paths.mediaItem() always appends a literal ':id' segment, but its return
     // type is the widened `string` from PublicPaths, so Hono can't statically
     // prove the param is present.

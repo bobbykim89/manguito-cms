@@ -308,4 +308,45 @@ describe('User management — integration', () => {
     expect(body.ok).toBe(false)
     expect(body.error.code).toBe('TOKEN_INVALID')
   })
+
+  // MUTATION: drop the conflict handling from POST → the unique violation surfaces as 500.
+  it.each([
+    ['the same email', EDITOR_EMAIL],
+    ['the same email in another letter case', EDITOR_EMAIL.toUpperCase()],
+  ])('POST /admin/api/users with %s as an existing user → 409 EMAIL_CONFLICT', async (_label, email) => {
+    const app = makeApp()
+    const authToken = extractCookie(await login(app, ADMIN_EMAIL, ADMIN_PW), 'auth_token')!
+
+    const res = await authedRequest(app, '/admin/api/users', authToken, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ email, role: 'editor' }),
+    })
+
+    expect(res.status).toBe(409)
+    const body = await res.json() as { ok: boolean; error: { code: string } }
+    expect(body.ok).toBe(false)
+    expect(body.error.code).toBe('EMAIL_CONFLICT')
+    const count = await db.execute(sql`SELECT count(*)::int AS n FROM users`)
+    expect((count.rows[0] as { n: number }).n).toBe(2)
+  })
+
+  // MUTATION: drop the conflict handling from PATCH → the unique violation surfaces as 500.
+  it('PATCH /admin/api/users/:id to another user\'s email → 409 EMAIL_CONFLICT, email unchanged', async () => {
+    const app = makeApp()
+    const authToken = extractCookie(await login(app, ADMIN_EMAIL, ADMIN_PW), 'auth_token')!
+
+    const res = await authedRequest(app, `/admin/api/users/${EDITOR_ID}`, authToken, {
+      method: 'PATCH',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ email: ADMIN_EMAIL.toUpperCase() }),
+    })
+
+    expect(res.status).toBe(409)
+    const body = await res.json() as { ok: boolean; error: { code: string } }
+    expect(body.ok).toBe(false)
+    expect(body.error.code).toBe('EMAIL_CONFLICT')
+    const row = await db.execute(sql`SELECT email FROM users WHERE id = ${EDITOR_ID}`)
+    expect((row.rows[0] as { email: string }).email).toBe(EDITOR_EMAIL)
+  })
 })

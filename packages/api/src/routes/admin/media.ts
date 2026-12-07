@@ -5,6 +5,7 @@ import { sign, verify } from 'hono/jwt'
 import type { createPermissionMiddleware } from '../../middleware/permission.js'
 import { createAdminPaths } from '../../paths.js'
 import { parsePagination } from '../query-params.js'
+import { requireUuidParam } from '../../middleware/uuid-param.js'
 
 // ─── Accepted MIME types ──────────────────────────────────────────────────────
 
@@ -410,6 +411,7 @@ export function registerAdminMediaRoutes(
   app.patch(
     paths.mediaItem(),
     requirePermission('media:edit'),
+    requireUuidParam('Media item not found'),
     async (c) => {
       const id = c.req.param('id')!
       const existing = await mediaRepo.findOne(id)
@@ -443,6 +445,7 @@ export function registerAdminMediaRoutes(
   app.delete(
     paths.mediaItem(),
     requirePermission('media:delete'),
+    requireUuidParam('Media item not found'),
     async (c) => {
       const id = c.req.param('id')!
       const item = await mediaRepo.findOne(id)
@@ -542,7 +545,7 @@ export function registerAdminMediaRoutes(
   })
 
   // GET /admin/api/media/:id
-  app.get(paths.mediaItem(), requirePermission('media:read'), async (c) => {
+  app.get(paths.mediaItem(), requirePermission('media:read'), requireUuidParam('Media item not found'), async (c) => {
     const id = c.req.param('id')!
     const item = await mediaRepo.findOne(id)
 

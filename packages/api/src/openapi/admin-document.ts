@@ -364,13 +364,13 @@ function userRoutes(): AdminRoute[] {
       method: 'post', path: paths.users(), tag, summary: 'Create a user with a temporary password',
       request: { body: jsonBody(z.object({ email: z.string(), role: z.string() })) },
       ok: success(itemEnvelope(createdUserSchema()), 201),
-      errors: { 400: ['INVALID_ROLE'], 422: ['VALIDATION_ERROR'] },
+      errors: { 400: ['INVALID_ROLE'], 409: ['EMAIL_CONFLICT'], 422: ['VALIDATION_ERROR'] },
     },
     {
       method: 'patch', path: paths.userItem(), tag, summary: "Edit a user's email or role",
       request: { params: idParams, body: jsonBody(z.object({ email: z.string(), role: z.string() }).partial()) },
       ok: success(itemEnvelope(userSchema())),
-      errors: { 400: ['INVALID_ROLE'], 404: ['NOT_FOUND'] },
+      errors: { 400: ['INVALID_ROLE'], 404: ['NOT_FOUND'], 409: ['EMAIL_CONFLICT'] },
       forbidden: ['changing your own role is refused'],
     },
     {

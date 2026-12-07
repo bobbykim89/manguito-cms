@@ -3,6 +3,7 @@ import { relationCardinality } from '@bobbykim/manguito-cms-core'
 import type { ParsedField, SchemaRegistry } from '@bobbykim/manguito-cms-core'
 import type { DrizzlePostgresInstance } from '@bobbykim/manguito-cms-db'
 import { ownParagraphRowIds } from './relations.js'
+import { hasSqlState } from './sql-state.js'
 
 // Which required references still point at an item about to be deleted. A
 // required single-column reference RESTRICTs deletes of its target
@@ -102,13 +103,7 @@ export function inUseMessage(referrers: ReferrerCount[]): string {
 // the RESTRICT constraint refused. The pre-check's labels are not available.
 export const IN_USE_RACE_MESSAGE = 'This item is still in use. Remove it from the items that use it first.'
 
-// Postgres reports a foreign-key violation as SQLSTATE 23503. Drizzle wraps the
-// driver error, so the code sits on the error itself or a few causes down.
+// Postgres reports a foreign-key violation as SQLSTATE 23503.
 export function isForeignKeyViolation(err: unknown): boolean {
-  let e: unknown = err
-  for (let depth = 0; depth < 3 && typeof e === 'object' && e !== null; depth++) {
-    if ((e as { code?: unknown }).code === '23503') return true
-    e = (e as { cause?: unknown }).cause
-  }
-  return false
+  return hasSqlState(err, '23503')
 }

@@ -1,4 +1,4 @@
-import type { Hono } from 'hono'
+import type { Context, Hono } from 'hono'
 import { sql } from 'drizzle-orm'
 import { randomBytes } from 'node:crypto'
 import type { DrizzlePostgresInstance } from '@bobbykim/manguito-cms-db'
@@ -6,6 +6,8 @@ import { hashPassword, verifyPassword } from '../../auth/password.js'
 import type { createPermissionMiddleware } from '../../middleware/permission.js'
 import type { createHierarchyMiddleware } from '../../middleware/hierarchy.js'
 import { createAdminPaths } from '../../paths.js'
+import { requireUuidParam } from '../../middleware/uuid-param.js'
+import { hasSqlState } from '../../sql-state.js'
 
 // ─── Types ────────────────────────────────────────────────────────────────────
 
@@ -28,6 +30,18 @@ function getActingUser(c: unknown): ActingUser {
 
 function generateTempPassword(): string {
   return randomBytes(8).toString('base64url')
+}
+
+const UNIQUE_VIOLATION = '23505'
+
+// The API lowercases an email before storing it, so the unique constraint on
+// users.email also refuses one that differs only in letter case from an email
+// the API stored.
+function emailConflict(c: Context) {
+  return c.json(
+    { ok: false, error: { code: 'EMAIL_CONFLICT', message: 'A user with this email already exists.' } },
+    409,
+  )
 }
 
 // ─── Register ─────────────────────────────────────────────────────────────────
@@ -113,7 +127,7 @@ export function registerUserRoutes(
   })
 
   // GET /admin/api/users/:id
-  app.get(paths.userItem(), requirePermission('users:read'), async (c) => {
+  app.get(paths.userItem(), requirePermission('users:read'), requireUuidParam('User not found.'), async (c) => {
     const id = c.req.param('id')!
 
     const result = await db.execute(
@@ -194,6 +208,7 @@ export function registerUserRoutes(
             VALUES
               (gen_random_uuid(), ${email}, ${passwordHash}, ${roleRow.id},
                true, 0, NOW(), NOW())
+            ON CONFLICT (email) DO NOTHING
             RETURNING id, email, must_change_password, created_at, updated_at`,
       )
       const newUser = insertResult.rows[0] as
@@ -206,12 +221,8 @@ export function registerUserRoutes(
           }
         | undefined
 
-      if (!newUser) {
-        return c.json(
-          { ok: false, error: { code: 'INTERNAL_ERROR', message: 'Failed to create user.' } },
-          500,
-        )
-      }
+      // No row back means the insert met an existing email and did nothing.
+      if (!newUser) return emailConflict(c)
 
       return c.json(
         {
@@ -235,6 +246,7 @@ export function registerUserRoutes(
   app.patch(
     paths.userItem(),
     requirePermission('users:edit'),
+    requireUuidParam('User not found.'),
     requireHierarchy(),
     async (c) => {
       const id = c.req.param('id')!
@@ -301,23 +313,29 @@ export function registerUserRoutes(
         changeRole = true
       }
 
-      if (changeRole) {
-        await db.execute(
-          sql`UPDATE users
-              SET email         = ${newEmail},
-                  role_id       = ${newRoleId},
-                  token_version = token_version + 1,
-                  updated_at    = NOW()
-              WHERE id = ${id}`,
-        )
-      } else {
-        await db.execute(
-          sql`UPDATE users
-              SET email      = ${newEmail},
-                  role_id    = ${newRoleId},
-                  updated_at = NOW()
-              WHERE id = ${id}`,
-        )
+      try {
+        if (changeRole) {
+          await db.execute(
+            sql`UPDATE users
+                SET email         = ${newEmail},
+                    role_id       = ${newRoleId},
+                    token_version = token_version + 1,
+                    updated_at    = NOW()
+                WHERE id = ${id}`,
+          )
+        } else {
+          await db.execute(
+            sql`UPDATE users
+                SET email      = ${newEmail},
+                    role_id    = ${newRoleId},
+                    updated_at = NOW()
+                WHERE id = ${id}`,
+          )
+        }
+      } catch (err) {
+        // The only unique column an edit can change is the email.
+        if (hasSqlState(err, UNIQUE_VIOLATION)) return emailConflict(c)
+        throw err
       }
 
       const updatedResult = await db.execute(
@@ -345,6 +363,7 @@ export function registerUserRoutes(
   app.delete(
     paths.userItem(),
     requirePermission('users:delete'),
+    requireUuidParam('User not found.'),
     requireHierarchy(),
     async (c) => {
       const id = c.req.param('id')!
@@ -382,6 +401,7 @@ export function registerUserRoutes(
   app.post(
     paths.userResetPassword(),
     requirePermission('users:edit'),
+    requireUuidParam('User not found.'),
     requireHierarchy(),
     async (c) => {
       const id = c.req.param('id')!
