@@ -2,7 +2,7 @@
 import type { Command } from 'commander'
 import { sql } from '@bobbykim/manguito-cms-db'
 import type { createPostgresAdapter } from '@bobbykim/manguito-cms-db'
-import { hashPassword } from '@bobbykim/manguito-cms-core'
+import { hashPassword, normalizeEmail } from '@bobbykim/manguito-cms-core'
 import { loadEnvFile } from '../utils/env.js'
 import { resolveConfig } from '../utils/config.js'
 import { connectDb } from '../utils/db.js'
@@ -76,7 +76,7 @@ export async function runCreateSuperuser(
   // Email loop
   let email: string
   while (true) {
-    email = await prompt.input('Admin email:')
+    email = normalizeEmail(await prompt.input('Admin email:'))
 
     if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
       process.stderr.write('✖ Invalid email format. Please enter a valid email address.\n')

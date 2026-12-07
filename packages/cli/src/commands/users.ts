@@ -1,6 +1,7 @@
 // manguito users:promote / users:demote — manage user roles
 import type { Command } from 'commander'
 import { sql } from '@bobbykim/manguito-cms-db'
+import { normalizeEmail } from '@bobbykim/manguito-cms-core'
 import type { createPostgresAdapter } from '@bobbykim/manguito-cms-db'
 import { loadEnvFile } from '../utils/env.js'
 import { resolveConfig } from '../utils/config.js'
@@ -85,7 +86,7 @@ export async function runUsersPromote(
   }
 
   // Resolve email
-  const email = options.email ?? (await prompt.input('User email:'))
+  const email = normalizeEmail(options.email ?? (await prompt.input('User email:')))
 
   // Lookup user
   const userResult = await db.getDb().execute(
@@ -134,7 +135,7 @@ export async function runUsersDemote(
   }
 
   // Resolve email
-  const email = options.email ?? (await prompt.input('User email:'))
+  const email = normalizeEmail(options.email ?? (await prompt.input('User email:')))
 
   // Lookup user
   const userResult = await db.getDb().execute(

@@ -20,6 +20,7 @@ import type { ResolverMap } from '@bobbykim/manguito-cms-api'
 import {
   findSchemaDeprecations,
   hashPassword,
+  normalizeEmail,
   type SchemaRegistry,
   type Result,
 } from '@bobbykim/manguito-cms-core'
@@ -127,7 +128,7 @@ export async function runDev(
   if (adminCount === 0) {
     process.stdout.write('\nNo admin account found.\n')
 
-    const email = await prompt.input('Admin email:')
+    const email = normalizeEmail(await prompt.input('Admin email:'))
     const password = await prompt.password('Admin password:')
     const hash = await hashPassword(password)
 

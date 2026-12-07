@@ -1,6 +1,7 @@
 import type { Hono } from 'hono'
 import { getCookie } from 'hono/cookie'
 import { sql } from 'drizzle-orm'
+import { normalizeEmail } from '@bobbykim/manguito-cms-core'
 import type { DrizzlePostgresInstance } from '@bobbykim/manguito-cms-db'
 import { verifyPassword } from '../../auth/password.js'
 import {
@@ -96,7 +97,7 @@ export function registerAuthRoutes(app: Hono, db: DrizzlePostgresInstance): void
     }
 
     const email =
-      typeof body.email === 'string' ? body.email.trim().toLowerCase() : null
+      typeof body.email === 'string' ? normalizeEmail(body.email) : null
     const password = typeof body.password === 'string' ? body.password : null
 
     if (!email || !password) {

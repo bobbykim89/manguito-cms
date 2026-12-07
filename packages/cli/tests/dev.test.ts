@@ -19,7 +19,8 @@ vi.mock('@bobbykim/manguito-cms-db', () => ({
 vi.mock('@bobbykim/manguito-cms-api', () => ({
   createCmsApp: vi.fn().mockReturnValue({ app: { fetch: vi.fn() } }),
 }))
-vi.mock('@bobbykim/manguito-cms-core', () => ({
+vi.mock('@bobbykim/manguito-cms-core', async (importOriginal) => ({
+  normalizeEmail: (await importOriginal<typeof import('@bobbykim/manguito-cms-core')>()).normalizeEmail,
   walkSchemaDirectory: vi.fn().mockReturnValue({ ok: true, value: [] }),
   parseSchema: vi.fn(),
   parseRoles: vi.fn().mockReturnValue({ ok: true, value: [] }),
@@ -156,6 +157,16 @@ function watchOneSchemaEdit(): void {
       }
     },
   } as never)
+}
+
+
+// The values each sql`…` template bound, for the templates whose text contains
+// `fragment`: what the command sent to the database.
+async function boundValues(fragment: string): Promise<unknown[][]> {
+  const { sql } = await import('@bobbykim/manguito-cms-db')
+  return vi.mocked(sql).mock.calls
+    .filter(([strings]) => (strings as unknown as string[]).join('').includes(fragment))
+    .map(([, ...values]) => values)
 }
 
 describe('runDev', () => {
@@ -308,6 +319,24 @@ describe('runDev', () => {
 
     expect(mockPrompt.input).toHaveBeenCalled()
     expect(mockPrompt.password).toHaveBeenCalled()
+  })
+
+  // #112: the API stores and looks up emails trimmed and lowercased, so the
+  // first admin must be stored that way or they can't log in.
+  // MUTATION: store the email as typed → the INSERT binds ' Admin@Example.COM '.
+  it('stores the first admin\'s email trimmed and lowercased', async () => {
+    const db = makeDb([
+      { rows: [{ count: 0 }] },              // admin count
+      { rows: [{ id: 'role-admin' }] },       // role lookup
+      { rows: [] },                           // INSERT
+    ])
+    vi.mocked(connectDb).mockResolvedValue(db as never)
+    mockPrompt.input.mockResolvedValue(' Admin@Example.COM ')
+
+    await runDev({}, { cwd: FAKE_CWD })
+
+    const [insert] = await boundValues('INSERT INTO users')
+    expect(insert).toContain('admin@example.com')
   })
 
   it('skips first-admin prompt when an admin user already exists', async () => {

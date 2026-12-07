@@ -1,5 +1,6 @@
 import type { Context, Hono } from 'hono'
 import { sql } from 'drizzle-orm'
+import { normalizeEmail } from '@bobbykim/manguito-cms-core'
 import { randomBytes } from 'node:crypto'
 import type { DrizzlePostgresInstance } from '@bobbykim/manguito-cms-db'
 import { hashPassword, verifyPassword } from '../../auth/password.js'
@@ -167,7 +168,7 @@ export function registerUserRoutes(
       }
 
       const email =
-        typeof body.email === 'string' ? body.email.trim().toLowerCase() : null
+        typeof body.email === 'string' ? normalizeEmail(body.email) : null
       const roleName = typeof body.role === 'string' ? body.role : null
 
       if (!email) {
@@ -292,7 +293,7 @@ export function registerUserRoutes(
       }
 
       const newEmail =
-        typeof body.email === 'string' ? body.email.trim().toLowerCase() : existing.email
+        typeof body.email === 'string' ? normalizeEmail(body.email) : existing.email
 
       let newRoleId = existing.role_id
       let changeRole = false
