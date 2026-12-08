@@ -277,7 +277,6 @@ export function registerUserRoutes(
           422,
         )
       }
-      if (typeof body.email === 'string' && !isValidEmail(normalizeEmail(body.email))) return invalidEmail(c)
 
       const existingResult = await db.execute(
         sql`SELECT id, email, role_id FROM users WHERE id = ${id} LIMIT 1`,
@@ -295,6 +294,10 @@ export function registerUserRoutes(
 
       const newEmail =
         typeof body.email === 'string' ? normalizeEmail(body.email) : existing.email
+
+      // Only a changed email is checked: the API stored any non-empty email
+      // before it checked the format, and the admin form resends the current one.
+      if (newEmail !== normalizeEmail(existing.email) && !isValidEmail(newEmail)) return invalidEmail(c)
 
       let newRoleId = existing.role_id
       let changeRole = false

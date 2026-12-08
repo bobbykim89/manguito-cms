@@ -443,7 +443,8 @@ describe('User management — integration', () => {
     expect((row.rows[0] as { email: string }).email).toBe(EDITOR_EMAIL)
   })
 
-  // #113 suppression: the fix the 422 message names (a non-empty email) is saved.
+  // #113 and #117 suppression: the fix each 422 message names (a non-empty,
+  // well-formed email) is saved.
   // MUTATION: refuse every email on PATCH → this answers 422.
   it('PATCH /admin/api/users/:id with a non-empty email → 200, email saved lowercased', async () => {
     const app = makeApp()
@@ -461,7 +462,7 @@ describe('User management — integration', () => {
   })
 
   // #115: a JSON body that isn't an object used to reach property reads and 500.
-  const NOT_AN_OBJECT: [string, string][] = [['null', 'null'], ['an array', '[]'], ['a string', '"x"']]
+  const NOT_AN_OBJECT: [string, string][] = [['malformed JSON', '{'], ['null', 'null'], ['an array', '[]'], ['a string', '"x"']]
 
   async function expectValidationError(res: Response) {
     expect(res.status).toBe(422)
@@ -558,6 +559,24 @@ describe('User management — integration', () => {
     await expectValidationError(res)
     const row = await db.execute(sql`SELECT email FROM users WHERE id = ${EDITOR_ID}`)
     expect((row.rows[0] as { email: string }).email).toBe(EDITOR_EMAIL)
+  })
+
+  // The API stored any non-empty email before #117, and the admin form sends the
+  // current email with every save, so an unchanged email isn't checked again.
+  // MUTATION: check the format of an unchanged email → 422 and the role is stuck.
+  it('PATCH the role of a user whose stored email predates the format check → 200', async () => {
+    await db.execute(sql`UPDATE users SET email = 'ops@intranet' WHERE id = ${EDITOR_ID}`)
+    const app = makeApp()
+    const token = extractCookie(await login(app, ADMIN_EMAIL, ADMIN_PW), 'auth_token')!
+
+    const res = await authedRequest(app, `/admin/api/users/${EDITOR_ID}`, token, {
+      method: 'PATCH',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ email: 'ops@intranet', role: 'writer' }),
+    })
+
+    expect(res.status).toBe(200)
+    expect(await roleOf(EDITOR_ID)).toBe('writer')
   })
 
   // A role dropped from roles.json can still be held in the database. It grants
