@@ -90,7 +90,8 @@ export async function runUsersPromote(
 
   // Lookup user
   const userResult = await db.getDb().execute(
-    sql`SELECT id, role_id FROM users WHERE email = ${email} LIMIT 1`,
+    // Case-insensitive: an older CLI stored emails as typed. An exact match wins.
+    sql`SELECT id, role_id FROM users WHERE lower(email) = ${email} ORDER BY email = ${email} DESC LIMIT 1`,
   )
   if (userResult.rows.length === 0) {
     printGuidedError(`No user found with email "${email}".`)
@@ -139,7 +140,8 @@ export async function runUsersDemote(
 
   // Lookup user
   const userResult = await db.getDb().execute(
-    sql`SELECT id, role_id FROM users WHERE email = ${email} LIMIT 1`,
+    // Case-insensitive: an older CLI stored emails as typed. An exact match wins.
+    sql`SELECT id, role_id FROM users WHERE lower(email) = ${email} ORDER BY email = ${email} DESC LIMIT 1`,
   )
   if (userResult.rows.length === 0) {
     printGuidedError(`No user found with email "${email}".`)

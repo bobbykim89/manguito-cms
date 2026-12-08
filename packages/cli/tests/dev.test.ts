@@ -310,6 +310,7 @@ describe('runDev', () => {
     // adminCount=0 → prompt for credentials, role lookup, INSERT
     const db = makeDb([
       { rows: [{ count: 0 }] },              // admin count
+      { rows: [] },                           // email uniqueness
       { rows: [{ id: 'role-admin' }] },       // role lookup
       { rows: [] },                           // INSERT
     ])
@@ -327,6 +328,7 @@ describe('runDev', () => {
   it('stores the first admin\'s email trimmed and lowercased', async () => {
     const db = makeDb([
       { rows: [{ count: 0 }] },              // admin count
+      { rows: [] },                           // email uniqueness
       { rows: [{ id: 'role-admin' }] },       // role lookup
       { rows: [] },                           // INSERT
     ])
@@ -337,6 +339,47 @@ describe('runDev', () => {
 
     const [insert] = await boundValues('INSERT INTO users')
     expect(insert).toContain('admin@example.com')
+  })
+
+  // Lowercasing makes a typed 'Editor@Example.com' collide with the API's
+  // 'editor@example.com'. Without a check, the INSERT broke the unique
+  // constraint and crashed dev.
+  // MUTATION: drop the uniqueness check → the first email is inserted.
+  it('re-prompts a first-admin email another user already has', async () => {
+    const db = makeDb([
+      { rows: [{ count: 0 }] },              // admin count
+      { rows: [{ exists: 1 }] },              // email uniqueness: taken
+      { rows: [] },                           // email uniqueness: free
+      { rows: [{ id: 'role-admin' }] },       // role lookup
+      { rows: [] },                           // INSERT
+    ])
+    vi.mocked(connectDb).mockResolvedValue(db as never)
+    mockPrompt.input.mockResolvedValueOnce('Editor@Example.com').mockResolvedValueOnce('new@example.com')
+
+    await runDev({}, { cwd: FAKE_CWD })
+
+    expect(process.stderr.write).toHaveBeenCalledWith(expect.stringContaining('already exists'))
+    const [insert] = await boundValues('INSERT INTO users')
+    expect(insert).toContain('new@example.com')
+    expect(insert).not.toContain('editor@example.com')
+  })
+
+  // MUTATION: drop the format check → a blank email is stored as ''.
+  it('re-prompts a malformed first-admin email', async () => {
+    const db = makeDb([
+      { rows: [{ count: 0 }] },              // admin count
+      { rows: [] },                           // email uniqueness
+      { rows: [{ id: 'role-admin' }] },       // role lookup
+      { rows: [] },                           // INSERT
+    ])
+    vi.mocked(connectDb).mockResolvedValue(db as never)
+    mockPrompt.input.mockResolvedValueOnce('   ').mockResolvedValueOnce('new@example.com')
+
+    await runDev({}, { cwd: FAKE_CWD })
+
+    expect(process.stderr.write).toHaveBeenCalledWith(expect.stringContaining('Invalid email format'))
+    const [insert] = await boundValues('INSERT INTO users')
+    expect(insert).toContain('new@example.com')
   })
 
   it('skips first-admin prompt when an admin user already exists', async () => {

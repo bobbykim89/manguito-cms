@@ -485,4 +485,16 @@ describe('User management — integration', () => {
     }
   })
 
+  // #112: an older CLI stored the superuser's email as typed. Login normalizes
+  // the email it is given, so it must match stored emails case-insensitively.
+  // MUTATION: match the stored email exactly → 401 INVALID_CREDENTIALS.
+  it('logs in a user whose email was stored in mixed case', async () => {
+    await db.execute(
+      sql`INSERT INTO users (id, email, password_hash, role_id, token_version, must_change_password)
+          SELECT ${MANAGER_ID}, 'Legacy@Users-Int.test', ${editorHash}, r.id, 0, false
+          FROM roles r WHERE r.name = 'admin'`,
+    )
+    const res = await login(makeApp(), 'legacy@users-int.test', EDITOR_PW)
+    expect(res.status).toBe(200)
+  })
 })

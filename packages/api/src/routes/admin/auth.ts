@@ -122,8 +122,11 @@ export function registerAuthRoutes(app: Hono, db: DrizzlePostgresInstance): void
     }
 
     const userResult = await db.execute(
+      // Case-insensitive: an older CLI stored emails as typed. An exact match
+      // wins if both forms exist.
       sql`SELECT id, email, password_hash, role_id, token_version
-          FROM users WHERE email = ${email} LIMIT 1`,
+          FROM users WHERE lower(email) = ${email}
+          ORDER BY email = ${email} DESC LIMIT 1`,
     )
     const user = userResult.rows[0] as LoginUserRow | undefined
 

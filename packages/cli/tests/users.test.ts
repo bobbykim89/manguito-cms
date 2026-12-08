@@ -197,7 +197,9 @@ describe('promote and demote look users up by the normalized email', () => {
     vi.spyOn(process.stderr, 'write').mockImplementation(() => true)
   })
 
-  // MUTATION: look up the email as typed → the lookup binds ' User@Example.COM '.
+  // An older CLI stored emails as typed, so the lookup also compares
+  // case-insensitively.
+  // MUTATION: look up the email as typed, or match it exactly → no lower(email) lookup binds 'user@example.com'.
   it.each([
     ['promote', runUsersPromote],
     ['demote', runUsersDemote],
@@ -207,7 +209,7 @@ describe('promote and demote look users up by the normalized email', () => {
 
     await expect(run({ email: ' User@Example.COM ' }, { db: db as never, prompt: makePrompt() })).rejects.toThrow('process.exit')
 
-    expect(await boundValues('FROM users WHERE email')).toEqual([['user@example.com']])
+    expect(await boundValues('FROM users WHERE lower(email) =')).toEqual([['user@example.com', 'user@example.com']])
     exitSpy.mockRestore()
   })
 })

@@ -226,7 +226,8 @@ describe('runCreateSuperuser', () => {
 
   // #112: the API stores and looks up emails trimmed and lowercased. A superuser
   // stored as typed couldn't log in, and slipped past the API's conflict check.
-  // MUTATION: store the email as typed → the bound values keep the case and spaces.
+  // MUTATION: store the email as typed, or check for an existing one exactly →
+  // no case-insensitive check binds 'admin@example.com'.
   it('checks and stores the email trimmed and lowercased', async () => {
     const execute = makeExecute()
       .mockResolvedValueOnce({ rows: [{ count: 1 }] })   // roles count
@@ -242,7 +243,8 @@ describe('runCreateSuperuser', () => {
 
     await runCreateSuperuser({}, { db: db as never, prompt })
 
-    expect(await boundValues('SELECT 1 FROM users WHERE email')).toEqual([['admin@example.com']])
+    // Case-insensitive, so a superuser an older CLI stored as typed still counts.
+    expect(await boundValues('SELECT 1 FROM users WHERE lower(email) =')).toEqual([['admin@example.com']])
     const [insert] = await boundValues('INSERT INTO users')
     expect(insert).toContain('admin@example.com')
   })
