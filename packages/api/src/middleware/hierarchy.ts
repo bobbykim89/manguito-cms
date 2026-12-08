@@ -61,16 +61,21 @@ export function createHierarchyMiddleware(
         const currentRole = await getUserRole(targetId)
         // Target user not found — let the route handler return 404
         if (currentRole === null) return next()
-        roleNames.push(currentRole)
 
+        let requestedRole: string | undefined
         if (method === 'PATCH') {
           try {
             const body = await c.req.json<{ role?: unknown }>()
-            if (typeof body.role === 'string') roleNames.push(body.role)
+            if (typeof body.role === 'string') requestedRole = body.role
           } catch {
             // no JSON body — only the current role applies
           }
         }
+
+        // A current role dropped from roles.json grants nothing and has no rank
+        // to weigh; moving the user to a known role is how it gets cleared.
+        if (requestedRole === undefined || registry[currentRole]) roleNames.push(currentRole)
+        if (requestedRole !== undefined) roleNames.push(requestedRole)
       }
 
       for (const roleName of roleNames) {

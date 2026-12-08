@@ -459,4 +459,30 @@ describe('User management — integration', () => {
     const row = await db.execute(sql`SELECT email FROM users WHERE id = ${EDITOR_ID}`)
     expect((row.rows[0] as { email: string }).email).toBe('renamed@users-int.test')
   })
+
+  // A role dropped from roles.json can still be held in the database. It grants
+  // nothing, and moving the user to a known role is how an admin clears it.
+  // MUTATION: weigh a current role the registry doesn't know → 400 INVALID_ROLE.
+  it('PATCH a user whose role left the registry to a known role → 200', async () => {
+    await db.execute(sql`INSERT INTO roles (name, label, is_system, hierarchy_level, permissions)
+                         VALUES ('retired', 'Retired', false, 9, '{}')`)
+    try {
+      await db.execute(sql`UPDATE users SET role_id = (SELECT id FROM roles WHERE name = 'retired') WHERE id = ${EDITOR_ID}`)
+      const app = makeApp()
+      const token = extractCookie(await login(app, ADMIN_EMAIL, ADMIN_PW), 'auth_token')!
+
+      const res = await authedRequest(app, `/admin/api/users/${EDITOR_ID}`, token, {
+        method: 'PATCH',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ role: 'editor' }),
+      })
+
+      expect(res.status).toBe(200)
+      expect(await roleOf(EDITOR_ID)).toBe('editor')
+    } finally {
+      await db.execute(sql`DELETE FROM users WHERE role_id = (SELECT id FROM roles WHERE name = 'retired')`)
+      await db.execute(sql`DELETE FROM roles WHERE name = 'retired'`)
+    }
+  })
+
 })
