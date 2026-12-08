@@ -41,6 +41,16 @@ function makePrompt(overrides: Partial<PromptAdapter> = {}): PromptAdapter {
   }
 }
 
+
+// The values each sql`…` template bound, for the templates whose text contains
+// `fragment`: what the command sent to the database.
+async function boundValues(fragment: string): Promise<unknown[][]> {
+  const { sql } = await import('@bobbykim/manguito-cms-db')
+  return vi.mocked(sql).mock.calls
+    .filter(([strings]) => (strings as unknown as string[]).join('').includes(fragment))
+    .map(([, ...values]) => values)
+}
+
 describe('runUsersPromote', () => {
   beforeEach(() => {
     vi.resetAllMocks()
@@ -175,5 +185,31 @@ describe('runUsersDemote', () => {
 
     expect(db._execute).toHaveBeenCalledTimes(5)
     expect(process.stdout.write).toHaveBeenCalledWith(expect.stringContaining('demoted'))
+  })
+})
+
+// #112: the API stores emails trimmed and lowercased, so a lookup by the email
+// as typed finds no user unless it is normalized the same way.
+describe('promote and demote look users up by the normalized email', () => {
+  beforeEach(() => {
+    vi.resetAllMocks()
+    vi.spyOn(process.stdout, 'write').mockImplementation(() => true)
+    vi.spyOn(process.stderr, 'write').mockImplementation(() => true)
+  })
+
+  // An older CLI stored emails as typed, so the lookup also compares
+  // case-insensitively.
+  // MUTATION: look up the email as typed, or match it exactly → no lower(email) lookup binds 'user@example.com'.
+  it.each([
+    ['promote', runUsersPromote],
+    ['demote', runUsersDemote],
+  ] as const)('%s', async (_name, run) => {
+    const exitSpy = vi.spyOn(process, 'exit').mockImplementation(() => { throw new Error('process.exit') })
+    const db = makeDb([{ rows: [] }]) // user not found; the lookup is all this checks
+
+    await expect(run({ email: ' User@Example.COM ' }, { db: db as never, prompt: makePrompt() })).rejects.toThrow('process.exit')
+
+    expect(await boundValues('FROM users WHERE lower(email) =')).toEqual([['user@example.com', 'user@example.com']])
+    exitSpy.mockRestore()
   })
 })

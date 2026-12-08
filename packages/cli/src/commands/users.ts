@@ -1,6 +1,7 @@
 // manguito users:promote / users:demote — manage user roles
 import type { Command } from 'commander'
 import { sql } from '@bobbykim/manguito-cms-db'
+import { normalizeEmail } from '@bobbykim/manguito-cms-core'
 import type { createPostgresAdapter } from '@bobbykim/manguito-cms-db'
 import { loadEnvFile } from '../utils/env.js'
 import { resolveConfig } from '../utils/config.js'
@@ -85,11 +86,12 @@ export async function runUsersPromote(
   }
 
   // Resolve email
-  const email = options.email ?? (await prompt.input('User email:'))
+  const email = normalizeEmail(options.email ?? (await prompt.input('User email:')))
 
   // Lookup user
   const userResult = await db.getDb().execute(
-    sql`SELECT id, role_id FROM users WHERE email = ${email} LIMIT 1`,
+    // Case-insensitive: an older CLI stored emails as typed. An exact match wins.
+    sql`SELECT id, role_id FROM users WHERE lower(email) = ${email} ORDER BY email = ${email} DESC LIMIT 1`,
   )
   if (userResult.rows.length === 0) {
     printGuidedError(`No user found with email "${email}".`)
@@ -134,11 +136,12 @@ export async function runUsersDemote(
   }
 
   // Resolve email
-  const email = options.email ?? (await prompt.input('User email:'))
+  const email = normalizeEmail(options.email ?? (await prompt.input('User email:')))
 
   // Lookup user
   const userResult = await db.getDb().execute(
-    sql`SELECT id, role_id FROM users WHERE email = ${email} LIMIT 1`,
+    // Case-insensitive: an older CLI stored emails as typed. An exact match wins.
+    sql`SELECT id, role_id FROM users WHERE lower(email) = ${email} ORDER BY email = ${email} DESC LIMIT 1`,
   )
   if (userResult.rows.length === 0) {
     printGuidedError(`No user found with email "${email}".`)

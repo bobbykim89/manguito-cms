@@ -1,6 +1,7 @@
 import type { Hono } from 'hono'
 import { getCookie } from 'hono/cookie'
 import { sql } from 'drizzle-orm'
+import { normalizeEmail } from '@bobbykim/manguito-cms-core'
 import type { DrizzlePostgresInstance } from '@bobbykim/manguito-cms-db'
 import { verifyPassword } from '../../auth/password.js'
 import {
@@ -96,7 +97,7 @@ export function registerAuthRoutes(app: Hono, db: DrizzlePostgresInstance): void
     }
 
     const email =
-      typeof body.email === 'string' ? body.email.trim().toLowerCase() : null
+      typeof body.email === 'string' ? normalizeEmail(body.email) : null
     const password = typeof body.password === 'string' ? body.password : null
 
     if (!email || !password) {
@@ -121,8 +122,11 @@ export function registerAuthRoutes(app: Hono, db: DrizzlePostgresInstance): void
     }
 
     const userResult = await db.execute(
+      // Case-insensitive: an older CLI stored emails as typed. An exact match
+      // wins if both forms exist.
       sql`SELECT id, email, password_hash, role_id, token_version
-          FROM users WHERE email = ${email} LIMIT 1`,
+          FROM users WHERE lower(email) = ${email}
+          ORDER BY email = ${email} DESC LIMIT 1`,
     )
     const user = userResult.rows[0] as LoginUserRow | undefined
 

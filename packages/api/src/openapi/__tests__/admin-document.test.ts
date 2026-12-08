@@ -195,7 +195,7 @@ describe('buildAdminDocument: what each route documents', () => {
     'GET /admin/api/users': gated(),
     'GET /admin/api/users/{id}': gated({ 404: ['NOT_FOUND'] }),
     'POST /admin/api/users': ranked({ 409: ['EMAIL_CONFLICT'], 422: ['VALIDATION_ERROR'] }),
-    'PATCH /admin/api/users/{id}': ranked({ 404: ['NOT_FOUND'], 409: ['EMAIL_CONFLICT'] }),
+    'PATCH /admin/api/users/{id}': ranked({ 404: ['NOT_FOUND'], 409: ['EMAIL_CONFLICT'], 422: ['VALIDATION_ERROR'] }),
     'DELETE /admin/api/users/{id}': ranked({ 404: ['NOT_FOUND'] }),
     'POST /admin/api/users/{id}/reset-password': ranked({ 404: ['NOT_FOUND'] }),
     'POST /admin/api/users/change-password': { 401: [...AUTH, 'INVALID_CREDENTIALS'].sort(), 422: ['VALIDATION_ERROR'] },

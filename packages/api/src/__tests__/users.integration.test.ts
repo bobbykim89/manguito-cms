@@ -6,6 +6,7 @@ import type { SchemaRegistry, ParsedRole } from '@bobbykim/manguito-cms-core'
 import { hashPassword } from '@bobbykim/manguito-cms-core'
 import { createCmsApp } from '../app'
 import { createLocalAdapter } from '../storage/adapters/local'
+import { __resetLoginRateLimitStateForTests } from '../routes/admin/auth'
 
 const DB_URL = process.env['DB_URL']
 if (!DB_URL) throw new Error('DB_URL must be set in .env.test before running integration tests')
@@ -18,6 +19,9 @@ const ADMIN_EMAIL  = 'admin@users-int.test'
 const EDITOR_EMAIL = 'editor@users-int.test'
 const ADMIN_PW     = 'users-admin-pw'
 const EDITOR_PW    = 'users-editor-pw'
+const MANAGER_ID    = 'a0200000-0000-0000-0000-000000000003'
+const MANAGER_EMAIL = 'manager@users-int.test'
+const MANAGER_PW    = 'users-manager-pw'
 
 // ─── Registry (admin needs full user permissions for requirePermission) ────────
 
@@ -27,7 +31,7 @@ const SYSTEM_ROLES: ParsedRole[] = [
     permissions: ['users:read', 'users:create', 'users:edit', 'users:delete',
                   'content:read', 'content:create', 'content:edit', 'content:delete'],
   },
-  { name: 'manager', label: 'Manager', is_system: true, hierarchy_level: 1, permissions: ['users:read'] },
+  { name: 'manager', label: 'Manager', is_system: true, hierarchy_level: 1, permissions: ['users:read', 'users:edit', 'users:delete'] },
   { name: 'editor',  label: 'Editor',  is_system: true, hierarchy_level: 2, permissions: [] },
   { name: 'writer',  label: 'Writer',  is_system: true, hierarchy_level: 3, permissions: [] },
   { name: 'viewer',  label: 'Viewer',  is_system: true, hierarchy_level: 4, permissions: [] },
@@ -121,6 +125,8 @@ afterAll(async () => {
 })
 
 beforeEach(async () => {
+  // Every test logs in, and the login limiter allows 10 per key per window.
+  __resetLoginRateLimitStateForTests()
   await db.execute(sql.raw('TRUNCATE TABLE users'))
 
   await db.execute(
@@ -348,5 +354,147 @@ describe('User management — integration', () => {
     expect(body.error.code).toBe('EMAIL_CONFLICT')
     const row = await db.execute(sql`SELECT email FROM users WHERE id = ${EDITOR_ID}`)
     expect((row.rows[0] as { email: string }).email).toBe(EDITOR_EMAIL)
+  })
+
+  async function roleOf(id: string): Promise<string> {
+    const res = await db.execute(sql`SELECT r.name FROM users u JOIN roles r ON r.id = u.role_id WHERE u.id = ${id}`)
+    return (res.rows[0] as { name: string }).name
+  }
+
+  async function seedManager() {
+    await db.execute(
+      sql`INSERT INTO users (id, email, password_hash, role_id, token_version, must_change_password)
+          SELECT ${MANAGER_ID}, ${MANAGER_EMAIL}, ${await hashPassword(MANAGER_PW)}, r.id, 0, false
+          FROM roles r WHERE r.name = 'manager'`,
+    )
+  }
+
+  async function expectRefused(res: Response) {
+    expect(res.status).toBe(403)
+    const body = await res.json() as { ok: boolean; error: { code: string } }
+    expect(body).toMatchObject({ ok: false, error: { code: 'INSUFFICIENT_PRIVILEGE' } })
+  }
+
+  // #111. The hierarchy check must weigh the target's current role, not only
+  // the role the request asks for.
+  // MUTATION: check only the requested role on PATCH → the manager demotes the admin.
+  it('PATCH a higher-ranked user to a lower role → 403, role unchanged', async () => {
+    await seedManager()
+    const app = makeApp()
+    const token = extractCookie(await login(app, MANAGER_EMAIL, MANAGER_PW), 'auth_token')!
+
+    const res = await authedRequest(app, `/admin/api/users/${ADMIN_ID}`, token, {
+      method: 'PATCH',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ role: 'writer' }),
+    })
+
+    await expectRefused(res)
+    expect(await roleOf(ADMIN_ID)).toBe('admin')
+  })
+
+  // #111. A user's own id in upper case names the same row, so it is still self.
+  // MUTATION: check only the requested role on PATCH → the admin demotes themselves.
+  it('PATCH your own role with your id in upper case → 403, role unchanged', async () => {
+    const app = makeApp()
+    const token = extractCookie(await login(app, ADMIN_EMAIL, ADMIN_PW), 'auth_token')!
+
+    const res = await authedRequest(app, `/admin/api/users/${ADMIN_ID.toUpperCase()}`, token, {
+      method: 'PATCH',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ role: 'editor' }),
+    })
+
+    await expectRefused(res)
+    expect(await roleOf(ADMIN_ID)).toBe('admin')
+  })
+
+  // #111. MUTATION: drop the hierarchy check from DELETE → the self check compares ids
+  // case-sensitively, so self-delete succeeds.
+  it('DELETE your own account with your id in upper case → 403, account kept', async () => {
+    const app = makeApp()
+    const token = extractCookie(await login(app, ADMIN_EMAIL, ADMIN_PW), 'auth_token')!
+
+    const res = await authedRequest(app, `/admin/api/users/${ADMIN_ID.toUpperCase()}`, token, { method: 'DELETE' })
+
+    await expectRefused(res)
+    expect(await roleOf(ADMIN_ID)).toBe('admin')
+  })
+
+  // #113. MUTATION: drop the PATCH email check → the email is saved as ''.
+  it.each([
+    ['empty', ''],
+    ['whitespace-only', '   '],
+    ['not a string', 42],
+  ])('PATCH /admin/api/users/:id with an %s email → 422 VALIDATION_ERROR, email unchanged', async (_label, email) => {
+    const app = makeApp()
+    const token = extractCookie(await login(app, ADMIN_EMAIL, ADMIN_PW), 'auth_token')!
+
+    const res = await authedRequest(app, `/admin/api/users/${EDITOR_ID}`, token, {
+      method: 'PATCH',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ email }),
+    })
+
+    expect(res.status).toBe(422)
+    const body = await res.json() as { ok: boolean; error: { code: string } }
+    expect(body).toMatchObject({ ok: false, error: { code: 'VALIDATION_ERROR' } })
+    const row = await db.execute(sql`SELECT email FROM users WHERE id = ${EDITOR_ID}`)
+    expect((row.rows[0] as { email: string }).email).toBe(EDITOR_EMAIL)
+  })
+
+  // #113 suppression: the fix the 422 message names (a non-empty email) is saved.
+  // MUTATION: refuse every email on PATCH → this answers 422.
+  it('PATCH /admin/api/users/:id with a non-empty email → 200, email saved lowercased', async () => {
+    const app = makeApp()
+    const token = extractCookie(await login(app, ADMIN_EMAIL, ADMIN_PW), 'auth_token')!
+
+    const res = await authedRequest(app, `/admin/api/users/${EDITOR_ID}`, token, {
+      method: 'PATCH',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ email: ' Renamed@Users-Int.test ' }),
+    })
+
+    expect(res.status).toBe(200)
+    const row = await db.execute(sql`SELECT email FROM users WHERE id = ${EDITOR_ID}`)
+    expect((row.rows[0] as { email: string }).email).toBe('renamed@users-int.test')
+  })
+
+  // A role dropped from roles.json can still be held in the database. It grants
+  // nothing, and moving the user to a known role is how an admin clears it.
+  // MUTATION: weigh a current role the registry doesn't know → 400 INVALID_ROLE.
+  it('PATCH a user whose role left the registry to a known role → 200', async () => {
+    await db.execute(sql`INSERT INTO roles (name, label, is_system, hierarchy_level, permissions)
+                         VALUES ('retired', 'Retired', false, 9, '{}')`)
+    try {
+      await db.execute(sql`UPDATE users SET role_id = (SELECT id FROM roles WHERE name = 'retired') WHERE id = ${EDITOR_ID}`)
+      const app = makeApp()
+      const token = extractCookie(await login(app, ADMIN_EMAIL, ADMIN_PW), 'auth_token')!
+
+      const res = await authedRequest(app, `/admin/api/users/${EDITOR_ID}`, token, {
+        method: 'PATCH',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ role: 'editor' }),
+      })
+
+      expect(res.status).toBe(200)
+      expect(await roleOf(EDITOR_ID)).toBe('editor')
+    } finally {
+      await db.execute(sql`DELETE FROM users WHERE role_id = (SELECT id FROM roles WHERE name = 'retired')`)
+      await db.execute(sql`DELETE FROM roles WHERE name = 'retired'`)
+    }
+  })
+
+  // #112: an older CLI stored the superuser's email as typed. Login normalizes
+  // the email it is given, so it must match stored emails case-insensitively.
+  // MUTATION: match the stored email exactly → 401 INVALID_CREDENTIALS.
+  it('logs in a user whose email was stored in mixed case', async () => {
+    await db.execute(
+      sql`INSERT INTO users (id, email, password_hash, role_id, token_version, must_change_password)
+          SELECT ${MANAGER_ID}, 'Legacy@Users-Int.test', ${editorHash}, r.id, 0, false
+          FROM roles r WHERE r.name = 'admin'`,
+    )
+    const res = await login(makeApp(), 'legacy@users-int.test', EDITOR_PW)
+    expect(res.status).toBe(200)
   })
 })

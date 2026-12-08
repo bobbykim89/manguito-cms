@@ -101,7 +101,7 @@ The immutable `Record<string, ParsedRole>` built once at startup and closed over
 _Avoid_: roles cache, permissions table
 
 **requirePermission / requireHierarchy**:
-The middleware factories. `requirePermission` checks a `target:action` against the acting role; `requireHierarchy` enforces that the acting user outranks the target role (lower `hierarchy_level`).
+The middleware factories. `requirePermission` checks a `target:action` against the acting role; `requireHierarchy` enforces that the acting user outranks (has a lower `hierarchy_level` than) both the target user's current role and any role the request gives them. Nobody outranks themselves, so it also refuses edits to your own account.
 _Avoid_: guard, authorize, gate (when meaning the middleware; the permission one route checks is its **Route gate**)
 
 **Route gate**:

@@ -8,6 +8,7 @@ import { resolveConfig } from '../utils/config.js'
 import { connectDb } from '../utils/db.js'
 import { printGuidedError, printSuccess } from '../utils/error.js'
 import { createPromptAdapter, type PromptAdapter } from '../utils/prompt.js'
+import { promptNewAdminEmail } from '../utils/admin-email.js'
 
 type PostgresAdapter = ReturnType<typeof createPostgresAdapter>
 
@@ -73,28 +74,7 @@ export async function runCreateSuperuser(
 
   process.stdout.write('\nCreating superuser. Press Ctrl+C to cancel.\n\n')
 
-  // Email loop
-  let email: string
-  while (true) {
-    email = await prompt.input('Admin email:')
-
-    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
-      process.stderr.write('✖ Invalid email format. Please enter a valid email address.\n')
-      continue
-    }
-
-    const existingResult = await db.getDb().execute(
-      sql`SELECT 1 FROM users WHERE email = ${email} LIMIT 1`,
-    )
-    if (existingResult.rows.length > 0) {
-      process.stderr.write(
-        '✖ A user with that email already exists. Please use a different email.\n',
-      )
-      continue
-    }
-
-    break
-  }
+  const email = await promptNewAdminEmail(prompt, db)
 
   // Password loop
   let passwordHash: string

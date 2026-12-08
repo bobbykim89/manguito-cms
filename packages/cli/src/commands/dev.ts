@@ -40,6 +40,7 @@ import { printGuidedError, printSuccess, printValidationErrors, printSchemaDepre
 import { createPromptAdapter } from '../utils/prompt.js'
 import { loadProgrammaticResolvers } from '../utils/programmatic-loader.js'
 import { createReloadQueue } from '../utils/reload-queue.js'
+import { promptNewAdminEmail } from '../utils/admin-email.js'
 
 type HonoFetch = (request: Request) => Response | Promise<Response>
 
@@ -127,7 +128,7 @@ export async function runDev(
   if (adminCount === 0) {
     process.stdout.write('\nNo admin account found.\n')
 
-    const email = await prompt.input('Admin email:')
+    const email = await promptNewAdminEmail(prompt, db)
     const password = await prompt.password('Admin password:')
     const hash = await hashPassword(password)
 

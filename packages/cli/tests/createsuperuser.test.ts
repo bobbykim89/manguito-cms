@@ -7,8 +7,9 @@ vi.mock('../src/utils/config.js', () => ({
     db: {}, storage: {}, server: {}, api: { prefix: '/api' }, admin: { prefix: '/admin' },
   }),
 }))
-vi.mock('@bobbykim/manguito-cms-core', () => ({
+vi.mock('@bobbykim/manguito-cms-core', async (importOriginal) => ({
   hashPassword: vi.fn().mockResolvedValue('hashed-pw'),
+  normalizeEmail: (await importOriginal<typeof import('@bobbykim/manguito-cms-core')>()).normalizeEmail,
 }))
 vi.mock('@bobbykim/manguito-cms-db', () => ({
   sql: vi.fn(),
@@ -48,6 +49,15 @@ function makePrompt(overrides: Partial<PromptAdapter> = {}): PromptAdapter {
 }
 
 const DEFAULT_ROLE = { id: 'role-1', name: 'admin' }
+
+// The values each sql`…` template bound, for the templates whose text contains
+// `fragment`: what the command sent to the database.
+async function boundValues(fragment: string): Promise<unknown[][]> {
+  const { sql } = await import('@bobbykim/manguito-cms-db')
+  return vi.mocked(sql).mock.calls
+    .filter(([strings]) => (strings as unknown as string[]).join('').includes(fragment))
+    .map(([, ...values]) => values)
+}
 
 describe('runCreateSuperuser', () => {
   beforeEach(() => {
@@ -212,5 +222,30 @@ describe('runCreateSuperuser', () => {
     const insertCallArgs = vi.mocked(sqlFn).mock.calls[3] as unknown[]
     expect(insertCallArgs[3]).toBe('hashed-secret')   // passwordHash
     expect(insertCallArgs[4]).toBe('role-admin')      // roleId
+  })
+
+  // #112: the API stores and looks up emails trimmed and lowercased. A superuser
+  // stored as typed couldn't log in, and slipped past the API's conflict check.
+  // MUTATION: store the email as typed, or check for an existing one exactly →
+  // no case-insensitive check binds 'admin@example.com'.
+  it('checks and stores the email trimmed and lowercased', async () => {
+    const execute = makeExecute()
+      .mockResolvedValueOnce({ rows: [{ count: 1 }] })   // roles count
+      .mockResolvedValueOnce({ rows: [] })                 // uniqueness
+      .mockResolvedValueOnce({ rows: [DEFAULT_ROLE] })     // role lookup
+      .mockResolvedValueOnce({ rows: [] })                 // INSERT
+    const db = makeDb({ execute })
+    const prompt = makePrompt({
+      input: vi.fn()
+        .mockResolvedValueOnce('  Admin@Example.COM ')
+        .mockResolvedValueOnce('fallback@example.com'),   // only if the first is refused
+    })
+
+    await runCreateSuperuser({}, { db: db as never, prompt })
+
+    // Case-insensitive, so a superuser an older CLI stored as typed still counts.
+    expect(await boundValues('SELECT 1 FROM users WHERE lower(email) =')).toEqual([['admin@example.com']])
+    const [insert] = await boundValues('INSERT INTO users')
+    expect(insert).toContain('admin@example.com')
   })
 })

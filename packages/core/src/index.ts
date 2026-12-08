@@ -112,7 +112,7 @@ export type {
   MediaRepository,
 } from './types.js'
 
-export { hashPassword, verifyPassword } from './auth.js'
+export { hashPassword, verifyPassword, normalizeEmail } from './auth.js'
 
 export { programmaticField } from './programmatic/defineProgrammaticField.js'
 
