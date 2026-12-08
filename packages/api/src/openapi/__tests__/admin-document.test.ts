@@ -185,7 +185,7 @@ describe('buildAdminDocument: what each route documents', () => {
     [`DELETE ${tag}/{id}`]: gated({ 404: ['NOT_FOUND'], 409: ['ITEM_IN_USE'] }),
     'GET /admin/api/media': gated({ 400: ['INVALID_PAGINATION'], 422: ['VALIDATION_ERROR'] }),
     'GET /admin/api/media/{id}': gated({ 404: ['NOT_FOUND'] }),
-    'PATCH /admin/api/media/{id}': gated({ 404: ['NOT_FOUND'] }),
+    'PATCH /admin/api/media/{id}': gated({ 404: ['NOT_FOUND'], 422: ['VALIDATION_ERROR'] }),
     'DELETE /admin/api/media/{id}': gated({ 404: ['NOT_FOUND'], 409: ['MEDIA_IN_USE'], 502: ['STORAGE_ERROR'] }),
     'POST /admin/api/media/image': gated(UPLOAD),
     'POST /admin/api/media/video': gated(UPLOAD),

@@ -388,6 +388,43 @@ describe('singleton content type — PUT upsert', () => {
   })
 })
 
+// ─── Bodies that aren't a JSON object (#115) ────────────────────────────────
+
+describe('content writes with a body that is not a JSON object', () => {
+  const BODIES: [string, string][] = [['malformed JSON', '{'], ['null', 'null'], ['an array', '[]']]
+
+  async function expectValidationError(res: Response) {
+    expect(res.status).toBe(422)
+    const body = (await res.json()) as { ok: boolean; error: { code: string } }
+    expect(body).toMatchObject({ ok: false, error: { code: 'VALIDATION_ERROR' } })
+  }
+
+  // MUTATION: parse the body with c.req.json() unchecked → malformed JSON is a
+  // 500, and null or an array is read as an empty body.
+  it.each(BODIES)('POST with %s → 422 VALIDATION_ERROR', async (_label, raw) => {
+    const res = await makeApp().request('/admin/api/content/wr-page', withAuth({ method: 'POST', body: raw }))
+    await expectValidationError(res)
+  })
+
+  it.each(BODIES)('PATCH with %s → 422 VALIDATION_ERROR', async (_label, raw) => {
+    const app = makeApp()
+    const created = await app.request(
+      '/admin/api/content/wr-page',
+      withAuth({ method: 'POST', body: JSON.stringify({ slug: `body-${Math.random().toString(36).slice(2)}`, page_title: 'P' }) })
+    )
+    expect(created.status).toBe(201)
+    const id = ((await created.json()) as { data: { id: string } }).data.id
+
+    const res = await app.request(`/admin/api/content/wr-page/${id}`, withAuth({ method: 'PATCH', body: raw }))
+    await expectValidationError(res)
+  })
+
+  it.each(BODIES)('singleton PUT with %s → 422 VALIDATION_ERROR', async (_label, raw) => {
+    const res = await makeApp().request('/admin/api/content/wr-settings', withAuth({ method: 'PUT', body: raw }))
+    await expectValidationError(res)
+  })
+})
+
 // ─── Nested paragraphs (ADR core/0005: exactly one level) ────────────────────
 
 describe('nested paragraphs — persist and read back', () => {

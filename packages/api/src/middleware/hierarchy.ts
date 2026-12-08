@@ -1,5 +1,6 @@
 import type { MiddlewareHandler } from 'hono'
 import type { RolesRegistry } from '../auth/registry.js'
+import { bodyNotAnObject, readJsonObject } from '../json-body.js'
 
 type AuthUser = { role: string }
 
@@ -40,12 +41,8 @@ export function createHierarchyMiddleware(
 
       if (method === 'POST' && !targetId) {
         // POST /admin/api/users — create; role must be in request body
-        let body: { role?: unknown } = {}
-        try {
-          body = await c.req.json<{ role?: unknown }>()
-        } catch {
-          // malformed body — role is absent, treated as INVALID_ROLE below
-        }
+        const body = await readJsonObject(c)
+        if (!body) return bodyNotAnObject(c)
         if (typeof body.role !== 'string' || !body.role) {
           return c.json(
             {
@@ -64,12 +61,9 @@ export function createHierarchyMiddleware(
 
         let requestedRole: string | undefined
         if (method === 'PATCH') {
-          try {
-            const body = await c.req.json<{ role?: unknown }>()
-            if (typeof body.role === 'string') requestedRole = body.role
-          } catch {
-            // no JSON body — only the current role applies
-          }
+          // A body that isn't an object gives no role; the handler refuses it.
+          const body = await readJsonObject(c)
+          if (typeof body?.role === 'string') requestedRole = body.role
         }
 
         // A current role dropped from roles.json grants nothing and has no rank

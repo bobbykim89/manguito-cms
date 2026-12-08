@@ -460,6 +460,106 @@ describe('User management — integration', () => {
     expect((row.rows[0] as { email: string }).email).toBe('renamed@users-int.test')
   })
 
+  // #115: a JSON body that isn't an object used to reach property reads and 500.
+  const NOT_AN_OBJECT: [string, string][] = [['null', 'null'], ['an array', '[]'], ['a string', '"x"']]
+
+  async function expectValidationError(res: Response) {
+    expect(res.status).toBe(422)
+    const body = await res.json() as { ok: boolean; error: { code: string } }
+    expect(body).toMatchObject({ ok: false, error: { code: 'VALIDATION_ERROR' } })
+  }
+
+  // MUTATION: read body.role without checking the body is an object → 500.
+  it.each(NOT_AN_OBJECT)('POST /admin/api/users with %s as the body → 422 VALIDATION_ERROR', async (_label, raw) => {
+    const app = makeApp()
+    const token = extractCookie(await login(app, ADMIN_EMAIL, ADMIN_PW), 'auth_token')!
+
+    const res = await authedRequest(app, '/admin/api/users', token, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: raw,
+    })
+
+    await expectValidationError(res)
+  })
+
+  // MUTATION: read body.email without checking the body is an object → 500.
+  it.each(NOT_AN_OBJECT)('PATCH /admin/api/users/:id with %s as the body → 422 VALIDATION_ERROR, user unchanged', async (_label, raw) => {
+    const app = makeApp()
+    const token = extractCookie(await login(app, ADMIN_EMAIL, ADMIN_PW), 'auth_token')!
+
+    const res = await authedRequest(app, `/admin/api/users/${EDITOR_ID}`, token, {
+      method: 'PATCH',
+      headers: { 'content-type': 'application/json' },
+      body: raw,
+    })
+
+    await expectValidationError(res)
+    expect(await roleOf(EDITOR_ID)).toBe('editor')
+  })
+
+  // MUTATION: read body.current_password without checking the body is an object → 500.
+  it.each(NOT_AN_OBJECT)('POST /admin/api/users/change-password with %s as the body → 401 INVALID_CREDENTIALS', async (_label, raw) => {
+    const app = makeApp()
+    const token = extractCookie(await login(app, ADMIN_EMAIL, ADMIN_PW), 'auth_token')!
+
+    const res = await authedRequest(app, '/admin/api/users/change-password', token, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: raw,
+    })
+
+    expect(res.status).toBe(401)
+    const body = await res.json() as { ok: boolean; error: { code: string } }
+    expect(body).toMatchObject({ ok: false, error: { code: 'INVALID_CREDENTIALS' } })
+  })
+
+  // MUTATION: read body.email without checking the body is an object → 500.
+  it.each(NOT_AN_OBJECT)('POST /admin/api/auth/login with %s as the body → 401 INVALID_CREDENTIALS', async (_label, raw) => {
+    const res = await makeApp().request('/admin/api/auth/login', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', 'x-forwarded-for': '127.0.0.1' },
+      body: raw,
+    })
+
+    expect(res.status).toBe(401)
+    const body = await res.json() as { ok: boolean; error: { code: string } }
+    expect(body).toMatchObject({ ok: false, error: { code: 'INVALID_CREDENTIALS' } })
+  })
+
+  // #117: the API refuses the malformed emails the CLI refuses.
+  // MUTATION: drop the format check on POST → 201 and the user is stored.
+  it('POST /admin/api/users with a malformed email → 422 VALIDATION_ERROR, no user created', async () => {
+    const app = makeApp()
+    const token = extractCookie(await login(app, ADMIN_EMAIL, ADMIN_PW), 'auth_token')!
+
+    const res = await authedRequest(app, '/admin/api/users', token, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ email: 'not-an-email', role: 'editor' }),
+    })
+
+    await expectValidationError(res)
+    const rows = await db.execute(sql`SELECT 1 FROM users WHERE email = 'not-an-email'`)
+    expect(rows.rows).toHaveLength(0)
+  })
+
+  // MUTATION: drop the format check on PATCH → 200 and the email is replaced.
+  it('PATCH /admin/api/users/:id with a malformed email → 422 VALIDATION_ERROR, email unchanged', async () => {
+    const app = makeApp()
+    const token = extractCookie(await login(app, ADMIN_EMAIL, ADMIN_PW), 'auth_token')!
+
+    const res = await authedRequest(app, `/admin/api/users/${EDITOR_ID}`, token, {
+      method: 'PATCH',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ email: 'not-an-email' }),
+    })
+
+    await expectValidationError(res)
+    const row = await db.execute(sql`SELECT email FROM users WHERE id = ${EDITOR_ID}`)
+    expect((row.rows[0] as { email: string }).email).toBe(EDITOR_EMAIL)
+  })
+
   // A role dropped from roles.json can still be held in the database. It grants
   // nothing, and moving the user to a known role is how an admin clears it.
   // MUTATION: weigh a current role the registry doesn't know → 400 INVALID_ROLE.

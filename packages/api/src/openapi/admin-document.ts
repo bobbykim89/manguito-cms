@@ -336,7 +336,7 @@ function mediaRoutes(): AdminRoute[] {
       method: 'patch', path: paths.mediaItem(), tag, summary: "Edit a media item's alt text",
       request: { params: idParams, body: jsonBody(altBody) },
       ok: success(itemEnvelope(media)),
-      errors: { 404: ['NOT_FOUND'] },
+      errors: { 404: ['NOT_FOUND'], 422: ['VALIDATION_ERROR'] },
     },
     {
       method: 'delete', path: paths.mediaItem(), tag, summary: 'Delete an unreferenced media item',
