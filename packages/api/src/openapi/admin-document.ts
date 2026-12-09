@@ -91,8 +91,8 @@ const FIRST_SAVE = 'the first save also requires `content:create`'
 const HIERARCHY =
   'the target user\'s current role, and any role the request gives them, must rank below yours, or the request is refused (`INSUFFICIENT_PRIVILEGE`)'
 
-// INVALID_INCLUDE_FIELD too (ruling R5): the list parses `include`, so a
-// client that sends it gets this code, though the parameter is undocumented.
+// INVALID_INCLUDE_FIELD too (ruling R5): the list refuses a non-empty `include`
+// with this code (#102), so the parameter is undocumented but the code is listed.
 const LIST_400 = ['INVALID_PAGINATION', 'INVALID_SORT_FIELD', 'INVALID_FILTER_FIELD', 'INVALID_INCLUDE_FIELD']
 const UPLOAD_ERRORS: ErrorCodes = {
   413: ['FILE_TOO_LARGE'],
@@ -110,9 +110,9 @@ function jsonBody(schema: z.ZodType, required = true, description?: string) {
 }
 
 // The admin lists' query surface: the shared list parameters, the published
-// filter and free-text search. Not `include`: the admin repositories have no
-// relation map, so the list refuses every relation name (spec §5); its 400
-// code is still listed (LIST_400).
+// filter and free-text search. Not `include`: an admin list returns stored rows
+// and refuses it (#102, the api CONTEXT.md's "Admin list row"); its 400 code is
+// still listed (LIST_400).
 function adminListQuery(type: ParsedContentType | ParsedTaxonomyType) {
   return z.object({
     ...listQueryParams(type),

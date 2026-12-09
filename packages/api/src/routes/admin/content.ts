@@ -11,7 +11,6 @@ import type {
 import { relationCardinality } from '@bobbykim/manguito-cms-core'
 import {
   SORTABLE_FIELDS,
-  RELATION_FIELD_TYPES,
   parsePagination,
   parseInclude,
   parseFilters,
@@ -333,7 +332,6 @@ type ListQueryResult =
       sortBy: string
       sortOrder: string
       filters: Record<string, FilterValue>
-      include: string[]
       search: string
     }
   | { ok: false; response: { code: string; message: string }; status: 400 }
@@ -345,7 +343,7 @@ type ListQueryResult =
 function parseListQuery(
   url: string,
   schemaFieldNames: Set<string>,
-  relationFieldNames: Set<string>,
+  itemPath: string,
   columnFor: (label: string) => string | undefined
 ): ListQueryResult {
   const searchParams = new URL(url).searchParams
@@ -398,14 +396,18 @@ function parseListQuery(
     }
   }
 
-  const include = parseInclude(searchParams.get('include') ?? undefined)
-  for (const field of include) {
-    if (!relationFieldNames.has(field)) {
-      return {
-        ok: false,
-        response: { code: 'INVALID_INCLUDE_FIELD', message: `'${field}' is not a valid relation field` },
-        status: 400,
-      }
+  // A list returns each item's stored row: paragraph and many-to-many fields
+  // live in other tables and only the item read loads them (#103). The admin
+  // repositories keep relations as raw ids for the edit forms, so include
+  // can't expand anything here (#102).
+  if (searchParams.getAll('include').some((value) => parseInclude(value).length > 0)) {
+    return {
+      ok: false,
+      response: {
+        code: 'INVALID_INCLUDE_FIELD',
+        message: `Admin lists return stored rows and don't expand relations. Get the item from ${itemPath.replace(':id', '{id}')} for its paragraphs and references.`,
+      },
+      status: 400,
     }
   }
 
@@ -417,7 +419,6 @@ function parseListQuery(
     sortBy,
     sortOrder,
     filters: filtersResult.filters,
-    include,
     search,
   }
 }
@@ -446,11 +447,7 @@ export function registerAdminContentRoutes(
       ...contentType.system_fields.map((f) => f.name),
     ])
 
-    const relationFieldNames = new Set<string>(
-      contentType.fields
-        .filter((f) => RELATION_FIELD_TYPES.has(f.field_type))
-        .map((f) => f.name)
-    )
+    const itemPath = paths.contentItem(typeName)
 
     const projector = projectors[typeName]!
     const fieldKeys = projector.map
@@ -476,7 +473,7 @@ export function registerAdminContentRoutes(
       paths.contentCollection(typeName),
       requirePermission('content:read'),
       async (c) => {
-        const parsed = parseListQuery(c.req.url, schemaFieldNames, relationFieldNames, fieldKeys.columnFor)
+        const parsed = parseListQuery(c.req.url, schemaFieldNames, itemPath, fieldKeys.columnFor)
         if (!parsed.ok) {
           return c.json({ ok: false, error: parsed.response }, parsed.status)
         }
@@ -497,7 +494,6 @@ export function registerAdminContentRoutes(
           sort_by: sortColumn as 'title' | 'created_at' | 'updated_at',
           sort_order: parsed.sortOrder as 'asc' | 'desc',
           filters: { ...parsed.filters, ...extraFilters },
-          include: parsed.include,
         }
         if (publishedParam === 'true') findOpts.published_only = true
         if (parsed.search !== '' && searchableColumns.length > 0) {
@@ -915,11 +911,7 @@ export function registerAdminContentRoutes(
       ...taxonomyType.system_fields.map((f) => f.name),
     ])
 
-    const relationFieldNames = new Set<string>(
-      taxonomyType.fields
-        .filter((f) => RELATION_FIELD_TYPES.has(f.field_type))
-        .map((f) => f.name)
-    )
+    const itemPath = paths.taxonomyItem(typeName)
 
     const projector = projectors[typeName]!
     const fieldKeys = projector.map
@@ -942,7 +934,7 @@ export function registerAdminContentRoutes(
       paths.taxonomyCollection(typeName),
       requirePermission('content:read'),
       async (c) => {
-        const parsed = parseListQuery(c.req.url, schemaFieldNames, relationFieldNames, fieldKeys.columnFor)
+        const parsed = parseListQuery(c.req.url, schemaFieldNames, itemPath, fieldKeys.columnFor)
         if (!parsed.ok) {
           return c.json({ ok: false, error: parsed.response }, parsed.status)
         }
@@ -963,7 +955,6 @@ export function registerAdminContentRoutes(
           sort_by: sortColumn as 'title' | 'created_at' | 'updated_at',
           sort_order: parsed.sortOrder as 'asc' | 'desc',
           filters: { ...parsed.filters, ...extraFilters },
-          include: parsed.include,
         }
         if (publishedParam === 'true') findOpts.published_only = true
         if (parsed.search !== '' && searchableColumns.length > 0) {

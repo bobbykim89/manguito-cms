@@ -53,8 +53,12 @@ The repository's request-scoped batching that resolves relations with `WHERE id 
 _Avoid_: batcher, cache layer
 
 **Include**:
-The `?include=` query parameter that expands a relation from IDs to full nested objects. Media is always fully resolved regardless.
+The `?include=` query parameter that expands a relation from IDs to full nested objects. Media is always fully resolved regardless. Public and GraphQL reads only: an admin list refuses it (see [[admin-list-row]]).
 _Avoid_: expand, populate, with
+
+**Admin list row**:
+What an admin content or taxonomy list returns for each item: its stored row, as `SELECT *` reads it. Paragraph and many-to-many fields live in other tables, so they are left out, even required ones; media and one-to-one references stay ids. The item read (`GET …/{id}`) loads every relation for the edit form, so a list stays one query per page however many relations a type has. The admin repositories keep relations as raw ids for those edit forms, so a list can't expand them, and it refuses a non-empty `include` with 400 `INVALID_INCLUDE_FIELD`, naming the item route (#102, #103). The OpenAPI document calls this shape `admin-row`.
+_Avoid_: summary, preview, list item
 
 **Relation persistence**:
 Writing a content item's paragraph and junction relations to their child/junction tables (delete + reinsert). Owned by the relation module; each persist/delete reports its [[media-delta]] for the caller to reconcile. Distinct from relation *resolution* (the read side, still in the repository).

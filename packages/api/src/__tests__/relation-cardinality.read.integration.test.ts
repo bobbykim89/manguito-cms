@@ -192,8 +192,8 @@ describe('chip labels read from the admin list (#57)', () => {
     expect(res.status).toBe(200)
     const rows = ((await res.json()) as { data: Array<Record<string, unknown>> }).data
     expect(rows.map((r) => [r['id'], r['name']]).sort()).toEqual([[tagA, 'tag-a'], [tagB, 'tag-b']].sort())
-    // The list leaves relations out unless asked: the tag's paragraph field
-    // isn't loaded.
+    // The list leaves relations out: the tag's paragraph field isn't loaded,
+    // and the list refuses include (#102).
     expect(rows.every((r) => !('tag_link' in r))).toBe(true)
     // The item read does load it, so the list really is the lighter read.
     const item = await authenticatedRequest(app, 'admin', 'GET', `/admin/api/taxonomy/${fx.names.tag}/${tagA}`)
@@ -201,3 +201,72 @@ describe('chip labels read from the admin list (#57)', () => {
     expect(full['tag_link']).toMatchObject({ url: 'u-tag' })
   })
 })
+
+// #102 and #103: an admin list returns each item's stored row. Paragraph and
+// many-to-many fields live in other tables and are left out; the item read
+// loads them. `include` can't change that, so it is refused with a message
+// that says where the relations are.
+describe('admin lists return stored rows (#102, #103)', () => {
+  type ErrorBody = { ok: false; error: { code: string; message: string } }
+
+  // MUTATION: drop the include refusal → a list with rows answers 200 for
+  // some names and "not a valid relation field" for others.
+  it('refuses include on a content list that has rows, and says to load the item', async () => {
+    const res = await authenticatedRequest(app, 'admin', 'GET', `/admin/api/content/${fx.names.post}?include=cards`)
+
+    expect(res.status).toBe(400)
+    const body = (await res.json()) as ErrorBody
+    expect(body.error.code).toBe('INVALID_INCLUDE_FIELD')
+    expect(body.error.message).toBe(
+      `Admin lists return stored rows and don't expand relations. Get the item from /admin/api/content/${fx.names.post}/{id} for its paragraphs and references.`
+    )
+
+    // What the message says to do: the item read has the relations.
+    const item = await authenticatedRequest(app, 'admin', 'GET', `/admin/api/content/${fx.names.post}/${filledId}`)
+    expect(item.status).toBe(200)
+    const full = ((await item.json()) as { data: Record<string, unknown> }).data
+    expect(full['cards']).toEqual([expect.objectContaining({ heading: 'h' })])
+  })
+
+  // MUTATION: refuse include on content lists only → taxonomy lists still say
+  // "not a valid relation field" for their own paragraph field.
+  it('refuses include on a taxonomy list too, naming its item route', async () => {
+    const res = await authenticatedRequest(app, 'admin', 'GET', `/admin/api/taxonomy/${fx.names.tag}?include=tag_link`)
+
+    expect(res.status).toBe(400)
+    const body = (await res.json()) as ErrorBody
+    expect(body.error.message).toContain(`/admin/api/taxonomy/${fx.names.tag}/{id}`)
+  })
+
+  // MUTATION: read only the first include value → ?include=&include=cards
+  // answers 200 and drops cards without a word.
+  it('refuses include given more than once, when any value names a relation', async () => {
+    const res = await authenticatedRequest(app, 'admin', 'GET', `/admin/api/content/${fx.names.post}?include=&include=cards`)
+
+    expect(res.status).toBe(400)
+  })
+
+  // MUTATION: refuse any include parameter, even an empty one → a client that
+  // always sends include= breaks.
+  it('accepts an empty include', async () => {
+    const res = await authenticatedRequest(app, 'admin', 'GET', `/admin/api/content/${fx.names.post}?include=`)
+
+    expect(res.status).toBe(200)
+  })
+
+  // #103, recorded as intended: the list row is the stored row.
+  // MUTATION: load relations for list rows → paragraph and many-to-many
+  // fields appear on the list.
+  it('leaves paragraph and many-to-many fields out of content list rows', async () => {
+    const res = await authenticatedRequest(app, 'admin', 'GET', `/admin/api/content/${fx.names.post}?filter[id]=${filledId}`)
+
+    expect(res.status).toBe(200)
+    const rows = ((await res.json()) as { data: Array<Record<string, unknown>> }).data
+    expect(rows).toHaveLength(1)
+    expect(rows[0]).not.toHaveProperty('cards')
+    expect(rows[0]).not.toHaveProperty('link')
+    expect(rows[0]).not.toHaveProperty('tags')
+    expect(typeof rows[0]!['owner']).toBe('string')
+  })
+})
+
