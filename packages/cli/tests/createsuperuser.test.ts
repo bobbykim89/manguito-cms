@@ -7,10 +7,14 @@ vi.mock('../src/utils/config.js', () => ({
     db: {}, storage: {}, server: {}, api: { prefix: '/api' }, admin: { prefix: '/admin' },
   }),
 }))
-vi.mock('@bobbykim/manguito-cms-core', async (importOriginal) => ({
-  hashPassword: vi.fn().mockResolvedValue('hashed-pw'),
-  normalizeEmail: (await importOriginal<typeof import('@bobbykim/manguito-cms-core')>()).normalizeEmail,
-}))
+vi.mock('@bobbykim/manguito-cms-core', async (importOriginal) => {
+  const { normalizeEmail, isValidEmail } = await importOriginal<typeof import('@bobbykim/manguito-cms-core')>()
+  return {
+    normalizeEmail,
+    isValidEmail,
+    hashPassword: vi.fn().mockResolvedValue('hashed-pw'),
+  }
+})
 vi.mock('@bobbykim/manguito-cms-db', () => ({
   sql: vi.fn(),
   createPostgresAdapter: vi.fn(),

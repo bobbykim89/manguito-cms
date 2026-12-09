@@ -6,6 +6,7 @@ import { usePermission } from '../../composables/usePermission'
 import { useNotification } from '../../composables/useNotification'
 import { useAuthStore } from '../../stores/auth'
 import { useUsersStore } from '../../stores/users'
+import { useSchemaStore } from '../../stores/schema'
 import type { UserResponse } from '../../stores/users'
 import ConfirmDialog from '../../components/shared/ConfirmDialog.vue'
 
@@ -16,12 +17,16 @@ const { can, rolesBelow } = usePermission()
 const notify = useNotification()
 const authStore = useAuthStore()
 const usersStore = useUsersStore()
+const schemaStore = useSchemaStore()
 
 // ── Mode ──────────────────────────────────────────────────────────────────────
 
 const routeId = computed(() => route.params.id as string | undefined)
 const isEdit = computed(() => !!routeId.value)
+// The API refuses every edit to your own account: an edit needs a rank above
+// the target's, and nobody outranks themselves. Your own page is read-only.
 const isOwnProfile = computed(() => authStore.id === routeId.value)
+const ownRoleLabel = computed(() => schemaStore.getRoleByName(selectedRole.value)?.label ?? selectedRole.value)
 
 // ── Form state ────────────────────────────────────────────────────────────────
 
@@ -71,11 +76,13 @@ onMounted(async () => {
 // ── Submit ────────────────────────────────────────────────────────────────────
 
 async function onSubmit() {
+  // No Save button on your own page, but Enter in the email field still submits.
+  if (isOwnProfile.value) return
   formError.value = ''
   saving.value = true
 
   if (isEdit.value) {
-    // Edit: patch email and role (role hidden for own profile so selectedRole stays unchanged).
+    // Edit: patch email and role.
     const res = await api.patch<UserResponse>(`/users/${routeId.value!}`, {
       email: email.value.trim(),
       role: selectedRole.value,
@@ -254,13 +261,23 @@ const pageTitle = computed(() => isEdit.value ? (email.value || 'Edit user') : '
           type="email"
           required
           autocomplete="email"
+          :readonly="isOwnProfile"
           :disabled="saving"
           class="mt-1 block w-full rounded-md border border-gray-300 px-3 py-2 text-sm shadow-sm focus:border-indigo-400 focus:outline-none focus:ring-2 focus:ring-indigo-200 disabled:cursor-not-allowed disabled:opacity-60"
         />
       </div>
 
-      <!-- Role picker — hidden for own profile to prevent self-demotion -->
-      <div v-if="!isOwnProfile">
+      <!-- Own profile: role shown, not editable -->
+      <div v-if="isOwnProfile">
+        <p class="block text-[13px] font-semibold text-[#3D3D52]">Role</p>
+        <p class="mt-1 text-sm text-ink">{{ ownRoleLabel }}</p>
+        <p class="mt-4 text-sm text-gray-500">
+          You can't edit your own account. To change your email or role, ask another user who outranks you.
+        </p>
+      </div>
+
+      <!-- Role picker -->
+      <div v-else>
         <label for="user-role" class="block text-[13px] font-semibold text-[#3D3D52]">Role</label>
         <select
           id="user-role"
@@ -287,9 +304,9 @@ const pageTitle = computed(() => isEdit.value ? (email.value || 'Edit user') : '
 
       <!-- Submit -->
       <button
-        v-if="isEdit ? can('users:edit') : can('users:create')"
+        v-if="isEdit ? can('users:edit') && !isOwnProfile : can('users:create')"
         type="submit"
-        :disabled="saving || !email.trim() || (!isOwnProfile && !selectedRole)"
+        :disabled="saving || !email.trim() || !selectedRole"
         class="w-full rounded-md bg-indigo-600 px-4 py-2 text-sm font-semibold text-white hover:bg-indigo-700 disabled:cursor-not-allowed disabled:opacity-50"
       >
         {{ saving ? 'Saving…' : isEdit ? 'Save changes' : 'Create user' }}

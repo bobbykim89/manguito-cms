@@ -15,3 +15,11 @@ export async function verifyPassword(password: string, stored: string): Promise<
 export function normalizeEmail(email: string): string {
   return email.trim().toLowerCase()
 }
+
+const EMAIL_FORMAT = /^[^\s@]+@[^\s@]+\.[^\s@]+$/
+
+// The one email format check the API and the CLI share: something@domain.tld
+// with no spaces and a single @. Pass the normalized email.
+export function isValidEmail(email: string): boolean {
+  return EMAIL_FORMAT.test(email)
+}

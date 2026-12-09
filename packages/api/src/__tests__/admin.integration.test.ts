@@ -529,6 +529,47 @@ describe('admin media routes — integration', () => {
     expect(confirmed.data.file_size).toBe(3)
   })
 
+  // #115: the confirm body is optional, so a body of null is no body, not a 500.
+  // MUTATION: read body['alt'] without checking the body is an object → 500.
+  it('confirm with null as the body records an image upload', async () => {
+    const { app, storage } = makeAppWithStorage()
+    const params = new URLSearchParams({ type: 'image', filename: 'x.png', mime_type: 'image/png' })
+    const presignedRes = await app.request(`/admin/api/media/presigned-url?${params.toString()}`, withAuth())
+    const presigned = await presignedRes.json() as { ok: boolean; data: { media_id: string; upload_url: string } }
+    await storage.upload?.(keyFromLocalUploadUrl(presigned.data.upload_url), new Uint8Array([1]), 'image/png')
+
+    const confirmRes = await app.request(
+      `/admin/api/media/confirm/${presigned.data.media_id}`,
+      withAuth({ method: 'POST', headers: { 'Content-Type': 'application/json' }, body: 'null' }),
+    )
+    expect(confirmRes.status).toBe(201)
+  })
+
+  // #115. MUTATION: read body['alt'] without checking the body is an object → 500.
+  it.each([['null', 'null'], ['an array', '[]'], ['malformed JSON', '{']])(
+    'PATCH /admin/api/media/:id with %s as the body → 422 VALIDATION_ERROR',
+    async (_label, raw) => {
+      const app = makeApp()
+      const insertResult = await db.execute(sql.raw(`
+        INSERT INTO media (type, url, mime_type, file_size, reference_count, alt)
+        VALUES ('image', 'http://localhost:3000/uploads/image/patch-body.png', 'image/png', 1024, 0, 'kept')
+        RETURNING id
+      `))
+      const id = (insertResult.rows[0] as { id: string }).id
+
+      const res = await app.request(
+        `/admin/api/media/${id}`,
+        withAuth({ method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: raw }),
+      )
+
+      expect(res.status).toBe(422)
+      const body = await res.json() as { ok: boolean; error: { code: string } }
+      expect(body).toMatchObject({ ok: false, error: { code: 'VALIDATION_ERROR' } })
+      const row = await db.execute(sql`SELECT alt FROM media WHERE id = ${id}`)
+      expect((row.rows[0] as { alt: string }).alt).toBe('kept')
+    },
+  )
+
   // Finding #8: the confirm step previously trusted the token's mime_type and
   // recorded file_size: 0 without ever looking at the object that landed in
   // storage. Where the adapter supports stat() (local, S3 — not Cloudinary),

@@ -1,6 +1,7 @@
 import { describe, it, expect, beforeAll, afterAll } from 'vitest'
 import { sql } from 'drizzle-orm'
-import { getTestDb, authenticatedRequest, seedRoleUsers } from '@bobbykim/manguito-cms-test-utils'
+import { getTestDb, authenticatedRequest, seedRoleUsers, testRoleUsers } from '@bobbykim/manguito-cms-test-utils'
+import { signToken } from '../auth/jwt'
 import { createTestApp } from './test-app'
 import type { DrizzlePostgresInstance } from '@bobbykim/manguito-cms-db'
 import { persistJunctionField } from '../relations'
@@ -348,6 +349,26 @@ describe('taxonomy writes', () => {
     expect(res.status).toBe(201)
     return ((await res.json()) as { data: { id: string } }).data.id
   }
+
+  // #115. authenticatedRequest JSON-encodes its body, so these send the raw text.
+  async function rawRequest(method: string, path: string, raw: string) {
+    const admin = testRoleUsers.find((u) => u.role === 'admin')!
+    const token = await signToken({ user_id: admin.id, role: 'admin', token_version: admin.token_version }, 3600)
+    return app.request(path, { method, headers: { 'content-type': 'application/json', cookie: `auth_token=${token}` }, body: raw })
+  }
+
+  // MUTATION: parse the body with c.req.json() unchecked → malformed JSON is a
+  // 500, and null or an array is read as an empty body.
+  it.each([['malformed JSON', '{'], ['null', 'null'], ['an array', '[]']])(
+    'a taxonomy POST or PATCH with %s as the body → 422 VALIDATION_ERROR',
+    async (_label, raw) => {
+      const id = await createTag({})
+      for (const res of [await rawRequest('POST', TAGS(), raw), await rawRequest('PATCH', `${TAGS()}/${id}`, raw)]) {
+        expect(res.status).toBe(422)
+        expect(await res.json()).toMatchObject({ ok: false, error: { code: 'VALIDATION_ERROR' } })
+      }
+    },
+  )
 
   it('stores many-to-many links on create', async () => {
     // MUTATION: leave the taxonomy routes without link saving (before #55 they

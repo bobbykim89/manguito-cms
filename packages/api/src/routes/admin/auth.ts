@@ -13,6 +13,7 @@ import {
   REFRESH_TOKEN_TTL,
 } from '../../auth/jwt.js'
 import { createAuthMiddleware } from '../../middleware/auth.js'
+import { readJsonObject } from '../../json-body.js'
 
 // ─── Rate limiting ────────────────────────────────────────────────────────────
 
@@ -89,12 +90,8 @@ export function registerAuthRoutes(app: Hono, db: DrizzlePostgresInstance): void
 
   // POST /admin/api/auth/login
   app.post('/admin/api/auth/login', async (c) => {
-    let body: { email?: unknown; password?: unknown }
-    try {
-      body = (await c.req.json()) as { email?: unknown; password?: unknown }
-    } catch {
-      return c.json(invalidCredentials, 401)
-    }
+    const body = await readJsonObject(c)
+    if (!body) return c.json(invalidCredentials, 401)
 
     const email =
       typeof body.email === 'string' ? normalizeEmail(body.email) : null

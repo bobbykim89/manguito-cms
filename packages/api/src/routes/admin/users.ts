@@ -1,6 +1,6 @@
 import type { Context, Hono } from 'hono'
 import { sql } from 'drizzle-orm'
-import { normalizeEmail } from '@bobbykim/manguito-cms-core'
+import { isValidEmail, normalizeEmail } from '@bobbykim/manguito-cms-core'
 import { randomBytes } from 'node:crypto'
 import type { DrizzlePostgresInstance } from '@bobbykim/manguito-cms-db'
 import { hashPassword, verifyPassword } from '../../auth/password.js'
@@ -9,6 +9,7 @@ import type { createHierarchyMiddleware } from '../../middleware/hierarchy.js'
 import { createAdminPaths } from '../../paths.js'
 import { requireUuidParam } from '../../middleware/uuid-param.js'
 import { hasSqlState } from '../../sql-state.js'
+import { bodyNotAnObject, readJsonObject } from '../../json-body.js'
 
 // ─── Types ────────────────────────────────────────────────────────────────────
 
@@ -45,6 +46,17 @@ function emailConflict(c: Context) {
   )
 }
 
+// The format the CLI also requires (core's isValidEmail).
+function invalidEmail(c: Context) {
+  return c.json(
+    {
+      ok: false,
+      error: { code: 'VALIDATION_ERROR', message: 'email must be a valid address, such as name@example.com.' },
+    },
+    422,
+  )
+}
+
 // ─── Register ─────────────────────────────────────────────────────────────────
 
 export function registerUserRoutes(
@@ -61,10 +73,8 @@ export function registerUserRoutes(
   app.post(paths.changePassword(), async (c) => {
     const actingUser = getActingUser(c)
 
-    let body: { current_password?: unknown; new_password?: unknown }
-    try {
-      body = (await c.req.json()) as { current_password?: unknown; new_password?: unknown }
-    } catch {
+    const body = await readJsonObject(c)
+    if (!body) {
       return c.json(
         { ok: false, error: { code: 'INVALID_CREDENTIALS', message: 'Invalid credentials.' } },
         401,
@@ -157,15 +167,8 @@ export function registerUserRoutes(
     requirePermission('users:create'),
     requireHierarchy(),
     async (c) => {
-      let body: { email?: unknown; role?: unknown }
-      try {
-        body = (await c.req.json()) as { email?: unknown; role?: unknown }
-      } catch {
-        return c.json(
-          { ok: false, error: { code: 'VALIDATION_ERROR', message: 'Request body is required.' } },
-          422,
-        )
-      }
+      const body = await readJsonObject(c)
+      if (!body) return bodyNotAnObject(c)
 
       const email =
         typeof body.email === 'string' ? normalizeEmail(body.email) : null
@@ -177,6 +180,7 @@ export function registerUserRoutes(
           422,
         )
       }
+      if (!isValidEmail(email)) return invalidEmail(c)
       if (!roleName) {
         return c.json(
           { ok: false, error: { code: 'INVALID_ROLE', message: 'role is required.' } },
@@ -253,12 +257,8 @@ export function registerUserRoutes(
       const id = c.req.param('id')!
       const actingUser = getActingUser(c)
 
-      let body: { email?: unknown; role?: unknown }
-      try {
-        body = (await c.req.json()) as { email?: unknown; role?: unknown }
-      } catch {
-        body = {}
-      }
+      const body = await readJsonObject(c)
+      if (!body) return bodyNotAnObject(c)
 
       // Self role change is never permitted
       if (actingUser.id === id && body.role !== undefined) {
@@ -294,6 +294,10 @@ export function registerUserRoutes(
 
       const newEmail =
         typeof body.email === 'string' ? normalizeEmail(body.email) : existing.email
+
+      // Only a changed email is checked: the API stored any non-empty email
+      // before it checked the format, and the admin form resends the current one.
+      if (newEmail !== normalizeEmail(existing.email) && !isValidEmail(newEmail)) return invalidEmail(c)
 
       let newRoleId = existing.role_id
       let changeRole = false

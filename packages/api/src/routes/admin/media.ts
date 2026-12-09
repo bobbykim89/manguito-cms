@@ -6,6 +6,7 @@ import type { createPermissionMiddleware } from '../../middleware/permission.js'
 import { createAdminPaths } from '../../paths.js'
 import { parsePagination } from '../query-params.js'
 import { requireUuidParam } from '../../middleware/uuid-param.js'
+import { bodyNotAnObject, readJsonObject } from '../../json-body.js'
 
 // ─── Accepted MIME types ──────────────────────────────────────────────────────
 
@@ -345,7 +346,8 @@ export function registerAdminMediaRoutes(
       )
     }
 
-    const body = (await c.req.json().catch(() => ({}))) as Record<string, unknown>
+    // Optional: no body, or one that isn't a JSON object, gives no alt.
+    const body = (await readJsonObject(c)) ?? {}
     const altValue = typeof body['alt'] === 'string' ? body['alt'].trim() : undefined
 
     const altRequired = pending.folder === 'video' || pending.folder === 'file'
@@ -423,7 +425,8 @@ export function registerAdminMediaRoutes(
         )
       }
 
-      const body = (await c.req.json()) as Record<string, unknown>
+      const body = await readJsonObject(c)
+      if (!body) return bodyNotAnObject(c)
       const alt = typeof body['alt'] === 'string' ? body['alt'].trim() : undefined
 
       const updateData: Parameters<typeof mediaRepo.update>[1] = {}

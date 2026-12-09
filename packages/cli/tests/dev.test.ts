@@ -19,23 +19,27 @@ vi.mock('@bobbykim/manguito-cms-db', () => ({
 vi.mock('@bobbykim/manguito-cms-api', () => ({
   createCmsApp: vi.fn().mockReturnValue({ app: { fetch: vi.fn() } }),
 }))
-vi.mock('@bobbykim/manguito-cms-core', async (importOriginal) => ({
-  normalizeEmail: (await importOriginal<typeof import('@bobbykim/manguito-cms-core')>()).normalizeEmail,
-  walkSchemaDirectory: vi.fn().mockReturnValue({ ok: true, value: [] }),
-  parseSchema: vi.fn(),
-  parseRoles: vi.fn().mockReturnValue({ ok: true, value: [] }),
-  parseRoutes: vi.fn().mockReturnValue({ ok: true, value: [] }),
-  buildSchemaRegistry: vi.fn().mockReturnValue({ content_types: {}, paragraph_types: {}, taxonomy_types: {} }),
-  loadSchemaFile: vi.fn().mockReturnValue({ ok: true, value: '{}' }),
-  hashPassword: vi.fn().mockResolvedValue('hashed-pw'),
-  loadVersionSnapshots: vi.fn().mockReturnValue({ ok: true, value: [] }),
-  findSchemaDeprecations: vi.fn().mockReturnValue([]),
-  validateCrossReferences: vi.fn().mockReturnValue([]),
-  computeVersionModel: vi.fn().mockReturnValue({
-    ok: true,
-    value: { current: 'v1', live: ['v1'], union: {}, projections: {} },
-  }),
-}))
+vi.mock('@bobbykim/manguito-cms-core', async (importOriginal) => {
+  const { normalizeEmail, isValidEmail } = await importOriginal<typeof import('@bobbykim/manguito-cms-core')>()
+  return {
+    normalizeEmail,
+    isValidEmail,
+    walkSchemaDirectory: vi.fn().mockReturnValue({ ok: true, value: [] }),
+    parseSchema: vi.fn(),
+    parseRoles: vi.fn().mockReturnValue({ ok: true, value: [] }),
+    parseRoutes: vi.fn().mockReturnValue({ ok: true, value: [] }),
+    buildSchemaRegistry: vi.fn().mockReturnValue({ content_types: {}, paragraph_types: {}, taxonomy_types: {} }),
+    loadSchemaFile: vi.fn().mockReturnValue({ ok: true, value: '{}' }),
+    hashPassword: vi.fn().mockResolvedValue('hashed-pw'),
+    loadVersionSnapshots: vi.fn().mockReturnValue({ ok: true, value: [] }),
+    findSchemaDeprecations: vi.fn().mockReturnValue([]),
+    validateCrossReferences: vi.fn().mockReturnValue([]),
+    computeVersionModel: vi.fn().mockReturnValue({
+      ok: true,
+      value: { current: 'v1', live: ['v1'], union: {}, projections: {} },
+    }),
+  }
+})
 vi.mock('../src/codegen/drizzle-config.js', () => ({ generateDrizzleConfig: vi.fn().mockResolvedValue(undefined) }))
 vi.mock('../src/codegen/registry.js', () => ({ generateSchemaRegistry: vi.fn().mockResolvedValue(undefined) }))
 vi.mock('../src/codegen/forms.js', () => ({ generateForms: vi.fn().mockResolvedValue(undefined) }))

@@ -46,6 +46,7 @@ import { isColumnBacked } from '../../field-keys.js'
 import { projectRow, type Projectors } from '../../projector.js'
 import { createAdminPaths } from '../../paths.js'
 import { requireUuidParam } from '../../middleware/uuid-param.js'
+import { bodyNotAnObject, readJsonObject } from '../../json-body.js'
 
 // ─── SQL helpers ─────────────────────────────────────────────────────────────
 
@@ -546,7 +547,9 @@ export function registerAdminContentRoutes(
       paths.contentCollection(typeName),
       requirePermission('content:create'),
       async (c) => {
-        const body = emptyValuesToNull(contentType.fields, (await c.req.json()) as Record<string, unknown>, registry)
+        const raw = await readJsonObject(c)
+        if (!raw) return bodyNotAnObject(c)
+        const body = emptyValuesToNull(contentType.fields, raw, registry)
 
         if (contentType.only_one) {
           const existing = await repo.findMany({ page: 1, per_page: 1 })
@@ -702,7 +705,9 @@ export function registerAdminContentRoutes(
       requireUuidParam('Not found'),
       async (c) => {
         const id = c.req.param('id')!
-        const body = emptyValuesToNull(contentType.fields, (await c.req.json()) as Record<string, unknown>, registry)
+        const raw = await readJsonObject(c)
+        if (!raw) return bodyNotAnObject(c)
+        const body = emptyValuesToNull(contentType.fields, raw, registry)
 
         const existing = await repo.findOne(id)
         if (!existing) {
@@ -846,7 +851,9 @@ export function registerAdminContentRoutes(
         paths.contentCollection(typeName),
         requirePermission('content:edit'),
         async (c) => {
-          const body = emptyValuesToNull(contentType.fields, (await c.req.json()) as Record<string, unknown>, registry)
+          const raw = await readJsonObject(c)
+          if (!raw) return bodyNotAnObject(c)
+          const body = emptyValuesToNull(contentType.fields, raw, registry)
 
           const existingResult = await repo.findMany({ page: 1, per_page: 1 })
           const existing = existingResult.data[0] as Record<string, unknown> | undefined
@@ -1005,7 +1012,9 @@ export function registerAdminContentRoutes(
       paths.taxonomyCollection(typeName),
       requirePermission('content:create'),
       async (c) => {
-        const body = emptyValuesToNull(taxonomyType.fields, (await c.req.json()) as Record<string, unknown>, registry)
+        const raw = await readJsonObject(c)
+        if (!raw) return bodyNotAnObject(c)
+        const body = emptyValuesToNull(taxonomyType.fields, raw, registry)
         const inputError = await relationInputError(c, taxonomyType.fields, body, registry, db)
         if (inputError) return inputError
 
@@ -1071,7 +1080,9 @@ export function registerAdminContentRoutes(
       requireUuidParam('Taxonomy term not found'),
       async (c) => {
         const id = c.req.param('id')!
-        const body = emptyValuesToNull(taxonomyType.fields, (await c.req.json()) as Record<string, unknown>, registry)
+        const raw = await readJsonObject(c)
+        if (!raw) return bodyNotAnObject(c)
+        const body = emptyValuesToNull(taxonomyType.fields, raw, registry)
 
         // Inbound boundary: the request body arrives label-keyed; everything
         // downstream (insert data, media delta) works in storage keys.
