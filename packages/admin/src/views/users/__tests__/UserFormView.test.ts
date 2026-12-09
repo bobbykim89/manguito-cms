@@ -9,6 +9,8 @@ import UserFormView from '../UserFormView.vue'
 
 const ME = '0b000000-0000-0000-0000-000000000001'
 const OTHER = '0b000000-0000-0000-0000-000000000002'
+const PEER = '0b000000-0000-0000-0000-000000000003'
+const RETIRED = '0b000000-0000-0000-0000-000000000004'
 
 let routeId = ME
 vi.mock('vue-router', () => ({
@@ -17,7 +19,7 @@ vi.mock('vue-router', () => ({
 }))
 
 const ROLES: ParsedRole[] = [
-  { name: 'admin', label: 'Admin', is_system: true, hierarchy_level: 0, permissions: ['users:read', 'users:edit'] },
+  { name: 'admin', label: 'Admin', is_system: true, hierarchy_level: 0, permissions: ['users:read', 'users:edit', 'users:delete'] },
   { name: 'editor', label: 'Editor', is_system: true, hierarchy_level: 2, permissions: [] },
 ]
 
@@ -36,7 +38,14 @@ beforeEach(() => {
   setActivePinia(pinia)
   useSchemaStore().setRoles(ROLES)
   useAuthStore().setUser({ id: ME, email: 'me@example.com', role: 'admin' })
-  useUsersStore().setUsers([user(ME, 'me@example.com', 'admin'), user(OTHER, 'other@example.com', 'editor')])
+  useUsersStore().setUsers([
+    user(ME, 'me@example.com', 'admin'),
+    user(OTHER, 'other@example.com', 'editor'),
+    user(PEER, 'peer@example.com', 'admin'),
+    // A role dropped from roles.json: it has no rank, and the API lets an admin
+    // move the user to a known role.
+    user(RETIRED, 'retired@example.com', 'retired'),
+  ])
 })
 
 async function mountFor(id: string) {
@@ -72,12 +81,49 @@ describe('UserFormView', () => {
     expect(fetchMock).not.toHaveBeenCalled()
   })
 
-  // MUTATION: make every profile read-only → another user's form can't be saved.
-  it("keeps another user's account editable", async () => {
-    const w = await mountFor(OTHER)
+  // #118: the API refuses an edit, a password reset and a delete unless your
+  // role ranks above the target's current role.
+  // MUTATION: make only your own page read-only → a peer admin's page offers
+  // Save, Reset password and Delete, and each fails with 403.
+  it('shows the account of a user of equal rank read-only, without Save, Reset password or Delete', async () => {
+    const w = await mountFor(PEER)
+
+    expect(w.find('button[type="submit"]').exists()).toBe(false)
+    expect(w.find('#user-email').attributes('readonly')).toBeDefined()
+    expect(w.text()).not.toContain('Reset password')
+    expect(w.text()).not.toContain('Delete')
+    expect(w.text()).toMatch(/ask a user who outranks them/i)
+  })
+
+  it('sends nothing when a higher-or-equal-ranked user\'s form is submitted with Enter', async () => {
+    const fetchMock = vi.fn()
+    vi.stubGlobal('fetch', fetchMock)
+    const w = await mountFor(PEER)
+
+    await w.find('form').trigger('submit')
+    await flushPromises()
+
+    expect(fetchMock).not.toHaveBeenCalled()
+  })
+
+  // MUTATION: treat a role missing from the registry as unrankable → the admin
+  // can't move the user off it, though the API allows that.
+  it('keeps a user whose role left roles.json editable', async () => {
+    const w = await mountFor(RETIRED)
 
     expect(w.find('button[type="submit"]').exists()).toBe(true)
     expect(w.find('#user-email').attributes('readonly')).toBeUndefined()
-    expect(w.text()).not.toMatch(/another user who outranks you/i)
+  })
+
+  // MUTATION: make every profile read-only → another user's form can't be saved.
+  it("keeps a lower-ranked user's account editable, with Reset password and Delete", async () => {
+    const w = await mountFor(OTHER)
+
+    expect(w.text()).toContain('Reset password')
+    expect(w.text()).toContain('Delete')
+
+    expect(w.find('button[type="submit"]').exists()).toBe(true)
+    expect(w.find('#user-email').attributes('readonly')).toBeUndefined()
+    expect(w.text()).not.toMatch(/outranks/i)
   })
 })
