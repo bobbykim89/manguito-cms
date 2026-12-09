@@ -315,6 +315,28 @@ describe('User management — integration', () => {
     expect(body.error.code).toBe('TOKEN_INVALID')
   })
 
+  // #119: the admin form resends the user's current role with every save, so an
+  // email fix must not count as a role change and log the user out.
+  // MUTATION: bump token_version whenever the body names a role → TOKEN_INVALID.
+  it('PATCH the email with the current role unchanged → existing token still accepted', async () => {
+    const app = makeApp()
+    const editorToken = extractCookie(await login(app, EDITOR_EMAIL, EDITOR_PW), 'auth_token')!
+    const adminToken = extractCookie(await login(app, ADMIN_EMAIL, ADMIN_PW), 'auth_token')!
+
+    const patchRes = await authedRequest(app, `/admin/api/users/${EDITOR_ID}`, adminToken, {
+      method: 'PATCH',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ email: 'fixed@users-int.test', role: 'editor' }),
+    })
+    expect(patchRes.status).toBe(200)
+
+    // The editor has no users:read, so a token still in force gets 403, not 401.
+    const res = await authedRequest(app, '/admin/api/users', editorToken)
+    expect(res.status).toBe(403)
+    const body = await res.json() as { ok: boolean; error: { code: string } }
+    expect(body.error.code).toBe('INSUFFICIENT_PERMISSION')
+  })
+
   // MUTATION: drop the conflict handling from POST → the unique violation surfaces as 500.
   it.each([
     ['the same email', EDITOR_EMAIL],

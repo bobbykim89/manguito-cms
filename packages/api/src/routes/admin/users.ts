@@ -322,7 +322,9 @@ export function registerUserRoutes(
         }
 
         newRoleId = roleRow.id
-        changeRole = true
+        // The admin form resends the current role with every save; only a
+        // different role revokes the user's sessions.
+        changeRole = roleRow.id !== existing.role_id
       }
 
       try {
