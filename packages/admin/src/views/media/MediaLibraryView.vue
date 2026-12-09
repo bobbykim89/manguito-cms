@@ -5,6 +5,7 @@ import type { MediaItem } from '@bobbykim/manguito-cms-core'
 import { useApiClient } from '../../composables/useApiClient'
 import { usePermission } from '../../composables/usePermission'
 import { useNotification } from '../../composables/useNotification'
+import { deleteEach } from '../../utils/delete-each'
 import { useUiStore } from '../../stores/ui'
 import { useMediaStore } from '../../stores/media'
 import { useTabIndicator } from '../../composables/useTabIndicator'
@@ -110,15 +111,18 @@ function toggleSelectAll() {
 
 async function doBulkDelete() {
   showBulkConfirm.value = false
-  const ids = [...selectedIds.value]
-  for (const id of ids) {
-    await api.del(`/media/${id}`)
-    mediaStore.removeItem(id)
+  const { deleted, failed, firstError } = await deleteEach([...selectedIds.value], id => api.del(`/media/${id}`))
+  for (const id of deleted) mediaStore.removeItem(id)
+  items.value = items.value.filter(i => !deleted.includes(i.id))
+  total.value = Math.max(0, total.value - deleted.length)
+  // Items that failed stay selected, so the delete can be retried.
+  selectedIds.value = new Set(failed)
+  if (deleted.length > 0) {
+    notify.success(`Deleted ${deleted.length} item${deleted.length !== 1 ? 's' : ''}.`)
   }
-  items.value = items.value.filter(i => !ids.includes(i.id))
-  total.value = Math.max(0, total.value - ids.length)
-  selectedIds.value.clear()
-  notify.success(`Deleted ${ids.length} item${ids.length !== 1 ? 's' : ''}.`)
+  if (failed.length > 0) {
+    notify.error(`Couldn't delete ${failed.length} item${failed.length !== 1 ? 's' : ''}: ${firstError}`)
+  }
 }
 
 // ── Upload flow ───────────────────────────────────────────────────────────────
