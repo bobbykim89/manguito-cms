@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ref, computed, onMounted } from 'vue'
+import { ref, computed, onMounted, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import type { MediaItem } from '@bobbykim/manguito-cms-core'
 import { useApiClient } from '../../composables/useApiClient'
@@ -19,6 +19,7 @@ const id = computed(() => route.params.id as string)
 
 const item = ref<MediaItem | null>(null)
 const loading = ref(true)
+const loadError = ref('')
 const altText = ref('')
 const savingAlt = ref(false)
 const deleting = ref(false)
@@ -40,22 +41,34 @@ function formatDate(dateStr: string | Date | unknown): string {
   })
 }
 
-onMounted(async () => {
-  const cached = mediaStore.items.get(id.value)
-  if (cached) {
-    item.value = cached
-    altText.value = cached.alt ?? ''
-    loading.value = false
-    return
-  }
-
-  const res = await api.get<MediaItem>(`/media/${id.value}`)
+// Loads the item for `id`. It's always fetched: the library's copy may be
+// stale, or the item deleted since.
+async function load(itemId: string) {
+  loading.value = true
+  loadError.value = ''
+  showDeleteConfirm.value = false
+  item.value = null
+  const res = await api.get<MediaItem>(`/media/${itemId}`)
+  // The id changed while this was in flight; that load owns the page now.
+  if (id.value !== itemId) return
   loading.value = false
   if (res.ok) {
     item.value = res.data
     altText.value = res.data.alt ?? ''
     mediaStore.setItem(res.data)
+  } else if (res.error.code === 'NOT_FOUND') {
+    mediaStore.removeItem(itemId)
+    loadError.value = 'Media item not found.'
+  } else {
+    loadError.value = res.error.message
   }
+}
+
+onMounted(() => load(id.value))
+
+// The router reuses this page when only the id changes, so onMounted doesn't run again.
+watch(id, (next, previous) => {
+  if (next !== previous) void load(next)
 })
 
 async function saveAlt() {
@@ -103,8 +116,8 @@ const deleteTooltip = computed(() =>
     />
   </div>
 
-  <div v-else-if="!item" class="py-12 text-center text-sm text-gray-500">
-    Media item not found.
+  <div v-else-if="!item" class="py-12 text-center text-sm text-gray-500" role="alert">
+    {{ loadError || 'Media item not found.' }}
   </div>
 
   <div v-else class="mx-auto max-w-2xl space-y-6">

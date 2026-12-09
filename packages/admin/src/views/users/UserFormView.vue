@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ref, computed, onMounted } from 'vue'
+import { ref, computed, onMounted, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { useApiClient } from '../../composables/useApiClient'
 import { usePermission } from '../../composables/usePermission'
@@ -46,7 +46,7 @@ const roleLabel = computed(() => schemaStore.getRoleByName(loadedRole.value)?.la
 
 const email = ref('')
 const selectedRole = ref('')
-const loading = ref(false)
+const loading = ref(isEdit.value)
 const saving = ref(false)
 const formError = ref('')
 // Set when the user can't be loaded; the page then offers no form or actions,
@@ -65,24 +65,29 @@ const showDeleteConfirm = ref(false)
 
 // ── Load user (edit mode) ─────────────────────────────────────────────────────
 
-onMounted(async () => {
-  if (!isEdit.value || !routeId.value) {
+// Loads the page for `id`, or resets it to create mode without one. The user is
+// always fetched: the list's copy may be stale, or the user deleted since.
+async function load(id: string | undefined) {
+  loadError.value = ''
+  formError.value = ''
+  temporaryPassword.value = null
+  resetPassword.value = null
+  showDeleteConfirm.value = false
+  email.value = ''
+  loadedRole.value = ''
+
+  if (!id) {
     // Create mode: default role to first available below current user.
     selectedRole.value = rolesBelow()[0]?.name ?? ''
-    return
-  }
-
-  loading.value = true
-  const cached = usersStore.users.find(u => u.id === routeId.value)
-  if (cached) {
-    email.value = cached.email
-    selectedRole.value = cached.role
-    loadedRole.value = cached.role
     loading.value = false
     return
   }
 
-  const res = await api.get<UserResponse>(`/users/${routeId.value}`)
+  selectedRole.value = ''
+  loading.value = true
+  const res = await api.get<UserResponse>(`/users/${id}`)
+  // The id changed while this was in flight; that load owns the page now.
+  if (routeId.value !== id) return
   loading.value = false
   if (res.ok) {
     email.value = res.data.email
@@ -90,8 +95,16 @@ onMounted(async () => {
     loadedRole.value = res.data.role
     usersStore.setUser(res.data)
   } else {
+    if (res.error.code === 'NOT_FOUND') usersStore.removeUser(id)
     loadError.value = res.error.message
   }
+}
+
+onMounted(() => load(routeId.value))
+
+// The router reuses this page when only the id changes, so onMounted doesn't run again.
+watch(routeId, (id, previous) => {
+  if (id !== previous) void load(id)
 })
 
 // ── Submit ────────────────────────────────────────────────────────────────────
