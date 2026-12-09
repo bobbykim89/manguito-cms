@@ -82,21 +82,15 @@ onMounted(async () => {
     return
   }
 
-  try {
-    const res = await api.get<UserResponse>(`/users/${routeId.value}`)
-    if (res.ok) {
-      email.value = res.data.email
-      selectedRole.value = res.data.role
-      loadedRole.value = res.data.role
-      usersStore.setUser(res.data)
-    } else {
-      loadError.value = res.error.message
-    }
-  } catch {
-    // The API client rejects when the request never gets a JSON answer.
-    loadError.value = "Couldn't load this user. Check your connection and reload the page."
-  } finally {
-    loading.value = false
+  const res = await api.get<UserResponse>(`/users/${routeId.value}`)
+  loading.value = false
+  if (res.ok) {
+    email.value = res.data.email
+    selectedRole.value = res.data.role
+    loadedRole.value = res.data.role
+    usersStore.setUser(res.data)
+  } else {
+    loadError.value = res.error.message
   }
 })
 

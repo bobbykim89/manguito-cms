@@ -169,14 +169,25 @@ describe('UserFormView', () => {
     expect(push).toHaveBeenCalledWith({ name: 'user-list' })
   })
 
-  // MUTATION: let a rejected fetch escape onMounted → the spinner never stops
-  // and no message shows.
-  it('shows an error instead of the form when the request for the user fails', async () => {
+  // MUTATION: show the form whenever the load isn't a 404 → an unreachable
+  // server gets the empty form again.
+  it('shows the error instead of the form when the server is unreachable, and the form once it answers', async () => {
     vi.stubGlobal('fetch', vi.fn().mockRejectedValue(new TypeError('Failed to fetch')))
-    const w = await mountFor(GONE)
+    const failed = await mountFor(GONE)
 
-    expect(w.find('form').exists()).toBe(false)
-    expect(w.find('.animate-spin').exists()).toBe(false)
-    expect(w.text()).toMatch(/couldn't load this user/i)
+    expect(failed.find('form').exists()).toBe(false)
+    expect(failed.find('.animate-spin').exists()).toBe(false)
+    expect(failed.text()).toMatch(/couldn't reach the server/i)
+    failed.unmount()
+
+    // The message says to try again: reopening the page with the server back loads the user.
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(new Response(JSON.stringify({
+      ok: true, data: user(GONE, 'back@example.com', 'editor'),
+    }), { status: 200, headers: { 'content-type': 'application/json' } })))
+    const retried = await mountFor(GONE)
+
+    expect(retried.find('form').exists()).toBe(true)
+    expect((retried.find('#user-email').element as HTMLInputElement).value).toBe('back@example.com')
+    expect(retried.text()).not.toMatch(/couldn't reach the server/i)
   })
 })
