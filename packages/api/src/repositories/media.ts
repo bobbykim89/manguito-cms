@@ -1,6 +1,7 @@
 import crypto from 'node:crypto'
 import { sql } from 'drizzle-orm'
 import type { DrizzlePostgresInstance } from '@bobbykim/manguito-cms-db'
+import { NOW } from '../db-now.js'
 import type {
   MediaRepository,
   MediaItem,
@@ -61,8 +62,8 @@ export function createMediaRepository(db: DrizzlePostgresInstance): MediaReposit
         ...data,
         id: crypto.randomUUID(),
         reference_count: 0,
-        created_at: new Date(),
-        updated_at: new Date(),
+        created_at: NOW,
+        updated_at: NOW,
       }
       const entries = Object.entries(record).filter(([, v]) => v !== undefined)
       const colsSql = sql.join(entries.map(([k]) => sql.raw(`"${k}"`)), sql`, `)
@@ -75,7 +76,7 @@ export function createMediaRepository(db: DrizzlePostgresInstance): MediaReposit
     },
 
     async update(id: string, data: Partial<MediaItem>): Promise<MediaItem | null> {
-      const record: Record<string, unknown> = { ...data, updated_at: new Date() }
+      const record: Record<string, unknown> = { ...data, updated_at: NOW }
       const entries = Object.entries(record).filter(
         ([k, v]) => k !== 'id' && v !== undefined
       )

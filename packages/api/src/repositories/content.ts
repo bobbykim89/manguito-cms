@@ -1,6 +1,7 @@
 import crypto from 'node:crypto'
 import { sql, type SQL } from 'drizzle-orm'
 import type { DrizzlePostgresInstance } from '@bobbykim/manguito-cms-db'
+import { NOW } from '../db-now.js'
 import type {
   ContentRepository,
   PaginatedResult,
@@ -248,8 +249,8 @@ export function createDrizzleContentRepository<T>(
       const record: Record<string, unknown> = {
         ...(data as Record<string, unknown>),
         id: crypto.randomUUID(),
-        created_at: new Date(),
-        updated_at: new Date(),
+        created_at: NOW,
+        updated_at: NOW,
       }
       const entries = Object.entries(record).filter(([, v]) => v !== undefined)
       const colsSql = sql.join(entries.map(([k]) => sql.raw(quoteIdent(k))), sql`, `)
@@ -264,7 +265,7 @@ export function createDrizzleContentRepository<T>(
     async update(id: string, data: UpdateInput<T>): Promise<T | null> {
       const record: Record<string, unknown> = {
         ...(data as Record<string, unknown>),
-        updated_at: new Date(),
+        updated_at: NOW,
       }
       const entries = Object.entries(record).filter(([k, v]) => k !== 'id' && v !== undefined)
       if (entries.length === 0) {

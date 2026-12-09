@@ -3,6 +3,7 @@ import { sql, type SQL } from 'drizzle-orm'
 import type { ParsedField, ParsedParagraphType, SchemaRegistry } from '@bobbykim/manguito-cms-core'
 import { relationCardinality, type Cardinality } from '@bobbykim/manguito-cms-core'
 import type { DrizzlePostgresInstance } from '@bobbykim/manguito-cms-db'
+import { NOW } from './db-now.js'
 import type { MediaDelta } from './media-references.js'
 import { paragraphTypeOf } from './relation-input.js'
 
@@ -166,8 +167,8 @@ export async function persistParagraphField(
       parent_type: parentType,
       parent_field: fieldName,
       order: i,
-      created_at: new Date(),
-      updated_at: new Date(),
+      created_at: NOW,
+      updated_at: NOW,
     }
     for (const pf of pType.fields) {
       if (!pf.db_column || pf.db_column.junction) continue
