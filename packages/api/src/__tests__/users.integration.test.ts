@@ -315,6 +315,67 @@ describe('User management — integration', () => {
     expect(body.error.code).toBe('TOKEN_INVALID')
   })
 
+  // #119: the admin form resends the user's current role with every save, so an
+  // email fix must not count as a role change and log the user out.
+  // MUTATION: bump token_version whenever the body names a role → TOKEN_INVALID.
+  it('PATCH the email with the current role unchanged → existing token still accepted', async () => {
+    const app = makeApp()
+    const editorToken = extractCookie(await login(app, EDITOR_EMAIL, EDITOR_PW), 'auth_token')!
+    const adminToken = extractCookie(await login(app, ADMIN_EMAIL, ADMIN_PW), 'auth_token')!
+
+    const patchRes = await authedRequest(app, `/admin/api/users/${EDITOR_ID}`, adminToken, {
+      method: 'PATCH',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ email: 'fixed@users-int.test', role: 'editor' }),
+    })
+    expect(patchRes.status).toBe(200)
+
+    // The editor has no users:read, so a token still in force gets 403, not 401.
+    const res = await authedRequest(app, '/admin/api/users', editorToken)
+    expect(res.status).toBe(403)
+    const body = await res.json() as { ok: boolean; error: { code: string } }
+    expect(body.error.code).toBe('INSUFFICIENT_PERMISSION')
+  })
+
+  // Another admin changes the role between this PATCH's read of the user and its
+  // update. The PATCH resends the role it read, which now differs from the
+  // row's, so writing it is a role change and must revoke sessions.
+  // MUTATION: decide the bump from the earlier read → role flips back with no
+  // bump, and a token issued for the other role stays valid.
+  it('PATCH overlapping another role change → the role it writes back still revokes sessions', async () => {
+    const sqlText = (q: unknown) =>
+      ((q as { queryChunks?: { value?: string[] }[] }).queryChunks ?? []).map((ch) => ch.value?.join('') ?? '').join('')
+    let interleaved = false
+    const racingDb = new Proxy(db, {
+      get(target, prop, receiver) {
+        if (prop !== 'execute') return Reflect.get(target, prop, receiver)
+        return async (q: Parameters<DrizzlePostgresInstance['execute']>[0]) => {
+          const result = await target.execute(q)
+          if (!interleaved && sqlText(q).includes('SELECT id, email, role_id FROM users')) {
+            interleaved = true
+            await target.execute(sql`UPDATE users SET role_id = (SELECT id FROM roles WHERE name = 'writer'),
+                                     token_version = token_version + 1 WHERE id = ${EDITOR_ID}`)
+          }
+          return result
+        }
+      },
+    })
+    const { app } = createCmsApp({ storage: createLocalAdapter(), registry: TEST_REGISTRY, db: racingDb })
+    const adminToken = extractCookie(await login(app, ADMIN_EMAIL, ADMIN_PW), 'auth_token')!
+
+    const res = await authedRequest(app, `/admin/api/users/${EDITOR_ID}`, adminToken, {
+      method: 'PATCH',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ email: 'fixed@users-int.test', role: 'editor' }),
+    })
+
+    expect(res.status).toBe(200)
+    expect(interleaved).toBe(true)
+    const row = await db.execute(sql`SELECT token_version FROM users WHERE id = ${EDITOR_ID}`)
+    expect(await roleOf(EDITOR_ID)).toBe('editor')
+    expect((row.rows[0] as { token_version: number }).token_version).toBe(2)
+  })
+
   // MUTATION: drop the conflict handling from POST → the unique violation surfaces as 500.
   it.each([
     ['the same email', EDITOR_EMAIL],

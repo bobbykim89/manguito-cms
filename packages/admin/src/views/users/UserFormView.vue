@@ -23,10 +23,24 @@ const schemaStore = useSchemaStore()
 
 const routeId = computed(() => route.params.id as string | undefined)
 const isEdit = computed(() => !!routeId.value)
-// The API refuses every edit to your own account: an edit needs a rank above
-// the target's, and nobody outranks themselves. Your own page is read-only.
 const isOwnProfile = computed(() => authStore.id === routeId.value)
-const ownRoleLabel = computed(() => schemaStore.getRoleByName(selectedRole.value)?.label ?? selectedRole.value)
+
+// The API lets an edit, a password reset or a delete through only when your
+// role ranks above the target's current role, so your own account and those of
+// your peers and superiors are read-only. A role dropped from roles.json has no
+// rank, and the API lets you move the user off it.
+const loadedRole = ref('')
+const outranksTarget = computed(() => {
+  const target = schemaStore.getRoleByName(loadedRole.value)
+  return !target || target.hierarchy_level > authStore.hierarchyLevel
+})
+const readOnly = computed(() => isEdit.value && (isOwnProfile.value || !outranksTarget.value))
+// The API refuses a password reset or a delete on such a role; only moving the
+// user to a known role gets through.
+const unrankedTarget = computed(() => isEdit.value && !!loadedRole.value && !schemaStore.getRoleByName(loadedRole.value))
+// Only a role below yours can be given, and a removed role can't be sent back.
+const roleAssignable = computed(() => rolesBelow().some(r => r.name === selectedRole.value))
+const roleLabel = computed(() => schemaStore.getRoleByName(loadedRole.value)?.label ?? loadedRole.value)
 
 // ── Form state ────────────────────────────────────────────────────────────────
 
@@ -60,6 +74,7 @@ onMounted(async () => {
   if (cached) {
     email.value = cached.email
     selectedRole.value = cached.role
+    loadedRole.value = cached.role
     loading.value = false
     return
   }
@@ -69,6 +84,7 @@ onMounted(async () => {
   if (res.ok) {
     email.value = res.data.email
     selectedRole.value = res.data.role
+    loadedRole.value = res.data.role
     usersStore.setUser(res.data)
   }
 })
@@ -76,8 +92,8 @@ onMounted(async () => {
 // ── Submit ────────────────────────────────────────────────────────────────────
 
 async function onSubmit() {
-  // No Save button on your own page, but Enter in the email field still submits.
-  if (isOwnProfile.value) return
+  // No Save button on a read-only page, but Enter in the email field still submits.
+  if (readOnly.value) return
   formError.value = ''
   saving.value = true
 
@@ -93,6 +109,7 @@ async function onSubmit() {
       return
     }
     usersStore.setUser(res.data)
+    loadedRole.value = res.data.role
     notify.success('User updated.')
   } else {
     // Create: POST and show temp password.
@@ -176,7 +193,7 @@ const pageTitle = computed(() => isEdit.value ? (email.value || 'Edit user') : '
       <div class="flex shrink-0 items-center gap-2">
         <!-- Reset password -->
         <button
-          v-if="can('users:edit') && isEdit && !isOwnProfile"
+          v-if="can('users:edit') && isEdit && !readOnly && !unrankedTarget"
           type="button"
           :disabled="resetting"
           class="rounded-md px-3 py-2 text-[13px] font-semibold text-[#3D3D52] ring-1 ring-inset ring-gray-300 hover:bg-gray-50 disabled:cursor-not-allowed disabled:opacity-50"
@@ -187,7 +204,7 @@ const pageTitle = computed(() => isEdit.value ? (email.value || 'Edit user') : '
 
         <!-- Delete -->
         <button
-          v-if="can('users:delete') && isEdit && !isOwnProfile"
+          v-if="can('users:delete') && isEdit && !readOnly && !unrankedTarget"
           type="button"
           :disabled="saving"
           class="rounded-md px-3 py-2 text-sm font-medium text-red-600 ring-1 ring-inset ring-red-300 hover:bg-red-50 disabled:cursor-not-allowed disabled:opacity-50"
@@ -261,18 +278,21 @@ const pageTitle = computed(() => isEdit.value ? (email.value || 'Edit user') : '
           type="email"
           required
           autocomplete="email"
-          :readonly="isOwnProfile"
+          :readonly="readOnly"
           :disabled="saving"
           class="mt-1 block w-full rounded-md border border-gray-300 px-3 py-2 text-sm shadow-sm focus:border-indigo-400 focus:outline-none focus:ring-2 focus:ring-indigo-200 disabled:cursor-not-allowed disabled:opacity-60"
         />
       </div>
 
-      <!-- Own profile: role shown, not editable -->
-      <div v-if="isOwnProfile">
+      <!-- Read-only: role shown, not editable -->
+      <div v-if="readOnly">
         <p class="block text-[13px] font-semibold text-[#3D3D52]">Role</p>
-        <p class="mt-1 text-sm text-ink">{{ ownRoleLabel }}</p>
-        <p class="mt-4 text-sm text-gray-500">
+        <p class="mt-1 text-sm text-ink">{{ roleLabel }}</p>
+        <p v-if="isOwnProfile" class="mt-4 text-sm text-gray-500">
           You can't edit your own account. To change your email or role, ask another user who outranks you.
+        </p>
+        <p v-else class="mt-4 text-sm text-gray-500">
+          Your role doesn't rank above this user's, so you can't edit their account. To change it, ask a user who outranks them.
         </p>
       </div>
 
@@ -304,9 +324,9 @@ const pageTitle = computed(() => isEdit.value ? (email.value || 'Edit user') : '
 
       <!-- Submit -->
       <button
-        v-if="isEdit ? can('users:edit') && !isOwnProfile : can('users:create')"
+        v-if="isEdit ? can('users:edit') && !readOnly : can('users:create')"
         type="submit"
-        :disabled="saving || !email.trim() || !selectedRole"
+        :disabled="saving || !email.trim() || !roleAssignable"
         class="w-full rounded-md bg-indigo-600 px-4 py-2 text-sm font-semibold text-white hover:bg-indigo-700 disabled:cursor-not-allowed disabled:opacity-50"
       >
         {{ saving ? 'Saving…' : isEdit ? 'Save changes' : 'Create user' }}

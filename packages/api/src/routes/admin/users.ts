@@ -299,8 +299,8 @@ export function registerUserRoutes(
       // before it checked the format, and the admin form resends the current one.
       if (newEmail !== normalizeEmail(existing.email) && !isValidEmail(newEmail)) return invalidEmail(c)
 
-      let newRoleId = existing.role_id
-      let changeRole = false
+      // The role the request gives, or null to keep the user's role.
+      let newRoleId: string | null = null
 
       if (typeof body.role === 'string' && body.role) {
         const roleResult = await db.execute(
@@ -322,28 +322,22 @@ export function registerUserRoutes(
         }
 
         newRoleId = roleRow.id
-        changeRole = true
       }
 
       try {
-        if (changeRole) {
-          await db.execute(
-            sql`UPDATE users
-                SET email         = ${newEmail},
-                    role_id       = ${newRoleId},
-                    token_version = token_version + 1,
-                    updated_at    = NOW()
-                WHERE id = ${id}`,
-          )
-        } else {
-          await db.execute(
-            sql`UPDATE users
-                SET email      = ${newEmail},
-                    role_id    = ${newRoleId},
-                    updated_at = NOW()
-                WHERE id = ${id}`,
-          )
-        }
+        // Only a different role revokes the user's sessions: the admin form
+        // resends the current role with every save. The comparison is against
+        // the row being updated, not the read above, so an edit that overlaps
+        // another role change can't put a role back without revoking.
+        await db.execute(
+          sql`UPDATE users
+              SET email         = ${newEmail},
+                  role_id       = COALESCE(${newRoleId}::uuid, role_id),
+                  token_version = token_version
+                                  + CASE WHEN role_id <> COALESCE(${newRoleId}::uuid, role_id) THEN 1 ELSE 0 END,
+                  updated_at    = NOW()
+              WHERE id = ${id}`,
+        )
       } catch (err) {
         // The only unique column an edit can change is the email.
         if (hasSqlState(err, UNIQUE_VIOLATION)) return emailConflict(c)
