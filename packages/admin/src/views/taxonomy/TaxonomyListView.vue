@@ -7,6 +7,7 @@ import { usePermission } from '../../composables/usePermission'
 import { useSchemaStore } from '../../stores/schema'
 import { useTaxonomyStore, DEFAULT_PAGE_SIZE } from '../../stores/taxonomy'
 import Pagination from '../../components/shared/Pagination.vue'
+import { formatServerTime } from '../../utils/server-time'
 
 const route = useRoute()
 const router = useRouter()
@@ -30,12 +31,7 @@ const loading = ref(false)
 const search = ref('')
 
 function formatDate(val: unknown): string {
-  if (typeof val !== 'string' || !val) return '—'
-  return new Date(val).toLocaleDateString(undefined, {
-    year: 'numeric',
-    month: 'short',
-    day: 'numeric',
-  })
+  return formatServerTime(val, { year: 'numeric', month: 'short', day: 'numeric' })
 }
 
 async function loadPage(p: number) {

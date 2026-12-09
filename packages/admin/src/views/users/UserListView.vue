@@ -5,6 +5,7 @@ import { useApiClient } from '../../composables/useApiClient'
 import { usePermission } from '../../composables/usePermission'
 import { useUsersStore } from '../../stores/users'
 import type { UserResponse } from '../../stores/users'
+import { formatServerTime } from '../../utils/server-time'
 
 const router = useRouter()
 const api = useApiClient()
@@ -20,11 +21,8 @@ const filteredUsers = computed(() => {
   return usersStore.users.filter(u => u.email.toLowerCase().includes(term))
 })
 
-function formatDate(val: string | unknown): string {
-  if (typeof val !== 'string' || !val) return '—'
-  return new Date(val).toLocaleDateString(undefined, {
-    year: 'numeric', month: 'short', day: 'numeric',
-  })
+function formatDate(val: unknown): string {
+  return formatServerTime(val, { year: 'numeric', month: 'short', day: 'numeric' })
 }
 
 onMounted(async () => {
