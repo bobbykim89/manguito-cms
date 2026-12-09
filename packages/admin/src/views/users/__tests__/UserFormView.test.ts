@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
-import { mount, flushPromises } from '@vue/test-utils'
+import { mount, flushPromises, enableAutoUnmount } from '@vue/test-utils'
 import { createPinia, setActivePinia } from 'pinia'
 import { reactive } from 'vue'
 import type { ParsedRole } from '@bobbykim/manguito-cms-core'
@@ -7,6 +7,8 @@ import { useAuthStore } from '../../../stores/auth'
 import { useSchemaStore } from '../../../stores/schema'
 import { useUsersStore } from '../../../stores/users'
 import UserFormView from '../UserFormView.vue'
+import ConfirmDialog from '../../../components/shared/ConfirmDialog.vue'
+import { useUiStore } from '../../../stores/ui'
 
 const ME = '0b000000-0000-0000-0000-000000000001'
 const OTHER = '0b000000-0000-0000-0000-000000000002'
@@ -46,11 +48,24 @@ let serverUsers: Map<string, User>
 // Every request other than a GET, in order.
 let writes: { method: string; path: string; body: unknown }[]
 
-function stubServer() {
+// A request held until its test releases it, to finish after the page has moved on.
+type Hold = (method: string, path: string) => Promise<void> | undefined
+
+function stubServer(hold?: Hold) {
   vi.stubGlobal('fetch', vi.fn(async (url: string, init?: RequestInit) => {
     const path = url.replace(/^.*\/api/, '')
     const method = init?.method ?? 'GET'
     const id = path.split('/')[2] ?? ''
+    await hold?.(method, path)
+    if (path.endsWith('/reset-password')) {
+      writes.push({ method, path, body: undefined })
+      return json({ ok: true, data: { temporary_password: `Tmp-${writes.length}` } })
+    }
+    if (method === 'DELETE') {
+      writes.push({ method, path, body: undefined })
+      serverUsers.delete(id)
+      return json({ ok: true, data: null })
+    }
     if (method === 'GET') {
       const found = serverUsers.get(id)
       return found ? json({ ok: true, data: found }) : json(NOT_FOUND, 404)
@@ -61,6 +76,26 @@ function stubServer() {
     if (!found) return json(NOT_FOUND, 404)
     return json({ ok: true, data: { ...found, ...body } })
   }))
+}
+
+// Components left mounted would react to the shared route in later tests.
+enableAutoUnmount(afterEach)
+
+// A gate that holds matching requests until `release` is called.
+function gate(matches: (method: string, path: string) => boolean) {
+  let release!: () => void
+  const opened = new Promise<void>(resolve => { release = resolve })
+  const hold: Hold = (method, path) => (matches(method, path) ? opened : undefined)
+  return { hold, release }
+}
+
+// The temporary password is shown in a read-only input, not as text.
+function shownValues(w: { findAll(selector: 'input'): { element: Element }[] }) {
+  return w.findAll('input').map(i => (i.element as HTMLInputElement).value)
+}
+
+function toastMessages() {
+  return useUiStore().toasts.map(t => t.message)
 }
 
 let pinia: ReturnType<typeof createPinia>
@@ -92,7 +127,7 @@ beforeEach(() => {
 
 async function mountFor(id: string | undefined) {
   route.params.id = id
-  const w = mount(UserFormView, { global: { plugins: [pinia] } })
+  const w = mount(UserFormView, { global: { plugins: [pinia], stubs: { teleport: true } } })
   await flushPromises()
   return w
 }
@@ -293,5 +328,109 @@ describe('UserFormView', () => {
     await flushPromises()
 
     expect(emailValue(w)).toBe('peer@example.com')
+  })
+
+  // MUTATION: compare ids instead of loads → going A → B → A lets the first
+  // load of A, failing late, put its error over the second, which succeeded.
+  it('lets only the latest load set the page when the id returns to an earlier user', async () => {
+    let otherGets = 0
+    let releaseFirst!: () => void
+    const firstHeld = new Promise<void>(resolve => { releaseFirst = resolve })
+    vi.stubGlobal('fetch', vi.fn(async (url: string) => {
+      const id = url.split('/').pop()!
+      if (id === OTHER && ++otherGets === 1) {
+        await firstHeld
+        throw new TypeError('Failed to fetch')
+      }
+      return json({ ok: true, data: serverUsers.get(id) })
+    }))
+
+    const w = await mountFor(OTHER)
+    route.params.id = PEER
+    await flushPromises()
+    route.params.id = OTHER
+    await flushPromises()
+    expect(emailValue(w)).toBe('other@example.com')
+
+    releaseFirst()
+    await flushPromises()
+
+    expect(w.text()).not.toMatch(/couldn't reach the server/i)
+    expect(emailValue(w)).toBe('other@example.com')
+  })
+
+  // The page now stays mounted when the id changes, so an action can finish on
+  // another user's page.
+  // MUTATION: show the reset's answer wherever the page is → user B's page
+  // shows user A's temporary password.
+  it("keeps a password reset that finishes after you left out of the next user's page, and says how to get one", async () => {
+    const { hold, release } = gate((method, path) => method === 'POST' && path.endsWith('/reset-password'))
+    stubServer(hold)
+    const w = await mountFor(OTHER)
+
+    await w.findAll('button').find(b => b.text() === 'Reset password')!.trigger('click')
+    route.params.id = PEER
+    await flushPromises()
+    release()
+    await flushPromises()
+
+    expect(emailValue(w)).toBe('peer@example.com')
+    expect(shownValues(w)).not.toContain('Tmp-1')
+    expect(toastMessages()).toEqual([
+      "Reset the password for other@example.com, but you left the page before its temporary password arrived. Reset it again to get a new one.",
+    ])
+    expect(toastMessages().join(' ')).not.toContain('Tmp-1')
+
+    // The toast says to reset again: back on that user's page, a reset shows the password.
+    stubServer()
+    route.params.id = OTHER
+    await flushPromises()
+    await w.findAll('button').find(b => b.text() === 'Reset password')!.trigger('click')
+    await flushPromises()
+
+    expect(shownValues(w)).toContain('Tmp-2')
+  })
+
+  // MUTATION: read the id after the DELETE answers → the user now on screen is
+  // dropped from the list, and the page jumps to it.
+  it('removes the deleted user, not the one now on screen, when a delete finishes after you left', async () => {
+    const { hold, release } = gate(method => method === 'DELETE')
+    stubServer(hold)
+    const w = await mountFor(OTHER)
+
+    await w.findAll('button').find(b => b.text() === 'Delete')!.trigger('click')
+    w.findComponent(ConfirmDialog).props('onConfirm')()
+    route.params.id = PEER
+    await flushPromises()
+    release()
+    await flushPromises()
+
+    const ids = useUsersStore().users.map(u => u.id)
+    expect(ids).not.toContain(OTHER)
+    expect(ids).toContain(PEER)
+    expect(push).not.toHaveBeenCalled()
+    expect(emailValue(w)).toBe('peer@example.com')
+    expect(toastMessages()).toEqual(['Deleted other@example.com.'])
+  })
+
+  // MUTATION: apply a late save's answer to the page → the next user's page is
+  // judged on the saved user's role.
+  it("leaves the next user's page alone when a save finishes after you left", async () => {
+    const { hold, release } = gate(method => method === 'PATCH')
+    stubServer(hold)
+    const w = await mountFor(OTHER)
+
+    await w.find('#user-email').setValue('renamed@example.com')
+    await w.find('form').trigger('submit')
+    route.params.id = RETIRED
+    await flushPromises()
+    release()
+    await flushPromises()
+
+    // RETIRED's page still offers the role picker and Save, not OTHER's answer.
+    expect(emailValue(w)).toBe('retired@example.com')
+    expect(w.find('#user-role').exists()).toBe(true)
+    expect(useUsersStore().users.find(u => u.id === OTHER)?.email).toBe('renamed@example.com')
+    expect(toastMessages()).toEqual(['Saved renamed@example.com.'])
   })
 })

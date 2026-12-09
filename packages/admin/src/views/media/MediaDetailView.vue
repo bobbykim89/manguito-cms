@@ -41,16 +41,24 @@ function formatDate(dateStr: string | Date | unknown): string {
   })
 }
 
+// Bumped on every load. The router reuses this page when the id changes, so a
+// request started for one item can answer while another's page is showing: each
+// load and action notes the page it started on and checks it after the await.
+let page = 0
+
 // Loads the item for `id`. It's always fetched: the library's copy may be
 // stale, or the item deleted since.
 async function load(itemId: string) {
+  const started = ++page
   loading.value = true
   loadError.value = ''
   showDeleteConfirm.value = false
+  savingAlt.value = false
+  deleting.value = false
   item.value = null
   const res = await api.get<MediaItem>(`/media/${itemId}`)
-  // The id changed while this was in flight; that load owns the page now.
-  if (id.value !== itemId) return
+  // A later load owns the page now.
+  if (started !== page) return
   loading.value = false
   if (res.ok) {
     item.value = res.data
@@ -74,11 +82,18 @@ watch(id, (next, previous) => {
 async function saveAlt() {
   if (!item.value) return
   savingAlt.value = true
+  const started = page
   const res = await api.patch<MediaItem>(`/media/${item.value.id}`, { alt: altText.value.trim() })
+  if (res.ok) mediaStore.setItem(res.data)
+  if (started !== page) {
+    // You left the page: the store is current, so only say how it went.
+    if (res.ok) notify.success('Alt text saved.')
+    else notify.error(res.error.message)
+    return
+  }
   savingAlt.value = false
   if (res.ok) {
     item.value = res.data
-    mediaStore.setItem(res.data)
     notify.success('Alt text saved.')
   } else {
     notify.error(res.error.message)
@@ -89,13 +104,20 @@ async function doDelete() {
   if (!item.value) return
   showDeleteConfirm.value = false
   deleting.value = true
-  const res = await api.del(`/media/${item.value.id}`)
-  deleting.value = false
-  if (!res.ok) {
-    notify.error((res as { ok: false; error: { message: string } }).error.message)
+  const started = page
+  const itemId = item.value.id
+  const res = await api.del(`/media/${itemId}`)
+  if (res.ok) mediaStore.removeItem(itemId)
+  if (started !== page) {
+    if (res.ok) notify.success('Media item deleted.')
+    else notify.error(res.error.message)
     return
   }
-  mediaStore.removeItem(item.value.id)
+  deleting.value = false
+  if (!res.ok) {
+    notify.error(res.error.message)
+    return
+  }
   void router.push({ name: 'media-library' })
 }
 

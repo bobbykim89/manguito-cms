@@ -65,10 +65,18 @@ const showDeleteConfirm = ref(false)
 
 // ── Load user (edit mode) ─────────────────────────────────────────────────────
 
+// Bumped on every load. The router reuses this page when the id changes, so a
+// request started for one user can answer while another's page is showing: each
+// load and action notes the page it started on and checks it after the await.
+let page = 0
+
 // Loads the page for `id`, or resets it to create mode without one. The user is
 // always fetched: the list's copy may be stale, or the user deleted since.
 async function load(id: string | undefined) {
+  const started = ++page
   loadError.value = ''
+  saving.value = false
+  resetting.value = false
   formError.value = ''
   temporaryPassword.value = null
   resetPassword.value = null
@@ -86,8 +94,8 @@ async function load(id: string | undefined) {
   selectedRole.value = ''
   loading.value = true
   const res = await api.get<UserResponse>(`/users/${id}`)
-  // The id changed while this was in flight; that load owns the page now.
-  if (routeId.value !== id) return
+  // A later load owns the page now.
+  if (started !== page) return
   loading.value = false
   if (res.ok) {
     email.value = res.data.email
@@ -114,13 +122,25 @@ async function onSubmit() {
   if (readOnly.value) return
   formError.value = ''
   saving.value = true
+  const started = page
+  const sentEmail = email.value.trim()
 
   if (isEdit.value) {
     // Edit: patch email and role.
     const res = await api.patch<UserResponse>(`/users/${routeId.value!}`, {
-      email: email.value.trim(),
+      email: sentEmail,
       role: selectedRole.value,
     })
+    if (started !== page) {
+      // You left the page: keep the list current, and say how it went.
+      if (res.ok) {
+        usersStore.setUser(res.data)
+        notify.success(`Saved ${res.data.email}.`)
+      } else {
+        notify.error(`Couldn't save ${sentEmail}: ${res.error.message}`)
+      }
+      return
+    }
     saving.value = false
     if (!res.ok) {
       formError.value = res.error.message
@@ -132,9 +152,19 @@ async function onSubmit() {
   } else {
     // Create: POST and show temp password.
     const res = await api.post<UserResponse & { temporary_password?: string }>('/users', {
-      email: email.value.trim(),
+      email: sentEmail,
       role: selectedRole.value,
     })
+    if (started !== page) {
+      // The temporary password is shown only on this page, and you left it.
+      if (res.ok) {
+        usersStore.setUser(res.data)
+        notify.warning(`Created ${res.data.email}, but you left the page before their temporary password arrived. Reset their password to get a new one.`)
+      } else {
+        notify.error(`Couldn't create ${sentEmail}: ${res.error.message}`)
+      }
+      return
+    }
     saving.value = false
     if (!res.ok) {
       formError.value = res.error.message
@@ -163,7 +193,18 @@ async function copyPassword(text: string) {
 async function doResetPassword() {
   if (!routeId.value) return
   resetting.value = true
+  const started = page
+  const target = email.value
   const res = await api.post<{ temporary_password: string }>(`/users/${routeId.value}/reset-password`, {})
+  if (started !== page) {
+    // Never show the password on another user's page.
+    if (res.ok) {
+      notify.warning(`Reset the password for ${target}, but you left the page before its temporary password arrived. Reset it again to get a new one.`)
+    } else {
+      notify.error(`Couldn't reset the password for ${target}: ${res.error.message}`)
+    }
+    return
+  }
   resetting.value = false
   if (res.ok) {
     resetPassword.value = res.data.temporary_password
@@ -177,15 +218,23 @@ async function doResetPassword() {
 
 async function doDelete() {
   showDeleteConfirm.value = false
-  if (!routeId.value) return
+  const id = routeId.value
+  if (!id) return
   saving.value = true
-  const res = await api.del(`/users/${routeId.value}`)
-  saving.value = false
-  if (!res.ok) {
-    formError.value = (res as { ok: false; error: { message: string } }).error.message
+  const started = page
+  const target = email.value
+  const res = await api.del(`/users/${id}`)
+  if (res.ok) usersStore.removeUser(id)
+  if (started !== page) {
+    if (res.ok) notify.success(`Deleted ${target}.`)
+    else notify.error(`Couldn't delete ${target}: ${res.error.message}`)
     return
   }
-  usersStore.removeUser(routeId.value)
+  saving.value = false
+  if (!res.ok) {
+    formError.value = res.error.message
+    return
+  }
   void router.push({ name: 'user-list' })
 }
 
