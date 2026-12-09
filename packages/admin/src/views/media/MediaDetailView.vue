@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ref, computed, onMounted } from 'vue'
+import { ref, computed, onMounted, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import type { MediaItem } from '@bobbykim/manguito-cms-core'
 import { useApiClient } from '../../composables/useApiClient'
@@ -19,6 +19,7 @@ const id = computed(() => route.params.id as string)
 
 const item = ref<MediaItem | null>(null)
 const loading = ref(true)
+const loadError = ref('')
 const altText = ref('')
 const savingAlt = ref(false)
 const deleting = ref(false)
@@ -40,32 +41,59 @@ function formatDate(dateStr: string | Date | unknown): string {
   })
 }
 
-onMounted(async () => {
-  const cached = mediaStore.items.get(id.value)
-  if (cached) {
-    item.value = cached
-    altText.value = cached.alt ?? ''
-    loading.value = false
-    return
-  }
+// Bumped on every load. The router reuses this page when the id changes, so a
+// request started for one item can answer while another's page is showing: each
+// load and action notes the page it started on and checks it after the await.
+let page = 0
 
-  const res = await api.get<MediaItem>(`/media/${id.value}`)
+// Loads the item for `id`. It's always fetched: the library's copy may be
+// stale, or the item deleted since.
+async function load(itemId: string) {
+  const started = ++page
+  loading.value = true
+  loadError.value = ''
+  showDeleteConfirm.value = false
+  savingAlt.value = false
+  deleting.value = false
+  item.value = null
+  const res = await api.get<MediaItem>(`/media/${itemId}`)
+  // A later load owns the page now.
+  if (started !== page) return
   loading.value = false
   if (res.ok) {
     item.value = res.data
     altText.value = res.data.alt ?? ''
     mediaStore.setItem(res.data)
+  } else if (res.error.code === 'NOT_FOUND') {
+    mediaStore.removeItem(itemId)
+    loadError.value = 'Media item not found.'
+  } else {
+    loadError.value = res.error.message
   }
+}
+
+onMounted(() => load(id.value))
+
+// The router reuses this page when only the id changes, so onMounted doesn't run again.
+watch(id, (next, previous) => {
+  if (next !== previous) void load(next)
 })
 
 async function saveAlt() {
   if (!item.value) return
   savingAlt.value = true
+  const started = page
   const res = await api.patch<MediaItem>(`/media/${item.value.id}`, { alt: altText.value.trim() })
+  if (res.ok) mediaStore.setItem(res.data)
+  if (started !== page) {
+    // You left the page: the store is current, so only say how it went.
+    if (res.ok) notify.success('Alt text saved.')
+    else notify.error(res.error.message)
+    return
+  }
   savingAlt.value = false
   if (res.ok) {
     item.value = res.data
-    mediaStore.setItem(res.data)
     notify.success('Alt text saved.')
   } else {
     notify.error(res.error.message)
@@ -76,13 +104,20 @@ async function doDelete() {
   if (!item.value) return
   showDeleteConfirm.value = false
   deleting.value = true
-  const res = await api.del(`/media/${item.value.id}`)
-  deleting.value = false
-  if (!res.ok) {
-    notify.error((res as { ok: false; error: { message: string } }).error.message)
+  const started = page
+  const itemId = item.value.id
+  const res = await api.del(`/media/${itemId}`)
+  if (res.ok) mediaStore.removeItem(itemId)
+  if (started !== page) {
+    if (res.ok) notify.success('Media item deleted.')
+    else notify.error(res.error.message)
     return
   }
-  mediaStore.removeItem(item.value.id)
+  deleting.value = false
+  if (!res.ok) {
+    notify.error(res.error.message)
+    return
+  }
   void router.push({ name: 'media-library' })
 }
 
@@ -103,8 +138,8 @@ const deleteTooltip = computed(() =>
     />
   </div>
 
-  <div v-else-if="!item" class="py-12 text-center text-sm text-gray-500">
-    Media item not found.
+  <div v-else-if="!item" class="py-12 text-center text-sm text-gray-500" role="alert">
+    {{ loadError || 'Media item not found.' }}
   </div>
 
   <div v-else class="mx-auto max-w-2xl space-y-6">
