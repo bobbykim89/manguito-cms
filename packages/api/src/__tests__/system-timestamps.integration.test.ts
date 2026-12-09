@@ -15,7 +15,7 @@ import { persistParagraphField } from '../relations'
 // same clock as the column defaults.
 //
 // Node applies a TZ assigned at runtime. America/Phoenix is UTC-7 all year.
-const ORIGINAL_TZ = process.env['TZ']
+// Each test file runs in its own process, and afterAll removes it again.
 process.env['TZ'] = 'America/Phoenix'
 
 const DB_URL = process.env['DB_URL']
@@ -66,8 +66,7 @@ afterAll(async () => {
   await db.execute(sql.raw(`DROP TABLE IF EXISTS "${PARAGRAPH_TABLE}"`))
   for (const id of mediaIds) await db.execute(sql`DELETE FROM media WHERE id = ${id}`)
   await adapter.disconnect()
-  if (ORIGINAL_TZ === undefined) delete process.env['TZ']
-  else process.env['TZ'] = ORIGINAL_TZ
+  delete process.env['TZ']
 })
 
 // Seconds between each of the row's timestamps and the database's own clock
@@ -82,15 +81,22 @@ async function drift(table: string, id: string): Promise<{ created: number; upda
 }
 
 describe('system timestamps on a server outside UTC (#104)', () => {
-  // Without this the suite would pass on a UTC machine whatever the code does.
-  it('runs with the process seven hours behind UTC', () => {
+  // Without these the suite would pass whatever the code does: the bug needs
+  // the process and the database session on different clocks.
+  it('runs with the process seven hours behind the database session', async () => {
     expect(new Date(Date.UTC(2026, 0, 1)).getTimezoneOffset()).toBe(420)
+    const result = await db.execute(sql`SELECT extract(timezone FROM now())::int AS offset_seconds`)
+    expect((result.rows[0] as { offset_seconds: number }).offset_seconds).not.toBe(-7 * 3600)
   })
 
   // MUTATION: bind new Date() for created_at/updated_at → both land 7 hours off.
   it('stores content created_at and updated_at on the column defaults\' clock', async () => {
     const repo = createDrizzleContentRepository<{ id: string }>(db, CONTENT_TABLE)
     const created = await repo.create({ slug: 'clock', title: 'Clock' } as never)
+
+    // What the repository returns is the stored text, now on the database's clock.
+    const returned = (created as unknown as { created_at: string }).created_at
+    expect(Math.abs(Date.parse(`${returned.replace(' ', 'T')}Z`) - Date.now())).toBeLessThan(60_000)
 
     const afterCreate = await drift(CONTENT_TABLE, created.id)
     expect(afterCreate.created).toBeLessThan(60)
