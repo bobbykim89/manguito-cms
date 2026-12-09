@@ -49,6 +49,9 @@ const selectedRole = ref('')
 const loading = ref(false)
 const saving = ref(false)
 const formError = ref('')
+// Set when the user can't be loaded; the page then offers no form or actions,
+// since every one of them would fail.
+const loadError = ref('')
 
 // Shown once after successful user creation.
 const temporaryPassword = ref<string | null>(null)
@@ -79,13 +82,21 @@ onMounted(async () => {
     return
   }
 
-  const res = await api.get<UserResponse>(`/users/${routeId.value}`)
-  loading.value = false
-  if (res.ok) {
-    email.value = res.data.email
-    selectedRole.value = res.data.role
-    loadedRole.value = res.data.role
-    usersStore.setUser(res.data)
+  try {
+    const res = await api.get<UserResponse>(`/users/${routeId.value}`)
+    if (res.ok) {
+      email.value = res.data.email
+      selectedRole.value = res.data.role
+      loadedRole.value = res.data.role
+      usersStore.setUser(res.data)
+    } else {
+      loadError.value = res.error.message
+    }
+  } catch {
+    // The API client rejects when the request never gets a JSON answer.
+    loadError.value = "Couldn't load this user. Check your connection and reload the page."
+  } finally {
+    loading.value = false
   }
 })
 
@@ -183,6 +194,18 @@ const pageTitle = computed(() => isEdit.value ? (email.value || 'Edit user') : '
       class="inline-block h-6 w-6 animate-spin rounded-full border-2 border-indigo-600 border-t-transparent"
       aria-hidden="true"
     />
+  </div>
+
+  <!-- Load failed -->
+  <div v-else-if="loadError" class="py-12 text-center">
+    <p class="text-sm text-gray-500" role="alert">{{ loadError }}</p>
+    <button
+      type="button"
+      class="mt-4 text-sm text-indigo-600 hover:text-indigo-800"
+      @click="router.push({ name: 'user-list' })"
+    >
+      ← Back to users
+    </button>
   </div>
 
   <div v-else class="mx-auto max-w-lg">
