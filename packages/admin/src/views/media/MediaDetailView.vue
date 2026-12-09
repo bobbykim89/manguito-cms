@@ -7,6 +7,7 @@ import { usePermission } from '../../composables/usePermission'
 import { useNotification } from '../../composables/useNotification'
 import { useMediaStore } from '../../stores/media'
 import ConfirmDialog from '../../components/shared/ConfirmDialog.vue'
+import { formatServerTime } from '../../utils/server-time'
 
 const route = useRoute()
 const router = useRouter()
@@ -33,9 +34,8 @@ function formatSize(bytes: number): string {
   return `${bytes} B`
 }
 
-function formatDate(dateStr: string | Date | unknown): string {
-  if (!dateStr) return '—'
-  return new Date(String(dateStr)).toLocaleString(undefined, {
+function formatDate(val: unknown): string {
+  return formatServerTime(val, {
     year: 'numeric', month: 'short', day: 'numeric',
     hour: '2-digit', minute: '2-digit',
   })

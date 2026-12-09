@@ -95,6 +95,17 @@ const timestamp = () =>
     example: '2026-01-02 03:04:05.123456',
   })
 
+// created_at and updated_at: the same text, written by the database's now(),
+// so it is on the database's time zone, which must be UTC (docs/configuration.md):
+// the text is UTC though it carries no zone (#126). A date field's value is
+// whatever the client stored, so it keeps the plain description.
+const systemTimestamp = () =>
+  z.string().regex(PG_TIMESTAMP).openapi({
+    description:
+      'UTC, as Postgres timestamp text without a time zone, as returned with the default ISO DateStyle: YYYY-MM-DD HH:MM:SS[.ffffff]. Read it as UTC; a parser that assumes local time will be off by its offset.',
+    example: '2026-01-02 03:04:05.123456',
+  })
+
 // A date as a body may send it: the rule the API checks (field-values.ts).
 const isoDate = () =>
   z.string().regex(ISO_TIMESTAMP).refine(isRealDate).openapi({
@@ -250,7 +261,7 @@ function fieldEntries(fields: readonly ParsedField[], registry: SchemaRegistry, 
 
 const SYSTEM_COLUMN: Record<SystemField['db_type'], () => z.ZodType> = {
   uuid,
-  timestamp,
+  timestamp: systemTimestamp,
   varchar: () => z.string(),
   boolean: () => z.boolean(),
   integer: () => z.number().int(),
@@ -320,8 +331,8 @@ export function mediaItemSchema() {
       height: z.number().int().nullable(),
       duration: z.number().int().nullable(),
       reference_count: z.number().int(),
-      created_at: timestamp(),
-      updated_at: timestamp(),
+      created_at: systemTimestamp(),
+      updated_at: systemTimestamp(),
     })
     .openapi('MediaItem')
 }
@@ -333,8 +344,8 @@ const userEntries = () => ({
   email: z.string(),
   role: z.string(),
   must_change_password: z.boolean(),
-  created_at: timestamp(),
-  updated_at: timestamp(),
+  created_at: systemTimestamp(),
+  updated_at: systemTimestamp(),
 })
 
 export function userSchema() {

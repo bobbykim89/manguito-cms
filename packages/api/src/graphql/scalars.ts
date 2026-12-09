@@ -2,7 +2,8 @@ import { GraphQLScalarType, Kind, valueFromASTUntyped } from 'graphql'
 
 export const DateTimeScalar = new GraphQLScalarType({
   name: 'DateTime',
-  description: 'ISO-8601 date-time string',
+  description:
+    'A date-time string. createdAt and updatedAt, and date fields read back, are Postgres timestamp text without a time zone (YYYY-MM-DD HH:MM:SS[.ffffff]); createdAt and updatedAt are UTC, so read them as UTC. A value you send may be ISO 8601.',
   serialize(value) {
     if (value instanceof Date) return value.toISOString()
     if (typeof value === 'string') return value

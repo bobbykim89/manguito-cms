@@ -169,6 +169,23 @@ describe('buildPublicDocument', () => {
     expect(media.properties['created_at']!.description).toMatch(/without a time zone.*default ISO DateStyle/)
   })
 
+  // #126: created_at/updated_at come from the database's now() on a UTC session,
+  // but the text carries no zone, so a client has to be told. A date field's
+  // value is whatever the client stored, so it makes no such promise.
+  // MUTATION: give system timestamps the date fields' schema → nothing says
+  // they are UTC, and the admin read them as browser-local time.
+  it('says system timestamps are UTC, and claims no zone for date fields', () => {
+    const schemas = (doc.components?.schemas ?? {}) as Record<string, { properties?: Record<string, { description?: string }> }>
+    const media = schemas['MediaItem']!.properties!
+    expect(media['created_at']!.description).toMatch(/\bUTC\b/)
+    expect(media['updated_at']!.description).toMatch(/\bUTC\b/)
+
+    const withDateField = Object.values(schemas).find((c) => c.properties?.['published_on'])
+    expect(withDateField, 'a fixture schema with the published_on date field').toBeDefined()
+    expect(withDateField!.properties!['created_at']!.description).toMatch(/\bUTC\b/)
+    expect(withDateField!.properties!['published_on']!.description).not.toMatch(/\bUTC\b/)
+  })
+
   it('builds every path from the normalized prefix (Review Focus 5)', () => {
     // MUTATION: append '/' to the prefix before joining. Every path then holds '//'.
     const cms = buildPublicDocument({ ...input, prefix: normalizePrefix('/cms/') })
