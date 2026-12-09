@@ -245,6 +245,24 @@ storage: createCloudinaryAdapter({ folder: 'my-cms' })
 `DB_URL` must start with `postgres://` or `postgresql://`; the adapter throws
 on connect otherwise.
 
+### Timestamps are UTC: the database's time zone must be UTC
+
+`created_at` and `updated_at` are stamped by the database's `now()` into
+`timestamp` columns without a time zone, so they hold the database session's
+time zone. The API serves them as text with no zone, documented as UTC, and the
+admin panel reads them as UTC.
+
+Neon and the official Postgres Docker images default to UTC, so they need
+nothing. A self-hosted Postgres set up on a server in a local time zone
+defaults to that zone. Set it to UTC once, before the first write:
+
+```sql
+ALTER DATABASE your_database SET timezone = 'UTC';
+```
+
+Postgres must also keep its default `DateStyle` (`ISO`), which is the format
+the API documents.
+
 ## See also
 
 - [`README.md`](../README.md) — project overview and quick start.

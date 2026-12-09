@@ -8,6 +8,17 @@ describe('DateTimeScalar', () => {
     expect(DateTimeScalar.serialize(d)).toBe('2026-07-19T10:00:00.000Z')
     expect(DateTimeScalar.serialize('2026-07-19T10:00:00.000Z')).toBe('2026-07-19T10:00:00.000Z')
   })
+
+  // #126: createdAt and updatedAt come back as Postgres timestamp text with no
+  // zone, which is UTC. The description claimed ISO 8601, so a client parsing
+  // with new Date() read them as local time.
+  // MUTATION: keep 'ISO-8601 date-time string' → the schema promises a format
+  // it doesn't serve and says nothing about the zone.
+  it('describes the zone-less timestamp text it serves, and says it is UTC', () => {
+    expect(DateTimeScalar.serialize('2026-07-19 10:00:00.123456')).toBe('2026-07-19 10:00:00.123456')
+    expect(DateTimeScalar.description).toMatch(/\bUTC\b/)
+    expect(DateTimeScalar.description).toMatch(/YYYY-MM-DD HH:MM:SS/)
+  })
 })
 
 describe('JSONScalar', () => {

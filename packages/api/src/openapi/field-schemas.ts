@@ -95,10 +95,10 @@ const timestamp = () =>
     example: '2026-01-02 03:04:05.123456',
   })
 
-// created_at and updated_at: the same text, written by the database's now() on
-// a session set to UTC (the db adapter's TimeZone option), so the text is UTC
-// though it carries no zone (#126). A date field's value is whatever the
-// client stored, so it keeps the plain description.
+// created_at and updated_at: the same text, written by the database's now(),
+// so it is on the database's time zone, which must be UTC (docs/configuration.md):
+// the text is UTC though it carries no zone (#126). A date field's value is
+// whatever the client stored, so it keeps the plain description.
 const systemTimestamp = () =>
   z.string().regex(PG_TIMESTAMP).openapi({
     description:
