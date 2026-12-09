@@ -4,6 +4,7 @@ import { getTestDb, authenticatedRequest, seedRoleUsers, testRoleUsers } from '@
 import { signToken } from '../auth/jwt'
 import { createTestApp } from './test-app'
 import type { DrizzlePostgresInstance } from '@bobbykim/manguito-cms-db'
+import { drizzle as drizzleNeon } from 'drizzle-orm/neon-http'
 import { persistJunctionField } from '../relations'
 import {
   makeCardinalityFixture,
@@ -18,6 +19,7 @@ let db: DrizzlePostgresInstance
 let app: ReturnType<typeof createTestApp>
 let tagA = ''
 let tagB = ''
+let tagC = ''
 
 beforeAll(async () => {
   process.env['AUTH_SECRET'] ??= 'test-secret'
@@ -27,6 +29,7 @@ beforeAll(async () => {
   app = createTestApp(fx.registry, db)
   tagA = await insertTag(db, fx, 'a')
   tagB = await insertTag(db, fx, 'b')
+  tagC = await insertTag(db, fx, 'c')
 }, 30_000)
 
 afterAll(async () => {
@@ -225,36 +228,129 @@ describe('many-to-many links keep their order and store each id once', () => {
     expect((await editRead(body.data!.id))['tags']).toEqual([tagA, tagB].sort())
   })
 
-  it('overlapping saves of one item store each link once', async () => {
-    // MUTATION: remove ON CONFLICT DO NOTHING from persistJunctionField. The
-    // second insert then rejects with 23505. Removing the fixture's unique
-    // constraint instead leaves four rows.
+  // #90: two saves of one item that overlap. Each must leave exactly one
+  // save's list, never links from both.
+  async function overlappingSaves(conn: DrizzlePostgresInstance) {
+    const post = fx.registry.content_types[fx.names.post]!
+    const junction = post.fields.find((f) => f.name === 'tags')!.db_column!.junction!
+    const saveA = [tagA, tagB]
+    const saveB = [tagC]
+    for (let round = 0; round < 10; round++) {
+      const { body } = await create({})
+      const postId = body.data!.id
+      await Promise.all([
+        persistJunctionField(conn, postId, junction, saveA),
+        persistJunctionField(conn, postId, junction, saveB),
+      ])
+      expect([saveA, saveB]).toContainEqual((await editRead(postId))['tags'])
+    }
+  }
+
+  it('overlapping saves of one item leave one save\'s list, on node-postgres', async () => {
+    // MUTATION: run the delete and insert outside a transaction, or drop the
+    // advisory lock. Both deletes then run before both inserts, and the item
+    // ends with a, b and c, which neither save sent.
+    await overlappingSaves(db)
+  })
+
+  it('overlapping saves of one item leave one save\'s list, on Neon HTTP', async () => {
+    // MUTATION: as above, through db.batch. Drizzle's real neon-http driver
+    // runs here over a client whose transaction() is a Postgres transaction,
+    // as Neon's HTTP transaction endpoint is.
+    await overlappingSaves(neonHttpOver(db))
+  })
+
+  it('overlapping saves of one item leave one save\'s list, on Neon HTTP with a REPEATABLE READ default', async () => {
+    // MUTATION: drop SET TRANSACTION ISOLATION LEVEL READ COMMITTED from the
+    // batch. The waiting save's snapshot is then taken before the lock wait,
+    // its delete misses the first save's links, and the item ends with a, b and c.
+    await overlappingSaves(neonHttpOver(db, 'repeatable read'))
+  })
+
+  it('keeps a link another writer stores mid-save once, without failing the save', async () => {
+    // MUTATION: remove ON CONFLICT DO NOTHING. The save's insert waits on the
+    // other writer's uncommitted link, then fails with 23505 once it commits.
+    // The other writer models one that doesn't take the lock, such as an older
+    // instance during a deploy.
     const post = fx.registry.content_types[fx.names.post]!
     const junction = post.fields.find((f) => f.name === 'tags')!.db_column!.junction!
     const { body } = await create({})
     const postId = body.data!.id
-    // The first two calls (both deletes) pass; every later call (both inserts)
-    // waits until both deletes have finished: delete, delete, insert, insert.
-    let calls = 0
-    let finished = 0
-    let release: () => void = () => {}
-    const bothDeletesDone = new Promise<void>((resolve) => { release = resolve })
-    const proxy = {
-      execute: async (query: Parameters<DrizzlePostgresInstance['execute']>[0]) => {
-        const n = ++calls
-        if (n > 2) await bothDeletesDone
-        const result = await db.execute(query)
-        if (n <= 2 && ++finished === 2) release()
-        return result
-      },
-    } as unknown as DrizzlePostgresInstance
-    await Promise.all([
-      persistJunctionField(proxy, postId, junction, [tagA, tagB]),
-      persistJunctionField(proxy, postId, junction, [tagA, tagB]),
-    ])
-    expect(await tagLinks(postId)).toBe(2)
+    const pool = (db as unknown as { $client: PgPool }).$client
+    const other = await pool.connect()
+    try {
+      await other.query('BEGIN')
+      await other.query(
+        `INSERT INTO "${junction.table_name}" ("${junction.left_column}", "${junction.right_column}", "order") VALUES ($1, $2, 0)`,
+        [postId, tagA]
+      )
+      const save = persistJunctionField(db, postId, junction, [tagA])
+      save.catch(() => {})
+      await waitForInsertBlockedOn(pool, junction.table_name)
+      await other.query('COMMIT')
+      await save
+    } finally {
+      await other.query('ROLLBACK').catch(() => {})
+      other.release()
+    }
+    expect((await editRead(postId))['tags']).toEqual([tagA])
   })
 })
+
+// Resolves once an INSERT into the table is waiting on a lock, so the test
+// commits the other writer's row only after the save's insert has met it.
+async function waitForInsertBlockedOn(pool: PgPool, table: string): Promise<void> {
+  for (let i = 0; i < 250; i++) {
+    const res = (await pool.query(
+      `SELECT count(*)::int AS n FROM pg_stat_activity WHERE wait_event_type = 'Lock' AND query LIKE $1`,
+      [`%INSERT INTO "${table}"%`]
+    )) as { rows: Array<{ n: number }> }
+    if (res.rows[0]!.n > 0) return
+    await new Promise((resolve) => setTimeout(resolve, 20))
+  }
+  throw new Error(`no INSERT into ${table} was waiting on a lock`)
+}
+
+type PgPool = {
+  query(text: string, params: unknown[]): Promise<unknown>
+  connect(): Promise<{ query(text: string, params?: unknown[]): Promise<unknown>; release(err?: Error | boolean): void }>
+}
+
+// A Drizzle neon-http instance whose client runs against the test database.
+// Drizzle's neon-http batch() hands its statements to client.transaction(),
+// which Neon runs as one transaction on one connection; this client does the
+// same through a pooled node-postgres connection. defaultIsolation models a
+// database whose default_transaction_isolation isn't READ COMMITTED.
+function neonHttpOver(nodeDb: DrizzlePostgresInstance, defaultIsolation?: 'repeatable read'): DrizzlePostgresInstance {
+  const pool = (nodeDb as unknown as { $client: PgPool }).$client
+  type Pending = { text: string; params: unknown[] }
+  const query = (text: string, params: unknown[] = []) => ({
+    text,
+    params,
+    then: (onOk: (r: unknown) => unknown, onErr: (e: unknown) => unknown) => pool.query(text, params).then(onOk, onErr),
+  })
+  const transaction = async (queries: Pending[]) => {
+    const client = await pool.connect()
+    let failed: Error | undefined
+    try {
+      if (defaultIsolation) await client.query(`SET default_transaction_isolation = '${defaultIsolation}'`)
+      await client.query('BEGIN')
+      const results: unknown[] = []
+      for (const q of queries) results.push(await client.query(q.text, q.params))
+      await client.query('COMMIT')
+      return results
+    } catch (e) {
+      failed = e instanceof Error ? e : new Error(String(e))
+      await client.query('ROLLBACK').catch(() => {})
+      throw e
+    } finally {
+      if (defaultIsolation && !failed) await client.query('RESET default_transaction_isolation')
+      // A failed connection is destroyed, not returned to the shared pool.
+      client.release(failed)
+    }
+  }
+  return drizzleNeon(Object.assign(query, { query, transaction }) as never) as unknown as DrizzlePostgresInstance
+}
 
 // #57: values are checked against their columns and declared rules before any
 // write, so a bad value cannot fail in Postgres part-way through a save.

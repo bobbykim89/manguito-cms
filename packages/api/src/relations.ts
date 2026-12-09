@@ -235,10 +235,19 @@ export async function deleteParagraphField(
 // Replaces an item's links for one many-to-many field. A repeated id is stored once, at its first
 // position; UUIDs compare case-insensitively, as Postgres stores them. With an
 // order column, each link keeps its position in the list (#57). All links go in
-// one INSERT: one round trip, however long the list. Writes are not
-// transactional, so two overlapping saves of one item can run delete, delete,
-// insert, insert; ON CONFLICT DO NOTHING lets the second insert find the first's
-// links (the table's unique constraint) and store each link once.
+// one INSERT: one round trip, however long the list.
+//
+// The delete and insert run in one transaction that first takes an advisory
+// lock on this item's links. A second save of the same item waits there until
+// the first commits, and its delete then sees the first save's links, so the
+// item ends with the last save's list rather than a mix of both (#90). Neon's
+// HTTP driver has no interactive transactions, so there the three statements go
+// as one batch, which Neon runs as a single transaction. Each statement must
+// see what committed while the lock was held, so both paths ask for READ
+// COMMITTED rather than trust the database's default: under REPEATABLE READ the
+// snapshot would be taken before the lock wait.
+// ON CONFLICT DO NOTHING stays as a backstop for a writer that doesn't take the
+// lock, such as an older instance during a deploy.
 export async function persistJunctionField(
   db: DrizzlePostgresInstance,
   itemId: string,
@@ -255,18 +264,41 @@ export async function persistJunctionField(
     seen.add(key)
     return true
   })
-  await db.execute(sql`DELETE FROM ${tbl} WHERE ${left} = ${itemId}`)
-  if (ids.length === 0) return
-  const rows = sql.join(
-    ids.map((rid, position) =>
-      junction.order_column ? sql`(${itemId}, ${rid}, ${position})` : sql`(${itemId}, ${rid})`
-    ),
-    sql`, `
-  )
-  await db.execute(
-    junction.order_column
-      ? sql`INSERT INTO ${tbl} (${left}, ${right}, "order") VALUES ${rows} ON CONFLICT DO NOTHING`
-      : sql`INSERT INTO ${tbl} (${left}, ${right}) VALUES ${rows} ON CONFLICT DO NOTHING`
+  const statements: SQL[] = [
+    sql`SELECT pg_advisory_xact_lock(hashtextextended(${`${junction.table_name}:${itemId.toLowerCase()}`}, 0))`,
+    sql`DELETE FROM ${tbl} WHERE ${left} = ${itemId}`,
+  ]
+  if (ids.length > 0) {
+    const rows = sql.join(
+      ids.map((rid, position) =>
+        junction.order_column ? sql`(${itemId}, ${rid}, ${position})` : sql`(${itemId}, ${rid})`
+      ),
+      sql`, `
+    )
+    statements.push(
+      junction.order_column
+        ? sql`INSERT INTO ${tbl} (${left}, ${right}, "order") VALUES ${rows} ON CONFLICT DO NOTHING`
+        : sql`INSERT INTO ${tbl} (${left}, ${right}) VALUES ${rows} ON CONFLICT DO NOTHING`
+    )
+  }
+  await runInOneTransaction(db, statements)
+}
+
+// Runs statements in order in one READ COMMITTED transaction: a batch on Neon
+// HTTP (the one driver with batch()), an interactive transaction on
+// node-postgres. The node-postgres path needs a Pool, as Drizzle's transaction()
+// does: on a single Client, concurrent calls would share one session.
+async function runInOneTransaction(db: DrizzlePostgresInstance, statements: SQL[]): Promise<void> {
+  if ('batch' in db) {
+    const [first, ...rest] = [sql`SET TRANSACTION ISOLATION LEVEL READ COMMITTED`, ...statements].map((s) => db.execute(s))
+    await db.batch([first!, ...rest])
+    return
+  }
+  await db.transaction(
+    async (tx) => {
+      for (const s of statements) await tx.execute(s)
+    },
+    { isolationLevel: 'read committed' }
   )
 }
 
