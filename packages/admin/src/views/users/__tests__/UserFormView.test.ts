@@ -11,11 +11,14 @@ const ME = '0b000000-0000-0000-0000-000000000001'
 const OTHER = '0b000000-0000-0000-0000-000000000002'
 const PEER = '0b000000-0000-0000-0000-000000000003'
 const RETIRED = '0b000000-0000-0000-0000-000000000004'
+// Not in the users store, so the view fetches it.
+const GONE = '0b000000-0000-0000-0000-000000000005'
 
 let routeId = ME
+const { push } = vi.hoisted(() => ({ push: vi.fn() }))
 vi.mock('vue-router', () => ({
   useRoute: () => ({ params: { id: routeId } }),
-  useRouter: () => ({ push: vi.fn() }),
+  useRouter: () => ({ push }),
 }))
 
 const ROLES: ParsedRole[] = [
@@ -31,6 +34,7 @@ let pinia: ReturnType<typeof createPinia>
 
 afterEach(() => {
   vi.unstubAllGlobals()
+  push.mockClear()
 })
 
 beforeEach(() => {
@@ -142,5 +146,48 @@ describe('UserFormView', () => {
     expect(w.find('button[type="submit"]').exists()).toBe(true)
     expect(w.find('#user-email').attributes('readonly')).toBeUndefined()
     expect(w.text()).not.toMatch(/outranks/i)
+  })
+
+  // #121: a user that can't be loaded must not get an empty edit form whose
+  // every action fails.
+  // MUTATION: drop the load-error branch → the form, Reset password and Delete
+  // render with an empty email.
+  it('shows not-found with a link back to the list when the user no longer exists', async () => {
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(new Response(JSON.stringify({
+      ok: false, error: { code: 'NOT_FOUND', message: 'User not found.' },
+    }), { status: 404, headers: { 'content-type': 'application/json' } })))
+    const w = await mountFor(GONE)
+
+    expect(w.text()).toContain('User not found.')
+    expect(w.find('form').exists()).toBe(false)
+    expect(w.text()).not.toContain('Reset password')
+    expect(w.text()).not.toContain('Delete')
+
+    const back = w.findAll('button').find(b => b.text().includes('Back to users'))
+    expect(back).toBeDefined()
+    await back!.trigger('click')
+    expect(push).toHaveBeenCalledWith({ name: 'user-list' })
+  })
+
+  // MUTATION: show the form whenever the load isn't a 404 → an unreachable
+  // server gets the empty form again.
+  it('shows the error instead of the form when the server is unreachable, and the form once it answers', async () => {
+    vi.stubGlobal('fetch', vi.fn().mockRejectedValue(new TypeError('Failed to fetch')))
+    const failed = await mountFor(GONE)
+
+    expect(failed.find('form').exists()).toBe(false)
+    expect(failed.find('.animate-spin').exists()).toBe(false)
+    expect(failed.text()).toMatch(/couldn't reach the server/i)
+    failed.unmount()
+
+    // The message says to try again: reopening the page with the server back loads the user.
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(new Response(JSON.stringify({
+      ok: true, data: user(GONE, 'back@example.com', 'editor'),
+    }), { status: 200, headers: { 'content-type': 'application/json' } })))
+    const retried = await mountFor(GONE)
+
+    expect(retried.find('form').exists()).toBe(true)
+    expect((retried.find('#user-email').element as HTMLInputElement).value).toBe('back@example.com')
+    expect(retried.text()).not.toMatch(/couldn't reach the server/i)
   })
 })

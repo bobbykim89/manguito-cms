@@ -6,6 +6,7 @@ import { useAuthStore } from '../../stores/auth'
 import { useUiStore } from '../../stores/ui'
 import { usePermission } from '../../composables/usePermission'
 import { useApiClient } from '../../composables/useApiClient'
+import { useNotification } from '../../composables/useNotification'
 
 const schema = useSchemaStore()
 const authStore = useAuthStore()
@@ -13,6 +14,7 @@ const uiStore = useUiStore()
 const { can } = usePermission()
 const router = useRouter()
 const api = useApiClient()
+const notify = useNotification()
 
 const contentTypeList = computed(() => Object.values(schema.contentTypes))
 const taxonomyTypeList = computed(() => Object.values(schema.taxonomyTypes))
@@ -30,8 +32,17 @@ const collapsed = computed(() => !uiStore.isMobile && uiStore.sidebarCollapsed)
 
 const adminPrefix = __ADMIN_PREFIX__
 
+// Answers meaning the session is already gone on the server.
+const SESSION_GONE = new Set(['UNAUTHORIZED', 'TOKEN_EXPIRED', 'TOKEN_INVALID'])
+
 async function logout() {
-  await api.post('/auth/logout', {})
+  const res = await api.post('/auth/logout', {})
+  // Any other failure means the server never revoked the session or cleared its
+  // cookies, so showing the login page would only look like a logout.
+  if (!res.ok && !SESSION_GONE.has(res.error.code)) {
+    notify.error(`Couldn't log out: ${res.error.message}`)
+    return
+  }
   authStore.clear()
   router.push(`${adminPrefix}/login`)
 }
