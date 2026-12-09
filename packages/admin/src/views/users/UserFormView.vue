@@ -35,6 +35,11 @@ const outranksTarget = computed(() => {
   return !target || target.hierarchy_level > authStore.hierarchyLevel
 })
 const readOnly = computed(() => isEdit.value && (isOwnProfile.value || !outranksTarget.value))
+// The API refuses a password reset or a delete on such a role; only moving the
+// user to a known role gets through.
+const unrankedTarget = computed(() => isEdit.value && !!loadedRole.value && !schemaStore.getRoleByName(loadedRole.value))
+// Only a role below yours can be given, and a removed role can't be sent back.
+const roleAssignable = computed(() => rolesBelow().some(r => r.name === selectedRole.value))
 const roleLabel = computed(() => schemaStore.getRoleByName(loadedRole.value)?.label ?? loadedRole.value)
 
 // ── Form state ────────────────────────────────────────────────────────────────
@@ -188,7 +193,7 @@ const pageTitle = computed(() => isEdit.value ? (email.value || 'Edit user') : '
       <div class="flex shrink-0 items-center gap-2">
         <!-- Reset password -->
         <button
-          v-if="can('users:edit') && isEdit && !readOnly"
+          v-if="can('users:edit') && isEdit && !readOnly && !unrankedTarget"
           type="button"
           :disabled="resetting"
           class="rounded-md px-3 py-2 text-[13px] font-semibold text-[#3D3D52] ring-1 ring-inset ring-gray-300 hover:bg-gray-50 disabled:cursor-not-allowed disabled:opacity-50"
@@ -199,7 +204,7 @@ const pageTitle = computed(() => isEdit.value ? (email.value || 'Edit user') : '
 
         <!-- Delete -->
         <button
-          v-if="can('users:delete') && isEdit && !readOnly"
+          v-if="can('users:delete') && isEdit && !readOnly && !unrankedTarget"
           type="button"
           :disabled="saving"
           class="rounded-md px-3 py-2 text-sm font-medium text-red-600 ring-1 ring-inset ring-red-300 hover:bg-red-50 disabled:cursor-not-allowed disabled:opacity-50"
@@ -321,7 +326,7 @@ const pageTitle = computed(() => isEdit.value ? (email.value || 'Edit user') : '
       <button
         v-if="isEdit ? can('users:edit') && !readOnly : can('users:create')"
         type="submit"
-        :disabled="saving || !email.trim() || !selectedRole"
+        :disabled="saving || !email.trim() || !roleAssignable"
         class="w-full rounded-md bg-indigo-600 px-4 py-2 text-sm font-semibold text-white hover:bg-indigo-700 disabled:cursor-not-allowed disabled:opacity-50"
       >
         {{ saving ? 'Saving…' : isEdit ? 'Save changes' : 'Create user' }}

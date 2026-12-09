@@ -106,13 +106,30 @@ describe('UserFormView', () => {
     expect(fetchMock).not.toHaveBeenCalled()
   })
 
+  // The API refuses a reset or a delete on a role it can't rank, and lets a
+  // PATCH through only when it moves the user to a known role.
   // MUTATION: treat a role missing from the registry as unrankable → the admin
   // can't move the user off it, though the API allows that.
-  it('keeps a user whose role left roles.json editable', async () => {
+  it('lets a user whose role left roles.json be moved to a known role, and offers nothing else', async () => {
+    const fetchMock = vi.fn().mockResolvedValue(new Response(JSON.stringify({
+      ok: true, data: user(RETIRED, 'retired@example.com', 'editor'),
+    }), { status: 200, headers: { 'content-type': 'application/json' } }))
+    vi.stubGlobal('fetch', fetchMock)
     const w = await mountFor(RETIRED)
 
-    expect(w.find('button[type="submit"]').exists()).toBe(true)
-    expect(w.find('#user-email').attributes('readonly')).toBeUndefined()
+    // MUTATION: offer Reset password and Delete → each fails with 400 INVALID_ROLE.
+    expect(w.text()).not.toContain('Reset password')
+    expect(w.text()).not.toContain('Delete')
+    // MUTATION: prefill the removed role → Save sends it back and gets 400.
+    expect(w.find('button[type="submit"]').attributes('disabled')).toBeDefined()
+
+    await w.find('#user-role').setValue('editor')
+    await w.find('form').trigger('submit')
+    await flushPromises()
+
+    expect(fetchMock).toHaveBeenCalledTimes(1)
+    const init = fetchMock.mock.calls[0]![1] as RequestInit
+    expect(JSON.parse(init.body as string)).toMatchObject({ role: 'editor' })
   })
 
   // MUTATION: make every profile read-only → another user's form can't be saved.
