@@ -243,9 +243,9 @@ export async function deleteParagraphField(
 // item ends with the last save's list rather than a mix of both (#90). Neon's
 // HTTP driver has no interactive transactions, so there the three statements go
 // as one batch, which Neon runs as a single transaction. Each statement must
-// see what committed while the lock was held, which is Postgres's default
-// READ COMMITTED: node-postgres asks for it; Neon's batch uses the database's
-// default.
+// see what committed while the lock was held, so both paths ask for READ
+// COMMITTED rather than trust the database's default: under REPEATABLE READ the
+// snapshot would be taken before the lock wait.
 // ON CONFLICT DO NOTHING stays as a backstop for a writer that doesn't take the
 // lock, such as an older instance during a deploy.
 export async function persistJunctionField(
@@ -284,12 +284,14 @@ export async function persistJunctionField(
   await runInOneTransaction(db, statements)
 }
 
-// Runs statements in order in one transaction: an interactive transaction on
-// node-postgres, a batch on Neon HTTP (the one driver with batch()).
+// Runs statements in order in one READ COMMITTED transaction: a batch on Neon
+// HTTP (the one driver with batch()), an interactive transaction on
+// node-postgres. The node-postgres path needs a Pool, as Drizzle's transaction()
+// does: on a single Client, concurrent calls would share one session.
 async function runInOneTransaction(db: DrizzlePostgresInstance, statements: SQL[]): Promise<void> {
   if ('batch' in db) {
-    const [first, ...rest] = statements.map((s) => db.execute(s))
-    if (first) await db.batch([first, ...rest])
+    const [first, ...rest] = [sql`SET TRANSACTION ISOLATION LEVEL READ COMMITTED`, ...statements].map((s) => db.execute(s))
+    await db.batch([first!, ...rest])
     return
   }
   await db.transaction(
