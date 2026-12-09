@@ -205,13 +205,12 @@ Test 3 in §8 checks each gate against what the route enforces.
 
 Programmatic fields (read-only) and removed fields are never in a request body.
 
-**`include` on admin routes.** The admin list parses `include`, but the admin
-repositories have no relation map. So every valid relation name is refused
-with 400 `INVALID_INCLUDE_FIELD` whenever the page has rows. The admin document
-leaves the `include` parameter out until that's fixed. The admin content and
-taxonomy lists still list 400 `INVALID_INCLUDE_FIELD`, because a client that
-sends `include` gets it. Fixing it is a follow-up issue (§10), not part of this
-work.
+**`include` on admin routes.** An admin list returns each item's stored row,
+and the admin repositories keep relations as raw ids for the edit forms, so a
+list can't expand relations. It refuses a non-empty `include` with 400
+`INVALID_INCLUDE_FIELD`, naming the item route that loads them (#102). The
+admin document leaves the `include` parameter out, and the admin content and
+taxonomy lists list that 400 code. See the api CONTEXT.md's "Admin list row".
 
 **Errors.** Each route lists the codes it can return. That includes the codes
 issue #68 found missing:
@@ -440,11 +439,12 @@ Each test should be written to fail against today's stub first.
   - Core's `api.collection_path` / `api.item_path` describe paths the app
     doesn't serve, and nothing reads them once codegen is gone. Decide whether
     to drop or correct them.
-  - The admin list's `include` refuses every valid relation with 400
-    `INVALID_INCLUDE_FIELD` when the page has rows, because the admin
-    repositories have no relation map.
+  - The admin list's `include` refused every valid relation with 400
+    `INVALID_INCLUDE_FIELD` when the page had rows. Resolved in #102: lists
+    refuse any non-empty `include` and name the item route.
   - The admin list leaves out paragraph and many-to-many fields, required ones
-    included. Decide whether that's intended for list views.
+    included. Resolved in #103: intended, since a list row is the stored row
+    and the item read loads relations.
 
 ## 11. Resolved during implementation
 

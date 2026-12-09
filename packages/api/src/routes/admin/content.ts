@@ -400,7 +400,7 @@ function parseListQuery(
   // live in other tables and only the item read loads them (#103). The admin
   // repositories keep relations as raw ids for the edit forms, so include
   // can't expand anything here (#102).
-  if (parseInclude(searchParams.get('include') ?? undefined).length > 0) {
+  if (searchParams.getAll('include').some((value) => parseInclude(value).length > 0)) {
     return {
       ok: false,
       response: {
