@@ -26,8 +26,6 @@ export type MediaReferencePath = {
   hops: Array<{ table: string; parentField: string }>
   // On hops[0].table, or on ownerTable when hops is empty.
   mediaColumn: string
-  // Whether mediaColumn accepts NULL: false for a required media field.
-  nullable: boolean
 }
 
 function isMediaField(f: ParsedField): boolean {
@@ -44,7 +42,7 @@ export function mediaReferencePaths(registry: SchemaRegistry): MediaReferencePat
   // rejects paragraph cycles (CIRCULAR_REFERENCE), so this ends.
   const walk = (ownerTable: string, pType: ParsedParagraphType, hops: MediaReferencePath['hops']): void => {
     for (const f of pType.fields) {
-      if (isMediaField(f)) paths.push({ ownerTable, hops, mediaColumn: f.db_column!.column_name, nullable: f.db_column!.nullable })
+      if (isMediaField(f)) paths.push({ ownerTable, hops, mediaColumn: f.db_column!.column_name })
     }
     for (const f of pType.fields) {
       if (f.db_column !== null) continue
@@ -57,7 +55,7 @@ export function mediaReferencePaths(registry: SchemaRegistry): MediaReferencePat
   for (const owner of owners) {
     const ownerTable = owner.db.table_name
     for (const f of owner.fields) {
-      if (isMediaField(f)) paths.push({ ownerTable, hops: [], mediaColumn: f.db_column!.column_name, nullable: f.db_column!.nullable })
+      if (isMediaField(f)) paths.push({ ownerTable, hops: [], mediaColumn: f.db_column!.column_name })
     }
     for (const f of owner.fields) {
       if (f.db_column !== null) continue
@@ -144,7 +142,10 @@ export function createMediaReferenceCounter(db: DrizzlePostgresInstance, registr
 //    so those rows would otherwise refuse the delete although the media is
 //    listed as orphaned. A nullable column is cleared, as ON DELETE SET NULL
 //    did; a row whose required column holds it is deleted, since no item
-//    shows it.
+//    shows it. Every registered paragraph type is released, not only those an
+//    owner path reaches: a type no field embeds any more keeps its table and
+//    foreign keys. When no item holds the media, no paragraph row holding it
+//    is reachable, so this touches only unreachable rows.
 // 3. Delete the media if no item holds it. It returns the id it deleted, so no
 //    row means an item holds the media.
 //
@@ -153,21 +154,22 @@ export function createMediaReferenceCounter(db: DrizzlePostgresInstance, registr
 export function deleteMediaStatements(registry: SchemaRegistry, id: string): SQL[] {
   const paths = mediaReferencePaths(registry)
   const held = paths.length === 0 ? sql`false` : sql`EXISTS (${unionOf(paths, [id])})`
-  const releases = new Map<string, SQL>()
-  for (const p of paths) {
-    if (p.hops.length === 0) continue // an owner row's own column: always reached
-    const table = sql.raw(quoteIdent(p.hops[0]!.table))
-    const column = sql.raw(quoteIdent(p.mediaColumn))
-    releases.set(
-      `${p.hops[0]!.table}.${p.mediaColumn}`,
-      p.nullable
-        ? sql`UPDATE ${table} SET ${column} = NULL WHERE ${column} = ${id} AND NOT ${held}`
-        : sql`DELETE FROM ${table} WHERE ${column} = ${id} AND NOT ${held}`
-    )
+  const releases: SQL[] = []
+  for (const pType of Object.values(registry.paragraph_types)) {
+    const table = sql.raw(quoteIdent(pType.db.table_name))
+    for (const f of pType.fields) {
+      if (!isMediaField(f)) continue
+      const column = sql.raw(quoteIdent(f.db_column!.column_name))
+      releases.push(
+        f.db_column!.nullable
+          ? sql`UPDATE ${table} SET ${column} = NULL WHERE ${column} = ${id} AND NOT ${held}`
+          : sql`DELETE FROM ${table} WHERE ${column} = ${id} AND NOT ${held}`
+      )
+    }
   }
   return [
     sql`SELECT 1 FROM media WHERE id = ${id} FOR UPDATE`,
-    ...releases.values(),
+    ...releases,
     sql`DELETE FROM media WHERE id = ${id} AND NOT ${held} RETURNING id`,
   ]
 }

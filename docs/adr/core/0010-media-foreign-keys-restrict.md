@@ -13,7 +13,7 @@ The database therefore refuses to delete media that any row still holds. `DELETE
 
 The route answers the same 409 when the delete is refused, whether by that last condition or by a foreign key (#140).
 
-**Rows no item reaches.** The count treats paragraph rows whose item is gone, or that sit under a paragraph field their parent type no longer declares, as holding nothing. With `RESTRICT` those rows would still refuse the delete of media the Orphaned tab lists, and nothing in the admin could clear them. So the delete releases the media from them, as `SET NULL` used to: a nullable column is cleared, and a row whose required media column holds it is deleted, since no item shows it.
+**Rows no item reaches.** The count treats some paragraph rows as holding nothing: rows whose item is gone, rows under a paragraph field their parent type no longer declares, and rows of a paragraph type that no field embeds any more. With `RESTRICT` those rows would still refuse the delete of media the Orphaned tab lists, and nothing in the admin could clear them. So the delete releases the media from them, as `SET NULL` used to: a nullable column is cleared, and a row whose required media column holds it is deleted, since no item shows it. The release covers the media columns of every registered paragraph type, not only those an item can reach, because a type no field embeds still has its table and foreign keys. It runs only when no item holds the media, so every row it touches is one no item reaches.
 
 ## Why
 

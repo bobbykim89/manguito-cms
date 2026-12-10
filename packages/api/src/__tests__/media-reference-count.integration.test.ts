@@ -318,6 +318,44 @@ describe('#140: the database refuses to delete media an item still holds', () =>
     expect(await cardImage(card)).toBeNull()
   })
 
+  // The card and inner types stay registered, so their tables and RESTRICT
+  // foreign keys stay too, but no field embeds the card type any more, so no
+  // owner reaches either type.
+  function withoutCardFields(): SchemaRegistry {
+    const registry = structuredClone(fx.registry)
+    const page = registry.content_types[fx.names.page] as ParsedContentType
+    page.fields = page.fields.filter((f) => f.name !== 'cards' && f.name !== 'extras')
+    return registry
+  }
+
+  async function deletesMediaOnlyRowsOfAnUnembeddedTypeHold(conn: DrizzlePostgresInstance) {
+    const { id } = await mediaWithFile()
+    const card = await cardHolding(id, crypto.randomUUID(), 'cards')
+    const inner = (
+      await db.execute(sql.raw(
+        `INSERT INTO "${t.inner}" (parent_id, parent_type, parent_field, inner_file) VALUES ('${card}', '${t.card}', 'inner', '${id}') RETURNING id`
+      ))
+    ).rows[0] as { id: string }
+    const res = await authenticatedRequest(appWith(withoutCardFields(), createLocalAdapter({ upload_dir: dir }), conn), 'admin', 'DELETE', `/admin/api/media/${id}`)
+    expect(res.status).toBe(200)
+    expect(await mediaRows(id)).toBe(0)
+    expect(await cardImage(card)).toBeNull()
+    const innerFile = (await db.execute(sql.raw(`SELECT inner_file FROM "${t.inner}" WHERE id = '${inner.id}'`))).rows[0] as { inner_file: string | null }
+    expect(innerFile.inner_file).toBeNull()
+  }
+
+  it('deletes media only rows of a paragraph type no field embeds hold, on node-postgres', async () => {
+    // MUTATION: release only the paragraph types an owner path reaches. The
+    // card's and the inner row's RESTRICT foreign keys refuse the delete, and
+    // it answers 409 for media the Orphaned tab lists.
+    await deletesMediaOnlyRowsOfAnUnembeddedTypeHold(db)
+  })
+
+  it('deletes media only rows of a paragraph type no field embeds hold, on Neon HTTP', async () => {
+    // MUTATION: as above, through db.batch.
+    await deletesMediaOnlyRowsOfAnUnembeddedTypeHold(neonHttpOver(db))
+  })
+
   it('keeps media a card an item reaches holds, and leaves the card alone', async () => {
     // MUTATION: clear every row holding the media. The page's card loses its
     // image and the media is deleted although the page shows it.
