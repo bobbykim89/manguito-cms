@@ -124,6 +124,16 @@ describe('createMediaReferenceCounter', () => {
     expect((await counter().count([m])).get(m)).toBe(0)
   })
 
+  it('counts a paragraph row whatever its parent_type says, as the reads that show it do', async () => {
+    // MUTATION: also match parent_type in the join. Content reads find
+    // paragraph rows by parent_id and parent_field only, so a row with a stale
+    // parent_type is still shown; counting it 0 would let its image be deleted.
+    const m = await insertMedia()
+    const page = await insertPage()
+    await insertParagraph(db, t.card, { parentId: page, parentType: 'renamed_table', parentField: 'cards', order: 0, values: { card_image: m } })
+    expect((await counter().count([m])).get(m)).toBe(1)
+  })
+
   it('counts taxonomy owners', async () => {
     const m = await insertMedia()
     await db.execute(sql`INSERT INTO ${sql.raw(`"${t.tag}"`)} (name, published, icon) VALUES ('muint', true, ${m})`)
@@ -169,11 +179,13 @@ describe('createMediaReferenceCounter', () => {
 })
 
 // The count query binds its ids as one uuid[] parameter, and the orphaned
-// filter inlines the whole path union. Both must also run through Drizzle's
-// neon-http driver, the serverless deployment's.
-describe('createMediaReferenceCounter on Neon HTTP', () => {
-  it('counts through the neon-http driver', async () => {
-    // MUTATION: bind ids in a form only node-postgres accepts.
+// filter inlines the whole path union. Both must also build and run through
+// Drizzle's neon-http session. neonHttpOver sends the statements to the test
+// database over node-postgres, so this covers Drizzle's neon-http query
+// building, not @neondatabase/serverless's own parameter encoding.
+describe('createMediaReferenceCounter through the neon-http session', () => {
+  it('counts through the neon-http session', async () => {
+    // MUTATION: build the query with a node-postgres-only API (db.query).
     const m = await insertMedia()
     const page = await insertPage(m)
     await insertCard(page, 'cards', m)
@@ -181,7 +193,7 @@ describe('createMediaReferenceCounter on Neon HTTP', () => {
     expect(counts.get(m)).toBe(1)
   })
 
-  it('filters held media through the neon-http driver', async () => {
+  it('filters held media through the neon-http session', async () => {
     const held = await insertMedia()
     const unheld = await insertMedia()
     await insertPage(held)

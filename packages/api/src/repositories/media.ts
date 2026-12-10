@@ -81,7 +81,8 @@ export function createMediaRepository(db: DrizzlePostgresInstance, registry: Sch
       const result = await db.execute(
         sql`INSERT INTO ${TABLE} (${colsSql}) VALUES (${valsSql}) RETURNING *`
       )
-      return result.rows[0] as MediaItem
+      // Nothing can hold a media id before its row exists.
+      return { ...(result.rows[0] as MediaItem), reference_count: 0 }
     },
 
     async update(id: string, data: Partial<MediaItem>): Promise<MediaItem | null> {

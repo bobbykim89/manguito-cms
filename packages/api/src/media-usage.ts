@@ -11,10 +11,12 @@ import { paragraphTypeOf } from './relation-input.js'
 // that hold a media id, in a top-level media column or in a media column of any
 // paragraph row that hangs off them.
 //
-// A paragraph row reaches its owner through parent_id, parent_type (the
-// parent's table) and parent_field (the parent type's paragraph field). Each
-// path below joins on all three, so a row left under a field the parent type no
-// longer declares, or under an owner row that is gone, holds nothing.
+// A paragraph row reaches its owner through parent_id and parent_field (the
+// parent type's paragraph field), the same two columns the reads that show it
+// match on. Each path below joins the parent table on both, so a row left under
+// a field the parent type no longer declares, or under an owner row that is
+// gone, holds nothing. parent_type is not matched: the reads ignore it, and ids
+// are uuids, so joining a table on id already names the parent.
 
 // One way a media column reaches an owning content/taxonomy row.
 export type MediaReferencePath = {
@@ -83,7 +85,7 @@ function pathSelect(path: MediaReferencePath, ids: readonly string[] | null): SQ
       const parentAlias = parent ? alias(i + 1) : ownerAlias
       const child = alias(i)
       from.push(
-        sql`JOIN ${sql.raw(quoteIdent(parentTable))} ${parentAlias} ON ${parentAlias}.id = ${child}.parent_id AND ${child}.parent_type = ${parentTable} AND ${child}.parent_field = ${hop.parentField}`
+        sql`JOIN ${sql.raw(quoteIdent(parentTable))} ${parentAlias} ON ${parentAlias}.id = ${child}.parent_id AND ${child}.parent_field = ${hop.parentField}`
       )
     })
   }
