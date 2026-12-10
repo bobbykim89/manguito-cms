@@ -24,6 +24,7 @@ import { registerSchemaRoute } from './routes/admin/schema.js'
 import { createDrizzleContentRepository } from './repositories/content.js'
 import { buildRelationsMap } from './relations.js'
 import { createMediaRepository } from './repositories/media.js'
+import { createMediaReferenceCounter } from './media-usage.js'
 import { createFieldKeyMap, type FieldKeyMap } from './field-keys.js'
 import { SORTABLE_FIELDS } from './routes/query-params.js'
 import { buildProjectors, type Projectors } from './projector.js'
@@ -243,7 +244,10 @@ export function createCmsApp(options: CreateCmsAppOptions): ManguitoCmsAPIAdapte
     ])
   )
   const repos = { ...contentRepos, ...taxonomyRepos }
-  const mediaRepo = createMediaRepository(db)
+  const mediaRepo = createMediaRepository(db, registry)
+  // Embedded media in public reads carry the derived count too. A counter holds
+  // no state, so this one and the media repository's are interchangeable.
+  const mediaCounter = createMediaReferenceCounter(db, registry)
 
   // ── Public repo factory ──────────────────────────────────────────────────────
   //
@@ -266,6 +270,7 @@ export function createCmsApp(options: CreateCmsAppOptions): ManguitoCmsAPIAdapte
       relations: buildRelationsMap(type!.fields, registry),
       publishedRelations: true,
       sortableColumns,
+      mediaCounter,
     })
   }
 
@@ -650,7 +655,7 @@ export function createCmsApp(options: CreateCmsAppOptions): ManguitoCmsAPIAdapte
   registerSchemaRoute(app, registry, db)
   registerUserRoutes(app, db, requirePermission, requireHierarchy)
 
-  registerAdminContentRoutes(app, registry, repos, projectors, mediaRepo, requirePermission, db)
+  registerAdminContentRoutes(app, registry, repos, projectors, requirePermission, db)
   registerAdminMediaRoutes(app, mediaRepo, storage, requirePermission, maxFileSize)
 
   return { prefix, app }

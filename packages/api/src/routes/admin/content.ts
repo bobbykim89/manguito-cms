@@ -3,7 +3,6 @@ import { findRequiredReferrers, inUseMessage, IN_USE_RACE_MESSAGE, isForeignKeyV
 import type { Context, Hono } from 'hono'
 import type {
   SchemaRegistry,
-  MediaRepository,
   FilterValue,
   ParsedField,
   ParsedParagraphType,
@@ -16,12 +15,6 @@ import {
   parseFilters,
 } from '../query-params.js'
 import type { DrizzlePostgresInstance } from '@bobbykim/manguito-cms-db'
-import {
-  topLevelMediaDelta,
-  mergeMediaDeltas,
-  applyMediaReferenceDelta,
-  type MediaDelta,
-} from '../../media-references.js'
 import { checkFieldValues, emptyValuesToNull } from '../../field-values.js'
 import {
   persistParagraphField,
@@ -145,66 +138,34 @@ async function valuesForPublishCheck(
 // drift apart. A field absent from the body is skipped: an update leaves it
 // untouched, and on a create there is nothing stored for it yet.
 //
-// Then reconciles media reference counts for everything the write committed:
-// `topLevel`, the change from the item row the caller already wrote, and each
-// paragraph field saved. The changes are merged and applied once, so a media
-// id moved between fields cancels out (counts are per item, media-references.ts).
-//
 // Each field commits on its own, so when a later field fails, the item row and
-// the earlier fields stay stored. Their additions are applied before the error
-// propagates, so media an item now shows are counted. Their removals are not:
-// the failed field's old rows, and the fields after it that never ran, may
-// still hold a removed id, and reading them would race other saves. So on a
-// failed save this path only raises counts: what it skips can leave a count
-// too high, but it never lowers one (the same trade-off as deleteItemCascade).
+// the earlier fields stay stored. Media reference counts need no bookkeeping
+// here: they are derived from what is stored whenever media is read
+// (media-usage.ts, docs/adr/api/0014).
 async function persistRelationFields(
   db: DrizzlePostgresInstance | undefined,
   registry: SchemaRegistry,
-  mediaRepo: MediaRepository,
   fields: ParsedField[],
   body: Record<string, unknown>,
   itemId: string,
-  ownerTable: string,
-  topLevel: MediaDelta
+  ownerTable: string
 ): Promise<void> {
-  const committed: MediaDelta[] = [topLevel]
-  try {
-    if (db) {
-      for (const f of fields) {
-        if (!Object.hasOwn(body, f.name)) continue
-        if (f.db_column === null) {
-          const pType = paragraphTypeOf(f, registry)
-          if (!pType) continue
-          committed.push(await persistParagraphField(db, itemId, ownerTable, f.name, pType, paragraphItems(f, body[f.name]), registry))
-        } else if (f.db_column.junction) {
-          const value = body[f.name]
-          const relatedIds = Array.isArray(value) ? value.filter((v): v is string => typeof v === 'string') : []
-          await persistJunctionField(db, itemId, f.db_column.junction, relatedIds)
-        }
-      }
+  if (!db) return
+  for (const f of fields) {
+    if (!Object.hasOwn(body, f.name)) continue
+    if (f.db_column === null) {
+      const pType = paragraphTypeOf(f, registry)
+      if (!pType) continue
+      await persistParagraphField(db, itemId, ownerTable, f.name, pType, paragraphItems(f, body[f.name]), registry)
+    } else if (f.db_column.junction) {
+      const value = body[f.name]
+      const relatedIds = Array.isArray(value) ? value.filter((v): v is string => typeof v === 'string') : []
+      await persistJunctionField(db, itemId, f.db_column.junction, relatedIds)
     }
-  } catch (err) {
-    try {
-      await applyMediaReferenceDelta(additionsOnly(mergeMediaDeltas(...committed)), mediaRepo)
-    } catch (countErr) {
-      // The save's own error is the one to report. Log this one: the stored
-      // media it would have counted now read as unused.
-      console.error('[content] media count update after a failed save:', countErr)
-    }
-    throw err
   }
-  await applyMediaReferenceDelta(mergeMediaDeltas(...committed), mediaRepo)
 }
 
-// The ids a delta adds that it does not also remove. An id on both sides moved
-// between slots and was held all along, so it is not new to the item.
-function additionsOnly(delta: MediaDelta): MediaDelta {
-  const removed = new Set(delta.removed)
-  return { added: delta.added.filter((id) => !removed.has(id)), removed: [] }
-}
-
-// Removes every paragraph row an item owns, nested rows included, and returns
-// the media those rows held as removals, for the caller to release. Paragraph
+// Removes every paragraph row an item owns, nested rows included. Paragraph
 // rows have no FK back to their parent, so a delete that skipped them would
 // leak them.
 async function deleteOwnParagraphs(
@@ -212,45 +173,31 @@ async function deleteOwnParagraphs(
   registry: SchemaRegistry,
   fields: ParsedField[],
   itemId: string
-): Promise<MediaDelta[]> {
-  const deltas: MediaDelta[] = []
+): Promise<void> {
   for (const f of fields) {
     const pType = paragraphTypeOf(f, registry)
     if (!pType) continue
-    deltas.push(await deleteParagraphField(db, itemId, f.name, pType, registry))
+    await deleteParagraphField(db, itemId, f.name, pType, registry)
   }
-  return deltas
-}
-
-// The media an item's deleted paragraphs held that the item no longer uses,
-// when the item itself survives. Counts are per item (media-references.ts), so
-// an id the item still holds in a top-level media field stays counted.
-function releasedFromParagraphsOnly(paragraphDeltas: MediaDelta[], topLevel: MediaDelta): MediaDelta {
-  const stillHeld = new Set(topLevel.removed)
-  return { added: [], removed: mergeMediaDeltas(...paragraphDeltas).removed.filter((mediaId) => !stillHeld.has(mediaId)) }
 }
 
 // A delete either removed the item or was refused, with the 409's message.
 type DeleteOutcome = { ok: true } | { ok: false; message: string }
 
-// Deletes a content item or taxonomy term that exists, with its paragraph rows
-// and media references. Both delete routes run it after their 404 check, so
-// they refuse and clean up the same way.
+// Deletes a content item or taxonomy term that exists, with its paragraph rows.
+// Both delete routes run it after their 404 check, so they refuse and clean up
+// the same way. Media reference counts follow from what is left stored.
 async function deleteItemCascade(
   db: DrizzlePostgresInstance | undefined,
   registry: SchemaRegistry,
-  mediaRepo: MediaRepository,
   target: {
     typeName: string
     fields: ParsedField[]
-    mediaFields: ParsedField[]
     repo: { delete(id: string): Promise<void> }
     id: string
-    // The stored row, storage-keyed: its top-level media ids.
-    row: Record<string, unknown>
   }
 ): Promise<DeleteOutcome> {
-  const { typeName, fields, mediaFields, repo, id, row } = target
+  const { typeName, fields, repo, id } = target
 
   // Refuse while a required reference still points here (docs/adr/core/0008).
   // The item's own paragraph rows are not uses: they go with it.
@@ -259,13 +206,10 @@ async function deleteItemCascade(
     : { others: [], fromOwnParagraphs: false }
   if (referrers.others.length > 0) return { ok: false, message: inUseMessage(referrers.others) }
 
-  const topLevel = topLevelMediaDelta(mediaFields, row, null)
-
   // Delete the row FIRST. If a use slipped in after the check, RESTRICT
   // refuses here, before anything else has changed: there are no
-  // transactions, so cleaning up first would lose the paragraphs and media
-  // counts of an item that then survives. Once the row is gone, its paragraph
-  // rows go, and every media reference the item held is released.
+  // transactions, so cleaning up first would lose the paragraphs of an item
+  // that then survives. Once the row is gone, its paragraph rows go.
   if (!db || !referrers.fromOwnParagraphs) {
     try {
       await repo.delete(id)
@@ -273,8 +217,7 @@ async function deleteItemCascade(
       if (isForeignKeyViolation(err)) return { ok: false, message: IN_USE_RACE_MESSAGE }
       throw err
     }
-    const paragraphDeltas = db ? await deleteOwnParagraphs(db, registry, fields, id) : []
-    await applyMediaReferenceDelta(mergeMediaDeltas(topLevel, ...paragraphDeltas), mediaRepo)
+    if (db) await deleteOwnParagraphs(db, registry, fields, id)
     return { ok: true }
   }
 
@@ -282,22 +225,14 @@ async function deleteItemCascade(
   // RESTRICT would refuse the row while that paragraph exists. Its paragraphs
   // go first then. The trade-off: a use added between the check and the
   // delete, in this case only, leaves the item without its paragraphs.
-  //
-  // Not covered: if deleteOwnParagraphs itself fails partway, the fields it
-  // finished are gone and the rest remain (each field's rows go in one
-  // transaction). Which media the remaining rows still hold is not
-  // known without reading them again, so nothing is released and the error
-  // propagates. Those counts stay too high, which never orphans media in use.
-  const paragraphDeltas = await deleteOwnParagraphs(db, registry, fields, id)
+  await deleteOwnParagraphs(db, registry, fields, id)
   try {
     await repo.delete(id)
   } catch (err) {
     // The paragraphs are gone, whatever the error, but the item stays.
-    await applyMediaReferenceDelta(releasedFromParagraphsOnly(paragraphDeltas, topLevel), mediaRepo)
     if (isForeignKeyViolation(err)) return { ok: false, message: IN_USE_RACE_MESSAGE }
     throw err
   }
-  await applyMediaReferenceDelta(mergeMediaDeltas(topLevel, ...paragraphDeltas), mediaRepo)
   return { ok: true }
 }
 
@@ -465,7 +400,6 @@ export function registerAdminContentRoutes(
   registry: SchemaRegistry,
   repos: ContentRepos,
   projectors: Projectors,
-  mediaRepo: MediaRepository,
   requirePermission: ReturnType<typeof createPermissionMiddleware>,
   db?: DrizzlePostgresInstance,
 ): void {
@@ -488,10 +422,6 @@ export function registerAdminContentRoutes(
     const fieldKeys = projector.map
 
     const requiredFields = contentType.fields.filter((f) => f.required)
-
-    const mediaFields = contentType.fields.filter(
-      (f) => f.field_type === 'image' || f.field_type === 'video' || f.field_type === 'file'
-    )
 
     // Free-text search target — text/plain fields (mirrors the "first text field is
     // the title" convention the admin frontend already uses) plus slug, when present.
@@ -714,10 +644,7 @@ export function registerAdminContentRoutes(
         const item = await repo.create(columnData as Parameters<typeof repo.create>[0])
         const itemId = (item as Record<string, unknown>)['id'] as string
 
-        await persistRelationFields(
-          db, registry, mediaRepo, contentType.fields, body, itemId, contentType.db.table_name,
-          topLevelMediaDelta(mediaFields, null, storageBody)
-        )
+        await persistRelationFields(db, registry, contentType.fields, body, itemId, contentType.db.table_name)
 
         // Outbound boundary: rows are storage-keyed; responses speak labels.
         const data = projectRow(item as Record<string, unknown>, typeName, projectors)
@@ -849,10 +776,7 @@ export function registerAdminContentRoutes(
           )
         }
 
-        await persistRelationFields(
-          db, registry, mediaRepo, contentType.fields, body, id, contentType.db.table_name,
-          topLevelMediaDelta(mediaFields, existing as Record<string, unknown>, storageBody)
-        )
+        await persistRelationFields(db, registry, contentType.fields, body, id, contentType.db.table_name)
 
         // Outbound boundary: rows are storage-keyed; responses speak labels.
         const data = projectRow(updated as Record<string, unknown>, typeName, projectors)
@@ -908,14 +832,7 @@ export function registerAdminContentRoutes(
           )
         }
 
-        const outcome = await deleteItemCascade(db, registry, mediaRepo, {
-          typeName,
-          fields: contentType.fields,
-          mediaFields,
-          repo,
-          id,
-          row: item as Record<string, unknown>,
-        })
+        const outcome = await deleteItemCascade(db, registry, { typeName, fields: contentType.fields, repo, id })
         if (!outcome.ok) {
           return c.json({ ok: false, error: { code: 'ITEM_IN_USE', message: outcome.message } }, 409)
         }
@@ -942,10 +859,6 @@ export function registerAdminContentRoutes(
     const fieldKeys = projector.map
 
     const requiredFields = taxonomyType.fields.filter((f) => f.required)
-
-    const mediaFields = taxonomyType.fields.filter(
-      (f) => f.field_type === 'image' || f.field_type === 'video' || f.field_type === 'file'
-    )
 
     const searchableColumns = [
       ...taxonomyType.fields
@@ -1073,10 +986,7 @@ export function registerAdminContentRoutes(
         const item = await repo.create(taxColumnData as Parameters<typeof repo.create>[0])
         const taxItemId = (item as Record<string, unknown>)['id'] as string
 
-        await persistRelationFields(
-          db, registry, mediaRepo, taxonomyType.fields, body, taxItemId, taxonomyType.db.table_name,
-          topLevelMediaDelta(mediaFields, null, storageBody)
-        )
+        await persistRelationFields(db, registry, taxonomyType.fields, body, taxItemId, taxonomyType.db.table_name)
 
         // Outbound boundary: rows are storage-keyed; responses speak labels.
         const data = projectRow(item as Record<string, unknown>, typeName, projectors)
@@ -1153,10 +1063,7 @@ export function registerAdminContentRoutes(
           )
         }
 
-        await persistRelationFields(
-          db, registry, mediaRepo, taxonomyType.fields, body, id, taxonomyType.db.table_name,
-          topLevelMediaDelta(mediaFields, existing as Record<string, unknown>, storageBody)
-        )
+        await persistRelationFields(db, registry, taxonomyType.fields, body, id, taxonomyType.db.table_name)
 
         // Outbound boundary: rows are storage-keyed; responses speak labels.
         const data = projectRow(updated as Record<string, unknown>, typeName, projectors)
@@ -1181,14 +1088,7 @@ export function registerAdminContentRoutes(
           )
         }
 
-        const outcome = await deleteItemCascade(db, registry, mediaRepo, {
-          typeName,
-          fields: taxonomyType.fields,
-          mediaFields,
-          repo,
-          id,
-          row: item as Record<string, unknown>,
-        })
+        const outcome = await deleteItemCascade(db, registry, { typeName, fields: taxonomyType.fields, repo, id })
         if (!outcome.ok) {
           return c.json({ ok: false, error: { code: 'ITEM_IN_USE', message: outcome.message } }, 409)
         }

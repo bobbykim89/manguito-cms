@@ -1,6 +1,8 @@
 ---
-status: accepted
+status: superseded by 0014
 ---
+
+> **Superseded (2026-12):** the count is no longer stored or reconciled on writes; it is derived from the media columns when media is read. Its per-item meaning below still holds. See [ADR 0014](0014-media-reference-count-derived.md).
 
 # media.reference_count counts content items, not reference slots
 

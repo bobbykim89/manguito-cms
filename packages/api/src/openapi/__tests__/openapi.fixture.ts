@@ -259,7 +259,7 @@ async function linkRows(
 // Every field filled, every row published, one media row.
 export async function seedOpenApiRows(db: DrizzlePostgresInstance, fx: OpenApiFixture): Promise<SeededIds> {
   const { names: n, tables: t } = fx
-  const media = await createMediaRepository(db).create({
+  const media = await createMediaRepository(db, fx.registry).create({
     type: 'image',
     url: `${fx.mediaUrlPrefix}photo.png`,
     mime_type: 'image/png',

@@ -133,6 +133,4 @@ export interface MediaRepository {
   create(data: CreateMediaInput): Promise<MediaItem>
   update(id: string, data: Partial<MediaItem>): Promise<MediaItem | null>
   delete(id: string): Promise<void>
-  incrementReferenceCount(ids: string[]): Promise<void>
-  decrementReferenceCount(ids: string[]): Promise<void>
 }

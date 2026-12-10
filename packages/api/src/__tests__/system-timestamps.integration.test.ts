@@ -3,6 +3,8 @@ import { sql } from 'drizzle-orm'
 import { createPostgresAdapter } from '@bobbykim/manguito-cms-db'
 import type { DrizzlePostgresInstance } from '@bobbykim/manguito-cms-db'
 import type { ParsedParagraphType } from '@bobbykim/manguito-cms-core'
+import { buildSchemaRegistry } from '@bobbykim/manguito-cms-core'
+import { testParsedSchema } from '@bobbykim/manguito-cms-test-utils'
 import { createDrizzleContentRepository } from '../repositories/content'
 import { createMediaRepository } from '../repositories/media'
 import { persistParagraphField } from '../relations'
@@ -110,7 +112,8 @@ describe('system timestamps on a server outside UTC (#104)', () => {
 
   // MUTATION: bind new Date() in the media repository → 7 hours off.
   it('stores media created_at and updated_at on the column defaults\' clock', async () => {
-    const repo = createMediaRepository(db)
+    // No content types: this test reads no reference counts.
+    const repo = createMediaRepository(db, buildSchemaRegistry([], { base_paths: [] }, testParsedSchema.roles))
     const item = await repo.create({
       type: 'image', url: 'https://cdn.example/clock.png', mime_type: 'image/png', file_size: 1,
     })

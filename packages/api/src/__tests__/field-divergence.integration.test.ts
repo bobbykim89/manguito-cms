@@ -14,7 +14,6 @@ import type {
 import { createCmsApp } from '../app'
 import { createLocalAdapter } from '../storage/adapters/local'
 import { createDrizzleContentRepository } from '../repositories/content'
-import { createMediaRepository } from '../repositories/media'
 import { registerAdminContentRoutes } from '../routes/admin/content'
 import { createFieldKeyMap } from '../field-keys'
 import { buildProjectors } from '../projector'
@@ -255,7 +254,6 @@ function makeFieldKeyMaps() {
 
 function makeAdminApp() {
   const repo = createDrizzleContentRepository(db, TABLE)
-  const mediaRepo = createMediaRepository(db)
   const projectors = buildProjectors(REGISTRY, makeFieldKeyMaps())
 
   const app = new Hono()
@@ -264,7 +262,6 @@ function makeAdminApp() {
     REGISTRY,
     { [TYPE_NAME]: repo },
     projectors,
-    mediaRepo,
     noopRequirePermission
   )
   return app
