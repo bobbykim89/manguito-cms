@@ -508,3 +508,37 @@ describe('media counts when the paragraphs go first', () => {
     expect(await mediaCount(blockOnly)).toBe(0)
   })
 })
+
+// #134: the node's row, with its photo, is written before its blocks. When the
+// blocks' save fails, the row stays, so the photo it holds must be counted.
+describe('a taxonomy create whose paragraphs fail after its row is written', () => {
+  const failFn = 'rcdel_fail_insert'
+
+  afterAll(async () => {
+    await db.execute(sql.raw(`DROP TRIGGER IF EXISTS ${failFn} ON "${ownTables.block}"`))
+    await db.execute(sql.raw(`DROP FUNCTION IF EXISTS ${failFn}()`))
+  })
+
+  it('counts the top-level media of the row it stored', async () => {
+    // MUTATION: apply the media changes only after every field saved. The node
+    // is stored holding the photo, but the photo's count stays 0.
+    const photo = await insertMedia(0)
+    const target = (
+      await db.execute(sql`INSERT INTO ${sql.raw(`"${ownTables.node}"`)} (name, published) VALUES ('target', true) RETURNING id`)
+    ).rows[0] as { id: string }
+    await db.execute(sql.raw(`CREATE OR REPLACE FUNCTION ${failFn}() RETURNS trigger AS $$ BEGIN RAISE EXCEPTION 'forced failure'; END $$ LANGUAGE plpgsql`))
+    await db.execute(sql.raw(`CREATE TRIGGER ${failFn} BEFORE INSERT ON "${ownTables.block}" FOR EACH ROW EXECUTE FUNCTION ${failFn}()`))
+    let status: number
+    try {
+      const res = await authenticatedRequest(ownApp, 'admin', 'POST', `/admin/api/taxonomy/${OWN.node}`, {
+        body: { name: 'partial', photo, blocks: [{ back: target.id }] },
+      })
+      status = res.status
+    } finally {
+      await db.execute(sql.raw(`DROP TRIGGER IF EXISTS ${failFn} ON "${ownTables.block}"`))
+    }
+    expect(status).toBe(500)
+    expect(await countRows(db, ownTables.node, `name = 'partial' AND photo = '${photo}'`)).toBe(1)
+    expect(await mediaCount(photo)).toBe(1)
+  })
+})
