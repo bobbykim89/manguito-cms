@@ -3,10 +3,10 @@ import { sql } from 'drizzle-orm'
 import { getTestDb, authenticatedRequest, seedRoleUsers, testRoleUsers } from '@bobbykim/manguito-cms-test-utils'
 import { signToken } from '../auth/jwt'
 import { createTestApp } from './test-app'
+import { mediaReferenceCount } from './media-reference-count'
 import type { DrizzlePostgresInstance } from '@bobbykim/manguito-cms-db'
 import { drizzle as drizzleNeon } from 'drizzle-orm/neon-http'
 import { persistJunctionField, persistParagraphField, deleteParagraphField } from '../relations'
-import type { MediaDelta } from '../media-references'
 import {
   makeCardinalityFixture,
   createFixtureTables,
@@ -299,8 +299,8 @@ describe('many-to-many links keep their order and store each id once', () => {
 })
 
 // #131: overlapping saves of one paragraph field, and a save overlapping the
-// field's delete. Each must leave one write's rows, and the media changes they
-// report must add up to what is stored.
+// field's delete. Each must leave one write's rows. Media counts are derived
+// from those rows (media-usage.ts), so the rows are what must be right.
 describe('overlapping paragraph writes', () => {
   const media = { old: '', a: '', b: '' }
 
@@ -330,16 +330,6 @@ describe('overlapping paragraph writes', () => {
   async function nestedLinks(postId: string) {
     return countRows(db, fx.tables.link, `parent_field = 'card_link' AND parent_id IN (SELECT id FROM "${fx.tables.card}" WHERE parent_id = '${postId}')`)
   }
-  // Per media id: times added minus times removed, over every write.
-  function net(...deltas: MediaDelta[]) {
-    const out: Record<string, number> = {}
-    for (const d of deltas) {
-      for (const id of d.added) out[id] = (out[id] ?? 0) + 1
-      for (const id of d.removed) out[id] = (out[id] ?? 0) - 1
-    }
-    for (const id of Object.keys(out)) if (out[id] === 0) delete out[id]
-    return out
-  }
 
   async function overlappingSaves(conn: DrizzlePostgresInstance) {
     const saveA = [
@@ -350,44 +340,40 @@ describe('overlapping paragraph writes', () => {
     for (let round = 0; round < 10; round++) {
       const { body } = await create({})
       const postId = body.data!.id
-      const before = await saveCards(db, postId, [{ heading: 'old', card_tag: tagA, card_image: media.old }])
-      const [dA, dB] = await Promise.all([saveCards(conn, postId, saveA), saveCards(conn, postId, saveB)])
-      const headings = (await storedCards(postId)).map((c) => c.heading)
-      expect([['a1', 'a2'], ['b1']]).toContainEqual(headings)
-      const aWon = headings[0] === 'a1'
+      await saveCards(db, postId, [{ heading: 'old', card_tag: tagA, card_image: media.old }])
+      await Promise.all([saveCards(conn, postId, saveA), saveCards(conn, postId, saveB)])
+      const stored = await storedCards(postId)
+      expect([['a1', 'a2'], ['b1']]).toContainEqual(stored.map((c) => c.heading))
+      const aWon = stored[0]!.heading === 'a1'
       expect(await nestedLinks(postId)).toBe(aWon ? 2 : 0)
-      // The old card's media is released once, and only the stored list's media stays counted.
-      expect(net(before, dA, dB)).toEqual({ [aWon ? media.a : media.b]: 1 })
+      expect(stored.map((c) => c.card_image)).toEqual(aWon ? [media.a, null] : [media.b])
     }
   }
 
-  it('leave one save\'s cards, and media counts that match them, on node-postgres', async () => {
-    // MUTATION: read the old rows' media before the lock, or run the deletes
-    // and inserts outside one locked transaction. Both saves then report the
-    // old card's media as removed, or the post keeps cards from both saves.
+  it('leave one save\'s cards on node-postgres', async () => {
+    // MUTATION: run the deletes and inserts outside one locked transaction.
+    // The post then keeps cards from both saves.
     await overlappingSaves(db)
   })
 
-  it('leave one save\'s cards, and media counts that match them, on Neon HTTP', async () => {
+  it('leave one save\'s cards on Neon HTTP', async () => {
     // MUTATION: as above, through db.batch.
     await overlappingSaves(neonHttpOver(db))
   })
 
-  it('a save overlapping the field\'s delete leaves one write\'s result, with matching media counts', async () => {
-    // MUTATION: leave deleteParagraphField unlocked, or have it read media
-    // before deleting. The delete and the save then both release the old
-    // card's media, or the delete reports media it never removed.
+  it('a save overlapping the field\'s delete leaves one write\'s result', async () => {
+    // MUTATION: leave deleteParagraphField unlocked. The save's cards then
+    // survive alongside the old card, or are half removed.
     for (let round = 0; round < 10; round++) {
       const { body } = await create({})
       const postId = body.data!.id
-      const before = await saveCards(db, postId, [{ heading: 'old', card_tag: tagA, card_image: media.old }])
-      const [dDel, dSave] = await Promise.all([
+      await saveCards(db, postId, [{ heading: 'old', card_tag: tagA, card_image: media.old }])
+      await Promise.all([
         deleteParagraphField(db, postId, 'cards', cardType(), fx.registry),
         saveCards(db, postId, [{ heading: 'new', card_tag: tagA, card_image: media.a }]),
       ])
       const stored = await storedCards(postId)
       expect([[], ['new']]).toContainEqual(stored.map((c) => c.heading))
-      expect(net(before, dDel, dSave)).toEqual(stored.length > 0 ? { [media.a]: 1 } : {})
     }
   })
 
@@ -798,34 +784,37 @@ describe('references and required fields checked before writing', () => {
 })
 
 // #134: a save whose later field fails after earlier fields committed. Each
-// field is its own transaction, so the earlier fields' rows stay, and the media
-// they added must be counted, or an image shows while its count says unused.
+// field is its own transaction, so the earlier fields' rows stay. The counts
+// must match what is stored: an image a committed card shows is counted, and
+// one only a replaced card held is not.
 describe('a save that fails after its paragraphs committed', () => {
+  // Fresh media for each test: counts are derived from what items hold, so
+  // media shared across tests would be counted for earlier tests' posts too.
   const media = { old: '', next: '' }
+  const created: string[] = []
   const failFn = 'rcwrite_fail_insert'
 
   beforeAll(async () => {
+    await db.execute(sql.raw(`CREATE OR REPLACE FUNCTION ${failFn}() RETURNS trigger AS $$ BEGIN RAISE EXCEPTION 'forced failure'; END $$ LANGUAGE plpgsql`))
+  })
+
+  beforeEach(async () => {
     for (const k of ['old', 'next'] as const) {
       const r = await db.execute(
         sql`INSERT INTO media (type, url, mime_type, file_size) VALUES ('image', ${`https://x/rcwrite-partial-${k}.png`}, 'image/png', 1) RETURNING id`
       )
       media[k] = (r.rows[0] as { id: string }).id
+      created.push(media[k])
     }
-    await db.execute(sql.raw(`CREATE OR REPLACE FUNCTION ${failFn}() RETURNS trigger AS $$ BEGIN RAISE EXCEPTION 'forced failure'; END $$ LANGUAGE plpgsql`))
   })
 
   afterAll(async () => {
     await db.execute(sql.raw(`DROP TRIGGER IF EXISTS ${failFn} ON "${fx.tables.tags}"`))
     await db.execute(sql.raw(`DROP FUNCTION IF EXISTS ${failFn}()`))
-    await db.execute(sql`DELETE FROM media WHERE id IN (${media.old}, ${media.next})`)
+    await db.execute(sql`DELETE FROM media WHERE id = ANY(${sql.param(created)}::uuid[])`)
   })
 
-  beforeEach(async () => {
-    await db.execute(sql`UPDATE media SET reference_count = 0 WHERE id IN (${media.old}, ${media.next})`)
-  })
-
-  const refCount = async (id: string) =>
-    ((await db.execute(sql`SELECT reference_count FROM media WHERE id = ${id}`)).rows[0] as { reference_count: number }).reference_count
+  const refCount = (id: string) => mediaReferenceCount(app, id)
 
   // `tags` is saved after `cards`; its link insert fails while this runs.
   async function withTagLinksFailing<T>(run: () => Promise<T>): Promise<T> {
@@ -843,8 +832,8 @@ describe('a save that fails after its paragraphs committed', () => {
     )
 
   it('a create counts the media of the cards it stored', async () => {
-    // MUTATION: apply the media changes only after every field saved. The card
-    // and its image are stored, but the image's count stays 0.
+    // MUTATION: count from the request or from a stored counter the failed
+    // save never updated. The card and its image are stored, so the count is 1.
     const slug = `partial-create-${++slugN}`
     const res = await withTagLinksFailing(() =>
       authenticatedRequest(app, 'admin', 'POST', POSTS(), {
@@ -857,9 +846,9 @@ describe('a save that fails after its paragraphs committed', () => {
     expect(await refCount(media.next)).toBe(1)
   })
 
-  it('an update counts the cards it stored, and does not release the ones it replaced', async () => {
-    // MUTATION: apply the media changes only after every field saved (next
-    // stays 0 while a card shows it), or apply the removals on failure too.
+  it('an update counts the cards it stored, and releases the ones it replaced', async () => {
+    // MUTATION: count a replaced card's image. Its card was deleted when the
+    // cards field committed, so nothing holds `old` any more.
     const { body } = await create({ cards: [{ heading: 'old', card_tag: tagA, card_image: media.old }] })
     const postId = body.data!.id
     expect(await refCount(media.old)).toBe(1)
@@ -871,14 +860,12 @@ describe('a save that fails after its paragraphs committed', () => {
     expect(res.status).toBe(500)
     expect(await cardImages(postId)).toEqual([media.next])
     expect(await refCount(media.next)).toBe(1)
-    // Too high, never too low: the failure path applies no removals.
-    expect(await refCount(media.old)).toBe(1)
+    expect(await refCount(media.old)).toBe(0)
   })
 
   it('an update that keeps a card\'s image counts it once, and counts the card it added', async () => {
-    // MUTATION: on failure, apply every addition without leaving out ids the
-    // saved cards also removed (the kept image goes to 2), or apply nothing
-    // (the added card's image stays 0).
+    // MUTATION: count slots or stale rows (the kept image goes to 2), or count
+    // nothing the failed save stored (the added card's image stays 0).
     const { body } = await create({ cards: [{ heading: 'old', card_tag: tagA, card_image: media.old }] })
     const postId = body.data!.id
     const res = await withTagLinksFailing(() =>

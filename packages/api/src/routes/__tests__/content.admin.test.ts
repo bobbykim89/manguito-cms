@@ -6,7 +6,6 @@ import { buildProjectors } from '../../projector'
 import { divergentTextField, paragraphField, divergentParagraphType } from '../../field-keys.test-fixtures'
 import type {
   ContentRepository,
-  MediaRepository,
   PaginatedResult,
   SchemaRegistry,
 } from '@bobbykim/manguito-cms-core'
@@ -203,17 +202,6 @@ function makeMockRepo(): ContentRepository<unknown> {
   }
 }
 
-function makeMockMediaRepo(): MediaRepository {
-  return {
-    findMany: vi.fn() as unknown as MediaRepository['findMany'],
-    findOne: vi.fn() as unknown as MediaRepository['findOne'],
-    create: vi.fn() as unknown as MediaRepository['create'],
-    update: vi.fn() as unknown as MediaRepository['update'],
-    delete: vi.fn() as unknown as MediaRepository['delete'],
-    incrementReferenceCount: vi.fn(),
-    decrementReferenceCount: vi.fn(),
-  }
-}
 
 // Standalone app builder for the divergent-label fixture — kept separate from
 // the main `describe` block's shared registry/app since it exercises a single
@@ -246,7 +234,6 @@ function buildDivergentAdminApp(
     registry,
     { 'divergent-post': repo },
     projectors,
-    makeMockMediaRepo(),
     noopRequirePermission
   )
   return app
@@ -260,7 +247,6 @@ describe('admin content routes', () => {
   let mockSingletonRepo: ContentRepository<unknown>
   let mockMediaTypeRepo: ContentRepository<unknown>
   let mockCategoryRepo: ContentRepository<unknown>
-  let mockMediaRepo: MediaRepository
 
   const registry: SchemaRegistry = {
     routes: { base_paths: [] },
@@ -296,14 +282,13 @@ describe('admin content routes', () => {
     mockSingletonRepo = makeMockRepo()
     mockMediaTypeRepo = makeMockRepo()
     mockCategoryRepo = makeMockRepo()
-    mockMediaRepo = makeMockMediaRepo()
     app = new Hono()
     registerAdminContentRoutes(app, registry, {
       'blog-post': mockBlogRepo,
       'home-page': mockSingletonRepo,
       'page-with-image': mockMediaTypeRepo,
       category: mockCategoryRepo,
-    }, projectors, mockMediaRepo, noopRequirePermission)
+    }, projectors, noopRequirePermission)
   })
 
   describe('PATCH — publish validation', () => {
@@ -405,132 +390,6 @@ describe('admin content routes', () => {
     })
   })
 
-  describe('media reference counting — top-level image field', () => {
-    it('POST with an image set increments that media id', async () => {
-      ;(mockMediaTypeRepo.create as ReturnType<typeof vi.fn>).mockResolvedValue({
-        id: '00000000-0000-4000-8000-000000000001',
-        slug: 'page-1',
-        hero_image: 'media-a',
-      })
-
-      const res = await app.request('/admin/api/content/page-with-image', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ slug: 'page-1', hero_image: 'media-a' }),
-      })
-
-      expect(res.status).toBe(201)
-      expect(mockMediaRepo.incrementReferenceCount).toHaveBeenCalledWith(['media-a'])
-      expect(mockMediaRepo.decrementReferenceCount).not.toHaveBeenCalled()
-    })
-
-    it('POST with no image set does not touch reference counts', async () => {
-      ;(mockMediaTypeRepo.create as ReturnType<typeof vi.fn>).mockResolvedValue({
-        id: '00000000-0000-4000-8000-000000000001',
-        slug: 'page-1',
-        hero_image: null,
-      })
-
-      const res = await app.request('/admin/api/content/page-with-image', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ slug: 'page-1' }),
-      })
-
-      expect(res.status).toBe(201)
-      expect(mockMediaRepo.incrementReferenceCount).not.toHaveBeenCalled()
-      expect(mockMediaRepo.decrementReferenceCount).not.toHaveBeenCalled()
-    })
-
-    it('PATCH replacing the image decrements the old id and increments the new one', async () => {
-      ;(mockMediaTypeRepo.findOne as ReturnType<typeof vi.fn>).mockResolvedValue({
-        id: '00000000-0000-4000-8000-000000000001',
-        slug: 'page-1',
-        hero_image: 'media-old',
-      })
-      ;(mockMediaTypeRepo.update as ReturnType<typeof vi.fn>).mockResolvedValue({
-        id: '00000000-0000-4000-8000-000000000001',
-        hero_image: 'media-new',
-      })
-
-      const res = await app.request('/admin/api/content/page-with-image/00000000-0000-4000-8000-000000000001', {
-        method: 'PATCH',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ hero_image: 'media-new' }),
-      })
-
-      expect(res.status).toBe(200)
-      expect(mockMediaRepo.decrementReferenceCount).toHaveBeenCalledWith(['media-old'])
-      expect(mockMediaRepo.incrementReferenceCount).toHaveBeenCalledWith(['media-new'])
-    })
-
-    it('PATCH resending the same image id is a no-op for reference counts', async () => {
-      ;(mockMediaTypeRepo.findOne as ReturnType<typeof vi.fn>).mockResolvedValue({
-        id: '00000000-0000-4000-8000-000000000001',
-        slug: 'page-1',
-        hero_image: 'media-a',
-      })
-      ;(mockMediaTypeRepo.update as ReturnType<typeof vi.fn>).mockResolvedValue({
-        id: '00000000-0000-4000-8000-000000000001',
-        hero_image: 'media-a',
-      })
-
-      const res = await app.request('/admin/api/content/page-with-image/00000000-0000-4000-8000-000000000001', {
-        method: 'PATCH',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ hero_image: 'media-a' }),
-      })
-
-      expect(res.status).toBe(200)
-      expect(mockMediaRepo.incrementReferenceCount).not.toHaveBeenCalled()
-      expect(mockMediaRepo.decrementReferenceCount).not.toHaveBeenCalled()
-    })
-
-    it('PATCH clearing the image only decrements the old id', async () => {
-      ;(mockMediaTypeRepo.findOne as ReturnType<typeof vi.fn>).mockResolvedValue({
-        id: '00000000-0000-4000-8000-000000000001',
-        slug: 'page-1',
-        hero_image: 'media-old',
-      })
-      ;(mockMediaTypeRepo.update as ReturnType<typeof vi.fn>).mockResolvedValue({
-        id: '00000000-0000-4000-8000-000000000001',
-        hero_image: null,
-      })
-
-      const res = await app.request('/admin/api/content/page-with-image/00000000-0000-4000-8000-000000000001', {
-        method: 'PATCH',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ hero_image: null }),
-      })
-
-      expect(res.status).toBe(200)
-      expect(mockMediaRepo.decrementReferenceCount).toHaveBeenCalledWith(['media-old'])
-      expect(mockMediaRepo.incrementReferenceCount).not.toHaveBeenCalled()
-    })
-
-    it('PATCH not touching the image field does not change reference counts', async () => {
-      ;(mockMediaTypeRepo.findOne as ReturnType<typeof vi.fn>).mockResolvedValue({
-        id: '00000000-0000-4000-8000-000000000001',
-        slug: 'page-1',
-        hero_image: 'media-a',
-      })
-      ;(mockMediaTypeRepo.update as ReturnType<typeof vi.fn>).mockResolvedValue({
-        id: '00000000-0000-4000-8000-000000000001',
-        slug: 'page-1-renamed',
-      })
-
-      const res = await app.request('/admin/api/content/page-with-image/00000000-0000-4000-8000-000000000001', {
-        method: 'PATCH',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ slug: 'page-1-renamed' }),
-      })
-
-      expect(res.status).toBe(200)
-      expect(mockMediaRepo.incrementReferenceCount).not.toHaveBeenCalled()
-      expect(mockMediaRepo.decrementReferenceCount).not.toHaveBeenCalled()
-    })
-  })
-
   describe('POST — publish gate (Finding #11)', () => {
     // Mimics the real createPermissionMiddleware's denial shape (see
     // middleware/permission.ts) but allows every permission except content:edit —
@@ -559,7 +418,7 @@ describe('admin content routes', () => {
         'home-page': mockSingletonRepo,
         'page-with-image': mockMediaTypeRepo,
         category: mockCategoryRepo,
-      }, projectors, mockMediaRepo, selectiveRequirePermission)
+      }, projectors, selectiveRequirePermission)
       return createOnlyApp
     }
 
@@ -832,7 +691,6 @@ function adminAppForDivergentPostWithCards(
     divergentRegistryWithCards,
     { 'divergent-post': repo },
     projectors,
-    makeMockMediaRepo(),
     noopRequirePermission,
     db as unknown as DrizzlePostgresInstance
   )

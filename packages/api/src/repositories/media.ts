@@ -106,21 +106,5 @@ export function createMediaRepository(db: DrizzlePostgresInstance, registry: Sch
     async delete(id: string): Promise<void> {
       await db.execute(sql`DELETE FROM ${TABLE} WHERE id = ${id}`)
     },
-
-    async incrementReferenceCount(ids: string[]): Promise<void> {
-      if (ids.length === 0) return
-      const inList = sql.join(ids.map((id) => sql`${id}`), sql`, `)
-      await db.execute(
-        sql`UPDATE ${TABLE} SET reference_count = reference_count + 1, updated_at = NOW() WHERE id IN (${inList})`
-      )
-    },
-
-    async decrementReferenceCount(ids: string[]): Promise<void> {
-      if (ids.length === 0) return
-      const inList = sql.join(ids.map((id) => sql`${id}`), sql`, `)
-      await db.execute(
-        sql`UPDATE ${TABLE} SET reference_count = GREATEST(reference_count - 1, 0), updated_at = NOW() WHERE id IN (${inList})`
-      )
-    },
   }
 }

@@ -4,6 +4,7 @@ import { sql } from 'drizzle-orm'
 import { buildSchemaRegistry } from '@bobbykim/manguito-cms-core'
 import { getTestDb, authenticatedRequest, testParsedSchema, seedRoleUsers } from '@bobbykim/manguito-cms-test-utils'
 import { createTestApp } from './test-app'
+import { mediaReferenceCount } from './media-reference-count'
 import type { DrizzlePostgresInstance } from '@bobbykim/manguito-cms-db'
 import {
   makeCardinalityFixture,
@@ -169,20 +170,19 @@ async function ensureMediaTable(): Promise<void> {
     )`))
 }
 
-async function insertMedia(referenceCount: number): Promise<string> {
+async function insertMedia(): Promise<string> {
   const r = await db.execute(
-    sql`INSERT INTO media (type, url, mime_type, file_size, reference_count)
-        VALUES ('image', 'http://localhost/uploads/rcdel.png', 'image/png', 1, ${referenceCount}) RETURNING id`
+    sql`INSERT INTO media (type, url, mime_type, file_size)
+        VALUES ('image', 'http://localhost/uploads/rcdel.png', 'image/png', 1) RETURNING id`
   )
   const id = (r.rows[0] as { id: string }).id
   seededMedia.push(id)
   return id
 }
 
-async function mediaCount(id: string): Promise<number> {
-  const r = await db.execute(sql`SELECT reference_count FROM media WHERE id = ${id}`)
-  return (r.rows[0] as { reference_count: number }).reference_count
-}
+// The count the admin API reports, read through the app whose registry holds
+// this file's own types (the media tests below all use them).
+const mediaCount = (id: string): Promise<number> => mediaReferenceCount(ownApp, id)
 
 beforeAll(async () => {
   process.env['AUTH_SECRET'] ??= 'test-secret'
@@ -445,8 +445,8 @@ describe('media counts when the paragraphs go first', () => {
   // A node holding `shared` at top level and in one own block, and
   // `blockOnly` in another. Each media id counts the node once.
   const seed = async () => {
-    const shared = await insertMedia(1)
-    const blockOnly = await insertMedia(1)
+    const shared = await insertMedia()
+    const blockOnly = await insertMedia()
     const node = await insertNode(shared)
     await insertBlock(node, shared)
     await insertBlock(node, blockOnly)
@@ -454,8 +454,8 @@ describe('media counts when the paragraphs go first', () => {
   }
 
   it('on a foreign-key race, releases only the media the item no longer holds', async () => {
-    // MUTATION: release all paragraph media ids. `shared` then drops to 0
-    // although the node still holds it at top level.
+    // MUTATION: count only paragraph media. `shared` then drops to 0 although
+    // the node still holds it at top level.
     await db.execute(sql.raw(`DROP TABLE IF EXISTS "${EXTRA}"`))
     const { shared, blockOnly, node } = await seed()
     // A table outside the registry stands in for a use added after the check.
@@ -477,8 +477,8 @@ describe('media counts when the paragraphs go first', () => {
   })
 
   it('on any other failure of the row delete, still releases the media of the removed paragraphs', async () => {
-    // MUTATION: release only on a foreign-key violation (rethrow other errors
-    // first). `blockOnly` then stays at 1 with no paragraph left to hold it.
+    // MUTATION: count paragraph rows whose owner was asked to be deleted, or a
+    // stored counter. `blockOnly` then stays at 1 with no paragraph left.
     const { shared, blockOnly, node } = await seed()
     // A trigger makes the row delete fail with an error that is not 23503.
     await db.execute(sql.raw(`CREATE OR REPLACE FUNCTION rcdel_refuse() RETURNS trigger AS $$ BEGIN RAISE EXCEPTION 'refused'; END $$ LANGUAGE plpgsql`))
@@ -496,10 +496,10 @@ describe('media counts when the paragraphs go first', () => {
   })
 
   it('on success, releases the media of its own fields and of its paragraphs', async () => {
-    // MUTATION: release only the paragraph media on the paragraphs-first
-    // path. `topOnly` then stays at 1 after the node is gone.
-    const topOnly = await insertMedia(1)
-    const blockOnly = await insertMedia(1)
+    // MUTATION: count media of rows whose owner row is gone. `topOnly` and
+    // `blockOnly` then stay at 1 after the node is deleted.
+    const topOnly = await insertMedia()
+    const blockOnly = await insertMedia()
     const node = await insertNode(topOnly)
     await insertBlock(node, blockOnly)
     expect((await delNode(node)).status).toBe(200)
@@ -510,8 +510,8 @@ describe('media counts when the paragraphs go first', () => {
 })
 
 // #134: a write whose paragraph field fails after the node's row is written.
-// The row stays, so the media it added are counted. Removals are not applied:
-// the failed field rolled back, and its old rows may still hold them.
+// The row stays, so the media it holds are counted, and the failed field's
+// old rows rolled back, so the media they hold stay counted too.
 describe('a taxonomy write whose paragraphs fail after its row is written', () => {
   const failFn = 'rcdel_fail_insert'
   const nodeUrl = (id = '') => `/admin/api/taxonomy/${OWN.node}${id ? `/${id}` : ''}`
@@ -547,9 +547,9 @@ describe('a taxonomy write whose paragraphs fail after its row is written', () =
     (await db.execute(sql.raw(`SELECT image FROM "${ownTables.block}" WHERE parent_id = '${node}'`))).rows.map((r) => (r as { image: string }).image)
 
   it('a create counts the top-level media of the row it stored', async () => {
-    // MUTATION: apply the media changes only after every field saved. The node
-    // is stored holding the photo, but the photo's count stays 0.
-    const photo = await insertMedia(0)
+    // MUTATION: count from a stored counter the failed save never updated.
+    // The node is stored holding the photo, so the count is 1.
+    const photo = await insertMedia()
     const target = await insertNode(null)
     const status = await withBlocksFailing('POST', nodeUrl(), { name: 'partial-create', photo, blocks: [{ back: target }] })
     expect(status).toBe(500)
@@ -558,11 +558,10 @@ describe('a taxonomy write whose paragraphs fail after its row is written', () =
   })
 
   it('an update counts the photo it stored, and keeps counting one the failed field\'s block still holds', async () => {
-    // MUTATION: apply nothing on failure (newPhoto stays 0 while the node shows
-    // it), or apply the removals too (shared drops to 0 while the block that
-    // rolled back still shows it).
-    const shared = await insertMedia(1)
-    const newPhoto = await insertMedia(0)
+    // MUTATION: count from the request. newPhoto is stored on the node, and the
+    // block that rolled back still shows shared, so both read 1.
+    const shared = await insertMedia()
+    const newPhoto = await insertMedia()
     const node = await insertNode(shared)
     await insertBlock(node, shared)
     const status = await withBlocksFailing('PATCH', nodeUrl(node), { photo: newPhoto, blocks: [{ back: node }] })

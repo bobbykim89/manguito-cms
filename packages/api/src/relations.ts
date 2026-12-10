@@ -4,7 +4,6 @@ import type { ParsedField, ParsedParagraphType, SchemaRegistry } from '@bobbykim
 import { relationCardinality, type Cardinality } from '@bobbykim/manguito-cms-core'
 import type { DrizzlePostgresInstance } from '@bobbykim/manguito-cms-db'
 import { NOW } from './db-now.js'
-import type { MediaDelta } from './media-references.js'
 import { paragraphTypeOf } from './relation-input.js'
 import type { MediaReferenceCounter } from './media-usage.js'
 
@@ -12,22 +11,13 @@ import type { MediaReferenceCounter } from './media-usage.js'
 //
 // Owns paragraph/junction/reference/media relation table SQL — both the write
 // side (persist/delete below) and the read side (descriptors + resolvers further
-// down). Each persist/delete returns the MediaDelta of media ids it gained and
-// lost (see media-references.ts), which the caller merges and reconciles once.
-// The repository's resolveRows() drives the read resolvers.
+// down). Media reference counts are not kept here: they are derived from the
+// stored rows when media is read (media-usage.ts). The repository's
+// resolveRows() drives the read resolvers.
 
 export function quoteIdent(name: string): string {
   if (!/^[a-z][a-z0-9_-]*$/.test(name)) throw new Error(`Unsafe identifier: ${name}`)
   return `"${name}"`
-}
-
-// Paragraph rows live on a child table with their own image/video/file columns
-// (e.g. a "photo card" block embeds an image) — these need the same reference-count
-// bookkeeping as top-level content fields, one level down.
-function paragraphMediaFields(pType: ParsedParagraphType): ParsedField[] {
-  return pType.fields.filter(
-    (f) => (f.field_type === 'image' || f.field_type === 'video' || f.field_type === 'file') && f.db_column
-  )
 }
 
 // A paragraph type's own paragraph fields — the one level of nesting ADR
@@ -93,8 +83,7 @@ export async function ownParagraphRowIds(
   return ids
 }
 
-// Replaces every paragraph row for one field of one parent (delete + reinsert),
-// returning the media ids removed (old rows) and added (new rows).
+// Replaces every paragraph row for one field of one parent (delete + reinsert).
 //
 // `registry` enables one level of paragraph nesting (ADR core/0005): a nested
 // paragraph field has no column on its parent's table, so without this its items
@@ -104,9 +93,7 @@ export async function ownParagraphRowIds(
 // Every statement is built up front (row ids are generated here) and runs in
 // one transaction under the field's lock, like persistJunctionField (#90). A
 // second save of the same field waits for the first to commit, then replaces
-// its rows, so the item never keeps rows from both (#131). The removed media
-// are the ones the deletes returned, not a read made before the lock, so two
-// overlapping writes cannot both release the same media.
+// its rows, so the item never keeps rows from both (#131).
 export async function persistParagraphField(
   db: DrizzlePostgresInstance,
   itemId: string,
@@ -115,43 +102,39 @@ export async function persistParagraphField(
   pType: ParsedParagraphType,
   items: unknown[],
   registry?: SchemaRegistry
-): Promise<MediaDelta> {
+): Promise<void> {
   const deletes = paragraphDeleteStatements(pType, sql`parent_id = ${itemId}`, fieldName, registry)
   const rowsByTable = new Map<string, Array<Record<string, unknown>>>()
-  const added: string[] = []
-  collectParagraphRows(itemId, parentType, fieldName, pType, items, registry, rowsByTable, added)
+  collectParagraphRows(itemId, parentType, fieldName, pType, items, registry, rowsByTable)
   const inserts = [...rowsByTable].flatMap(([table, rows]) => insertRowsStatements(table, rows))
-  const results = await runInOneTransaction(db, [
+  await runInOneTransaction(db, [
     paragraphFieldLock(itemId, fieldName),
     ...deletes,
     ...inserts,
   ])
-  return { added, removed: stringValues(results.slice(1, 1 + deletes.length)) }
 }
 
 // Deletes all paragraph rows for one field of one parent (used when the parent is
 // being deleted — paragraph rows have no FK/cascade back to their parent, so they'd
-// leak otherwise). Returns the media those rows referenced, all removed. Takes
-// the same lock as persistParagraphField, so a save running at the same time
-// finishes first or waits, and the media each reports are the media it changed.
+// leak otherwise). Takes the same lock as persistParagraphField, so a save
+// running at the same time finishes first or waits.
 export async function deleteParagraphField(
   db: DrizzlePostgresInstance,
   itemId: string,
   fieldName: string,
   pType: ParsedParagraphType,
   registry?: SchemaRegistry
-): Promise<MediaDelta> {
+): Promise<void> {
   const deletes = paragraphDeleteStatements(pType, sql`parent_id = ${itemId}`, fieldName, registry)
-  const results = await runInOneTransaction(db, [
+  await runInOneTransaction(db, [
     paragraphFieldLock(itemId, fieldName),
     ...deletes,
   ])
-  return { added: [], removed: stringValues(results.slice(1)) }
 }
 
 // DELETEs for one paragraph field's rows under the parents `parentFilter`
 // selects: nested rows first, while their parent rows still exist to find them
-// by. Each returns the media columns of the rows it removed.
+// by.
 function paragraphDeleteStatements(
   pType: ParsedParagraphType,
   parentFilter: SQL,
@@ -166,17 +149,12 @@ function paragraphDeleteStatements(
       ...paragraphDeleteStatements(n.nType, sql`parent_id IN (SELECT id FROM ${tbl} WHERE ${own})`, n.fieldName, registry)
     )
   }
-  const mediaColumns = paragraphMediaFields(pType).map((f) => sql.raw(quoteIdent(f.db_column!.column_name)))
-  statements.push(
-    mediaColumns.length > 0
-      ? sql`DELETE FROM ${tbl} WHERE ${own} RETURNING ${sql.join(mediaColumns, sql`, `)}`
-      : sql`DELETE FROM ${tbl} WHERE ${own}`
-  )
+  statements.push(sql`DELETE FROM ${tbl} WHERE ${own}`)
   return statements
 }
 
 // The rows one paragraph field's items store, nested items included, grouped by
-// table, with the media ids they hold appended to `added`.
+// table.
 function collectParagraphRows(
   parentId: string,
   parentType: string,
@@ -184,11 +162,9 @@ function collectParagraphRows(
   pType: ParsedParagraphType,
   items: unknown[],
   registry: SchemaRegistry | undefined,
-  rowsByTable: Map<string, Array<Record<string, unknown>>>,
-  added: string[]
+  rowsByTable: Map<string, Array<Record<string, unknown>>>
 ): void {
   const nested = nestedParagraphFields(pType, registry)
-  const mediaFields = paragraphMediaFields(pType)
   for (let i = 0; i < items.length; i++) {
     const pItem = items[i] as Record<string, unknown>
     const rowId = crypto.randomUUID()
@@ -209,12 +185,8 @@ function collectParagraphRows(
     rows.push(data)
     rowsByTable.set(pType.db.table_name, rows)
 
-    for (const f of mediaFields) {
-      const val = pItem[f.name]
-      if (typeof val === 'string' && val !== '') added.push(val)
-    }
     for (const n of nested) {
-      collectParagraphRows(rowId, pType.db.table_name, n.fieldName, n.nType, paragraphItems(n.field, pItem[n.fieldName]), registry, rowsByTable, added)
+      collectParagraphRows(rowId, pType.db.table_name, n.fieldName, n.nType, paragraphItems(n.field, pItem[n.fieldName]), registry, rowsByTable)
     }
   }
 }
@@ -239,14 +211,6 @@ function insertRowsStatements(table: string, rows: Array<Record<string, unknown>
     statements.push(sql`INSERT INTO ${sql.raw(quoteIdent(table))} (${cols}) VALUES ${values}`)
   }
   return statements
-}
-
-// Every non-empty string in the rows: the media ids a DELETE ... RETURNING of
-// media columns gave back.
-function stringValues(results: Array<Array<Record<string, unknown>>>): string[] {
-  return results.flatMap((rows) =>
-    rows.flatMap((row) => Object.values(row).filter((v): v is string => typeof v === 'string' && v !== ''))
-  )
 }
 
 // A transaction-scoped advisory lock on one key: held until the transaction

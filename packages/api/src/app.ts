@@ -655,7 +655,7 @@ export function createCmsApp(options: CreateCmsAppOptions): ManguitoCmsAPIAdapte
   registerSchemaRoute(app, registry, db)
   registerUserRoutes(app, db, requirePermission, requireHierarchy)
 
-  registerAdminContentRoutes(app, registry, repos, projectors, mediaRepo, requirePermission, db)
+  registerAdminContentRoutes(app, registry, repos, projectors, requirePermission, db)
   registerAdminMediaRoutes(app, mediaRepo, storage, requirePermission, maxFileSize)
 
   return { prefix, app }
