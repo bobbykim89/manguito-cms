@@ -4,7 +4,7 @@ import { createPostgresAdapter } from '@bobbykim/manguito-cms-db'
 import type { DrizzlePostgresInstance } from '@bobbykim/manguito-cms-db'
 import type { ParsedParagraphType } from '@bobbykim/manguito-cms-core'
 import { buildSchemaRegistry } from '@bobbykim/manguito-cms-core'
-import { testParsedSchema, authenticatedRequest } from '@bobbykim/manguito-cms-test-utils'
+import { testParsedSchema, authenticatedRequest, seedRoleUsers } from '@bobbykim/manguito-cms-test-utils'
 import { createTestApp } from './test-app'
 import { createDrizzleContentRepository } from '../repositories/content'
 import { createMediaRepository } from '../repositories/media'
@@ -156,6 +156,9 @@ describe('system timestamps from a database session outside UTC (#128)', () => {
 
   beforeAll(async () => {
     process.env['AUTH_SECRET'] ??= 'test-secret'
+    // Suites that run earlier may truncate users; the admin requests below
+    // need the role users back.
+    await seedRoleUsers(db)
     await tokyoAdapter.connect()
     tokyo = tokyoAdapter.getDb()
   })
