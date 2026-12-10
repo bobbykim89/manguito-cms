@@ -2,6 +2,7 @@ import crypto from 'node:crypto'
 import { sql, type SQL } from 'drizzle-orm'
 import type { DrizzlePostgresInstance } from '@bobbykim/manguito-cms-db'
 import { NOW } from '../db-now.js'
+import type { MediaReferenceCounter } from '../media-usage.js'
 import type {
   ContentRepository,
   PaginatedResult,
@@ -31,6 +32,8 @@ export type ContentRepositoryOptions = {
    * compatibility: when absent, falls back to validating sort_by against
    * SORTABLE_FIELDS (labels), the pre-versioning behavior. */
   sortableColumns?: Set<string>
+  /** Fills reference_count on resolved media. Set by the public repos in app.ts. */
+  mediaCounter?: MediaReferenceCounter
 }
 
 // ─── Helpers ──────────────────────────────────────────────────────────────────
@@ -119,7 +122,7 @@ export function createDrizzleContentRepository<T>(
   tableName: string,
   options: ContentRepositoryOptions = {}
 ): ContentRepository<T> {
-  const { relations = {}, publishedRelations = false, sortableColumns } = options
+  const { relations = {}, publishedRelations = false, sortableColumns, mediaCounter } = options
 
   function tableRaw(): SQL {
     return sql.raw(quoteIdent(tableName))
@@ -143,7 +146,7 @@ export function createDrizzleContentRepository<T>(
     // included, populate bare IDs so the field is never silently dropped.
     for (const [fieldName, rel] of Object.entries(relations)) {
       if (rel.type === 'media') {
-        await resolveRelationField(db, rows, fieldName, rel, cache, publishedRelations)
+        await resolveRelationField(db, rows, fieldName, rel, cache, publishedRelations, mediaCounter)
       } else if (!include.includes(fieldName)) {
         await resolveRelationBareIds(db, rows, fieldName, rel)
       }
@@ -153,7 +156,7 @@ export function createDrizzleContentRepository<T>(
     for (const fieldName of include) {
       const rel = relations[fieldName]!
       if (rel.type !== 'media') {
-        await resolveRelationField(db, rows, fieldName, rel, cache, publishedRelations)
+        await resolveRelationField(db, rows, fieldName, rel, cache, publishedRelations, mediaCounter)
       }
     }
 

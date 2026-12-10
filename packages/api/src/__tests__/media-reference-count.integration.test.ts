@@ -191,3 +191,18 @@ describe('media routes report the derived count', () => {
     expect(rows.find((m) => m.id === x)?.reference_count).toBe(1)
   })
 })
+
+describe('media embedded in public content reads', () => {
+  it('embeds media in a public read with its derived count', async () => {
+    // MUTATION: embed the media row as stored. X's stored column says 0.
+    const x = await insertMedia()
+    const p1 = await create({ photo: x })
+    await create({ photo: x })
+    await db.execute(sql`UPDATE media SET reference_count = 0 WHERE id = ${x}`)
+    const res = await app.request(`/api/${fx.basePath}/${p1.slug}`)
+    expect(res.status).toBe(200)
+    const body = (await res.json()) as { data: { photo: { id: string; reference_count: number } } }
+    expect(body.data.photo.id).toBe(x)
+    expect(body.data.photo.reference_count).toBe(2)
+  })
+})

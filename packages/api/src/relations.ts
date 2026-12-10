@@ -6,6 +6,7 @@ import type { DrizzlePostgresInstance } from '@bobbykim/manguito-cms-db'
 import { NOW } from './db-now.js'
 import type { MediaDelta } from './media-references.js'
 import { paragraphTypeOf } from './relation-input.js'
+import type { MediaReferenceCounter } from './media-usage.js'
 
 // ─── Relation persistence ─────────────────────────────────────────────────────
 //
@@ -516,7 +517,10 @@ export async function resolveRelationField(
   fieldName: string,
   rel: RelationDef,
   cache: Map<string, unknown>,
-  publishedOnly = false
+  publishedOnly = false,
+  // Fills reference_count on resolved media. GraphQL passes none: its Media
+  // type has no reference_count.
+  mediaCounter?: MediaReferenceCounter
 ): Promise<void> {
   if (rows.length === 0) return
 
@@ -611,7 +615,11 @@ export async function resolveRelationField(
     if (uncached.length > 0) {
       const inList = sql.join(uncached.map((id) => sql`${id}`), sql`, `)
       const result = await db.execute(sql`SELECT * FROM "media" WHERE id IN (${inList})`)
-      for (const item of result.rows as Record<string, unknown>[]) {
+      const items = result.rows as Record<string, unknown>[]
+      // The stored column is never returned: counts are derived (media-usage.ts).
+      const counts = mediaCounter ? await mediaCounter.count(items.map((m) => m['id'] as string)) : null
+      for (const item of items) {
+        if (counts) item['reference_count'] = counts.get(item['id'] as string) ?? 0
         cache.set(`media:${item['id']}`, item)
       }
     }
