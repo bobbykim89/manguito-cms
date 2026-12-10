@@ -144,6 +144,13 @@ describe('generateSchemaFile — system tables', () => {
     expect(output).toContain("export const users = s.pgTable('users'")
   })
 
+  it('stamps every system table timestamp in UTC (#128)', () => {
+    // MUTATION: leave .defaultNow() on a system table's timestamps.
+    const output = generateSchemaFile(makeEmptyRegistry())
+    expect(output).not.toContain('defaultNow()')
+    expect(output.match(/s\.timestamp\('(created|updated)_at'\)\.default\(sql`timezone\('utc'::text, now\(\)\)`\)\.notNull\(\)/g)).toHaveLength(8)
+  })
+
   it('users table has role_id FK with onDelete restrict', () => {
     const output = generateSchemaFile(makeEmptyRegistry())
     expect(output).toContain(
@@ -364,7 +371,9 @@ describe('generateSystemFieldColumn', () => {
     )
   })
 
-  it('timestamp with now() default gets .defaultNow()', () => {
+  it('timestamp with now() default stamps the current time in UTC (#128)', () => {
+    // MUTATION: emit .defaultNow(). Postgres then stores now() in the session's
+    // time zone, so a database set to a local zone stamps local wall time.
     const field: SystemField = {
       name: 'created_at',
       db_type: 'timestamp',
@@ -372,7 +381,7 @@ describe('generateSystemFieldColumn', () => {
       nullable: false,
     }
     expect(generateSystemFieldColumn(field)).toBe(
-      "s.timestamp('created_at').defaultNow().notNull()",
+      "s.timestamp('created_at').default(sql`timezone('utc'::text, now())`).notNull()",
     )
   })
 

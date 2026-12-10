@@ -394,3 +394,41 @@ describe('seedSystemTables — dryRun', () => {
     ).rejects.toThrow('SEEDER_ROLE_IN_USE')
   })
 })
+
+// ─── Timestamps from a session outside UTC (#128) ─────────────────────────────
+
+describe('seedSystemTables — timestamps from a database session outside UTC (#128)', () => {
+  // The largest gap, in seconds, between a table's timestamps in `column` and
+  // the current time in UTC.
+  async function utcDrift(table: string, column: string): Promise<number> {
+    const result = await db.execute(
+      sql.raw(`SELECT max(abs(extract(epoch FROM ${column} - (now() AT TIME ZONE 'UTC'))))::float AS d FROM ${table}`),
+    )
+    return Number((result.rows[0] as { d: number }).d)
+  }
+
+  it('stamps seeded and re-seeded rows in UTC', async () => {
+    // MUTATION: keep now() in the generated column defaults (the first seed's
+    // rows land nine hours ahead), or in the seeder's conflict updates (the
+    // second seed's updated_at does).
+    const tokyoUrl = new URL(SEEDER_URL)
+    tokyoUrl.searchParams.set('options', '-c TimeZone=Asia/Tokyo')
+    const tokyoAdapter = createPostgresAdapter({ url: tokyoUrl.toString() })
+    await tokyoAdapter.connect()
+    try {
+      const tokyo = tokyoAdapter.getDb()
+      await seedSystemTables(tokyo, BASE_REGISTRY)
+      for (const table of ['roles', 'base_paths']) {
+        expect(await utcDrift(table, 'created_at')).toBeLessThan(60)
+        expect(await utcDrift(table, 'updated_at')).toBeLessThan(60)
+        await db.execute(sql.raw(`UPDATE ${table} SET updated_at = updated_at - interval '1 day'`))
+      }
+      await seedSystemTables(tokyo, BASE_REGISTRY)
+      for (const table of ['roles', 'base_paths']) {
+        expect(await utcDrift(table, 'updated_at')).toBeLessThan(60)
+      }
+    } finally {
+      await tokyoAdapter.disconnect()
+    }
+  })
+})
