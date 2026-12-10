@@ -119,9 +119,9 @@ export async function persistParagraphField(
   const rowsByTable = new Map<string, Array<Record<string, unknown>>>()
   const added: string[] = []
   collectParagraphRows(itemId, parentType, fieldName, pType, items, registry, rowsByTable, added)
-  const inserts = [...rowsByTable].map(([table, rows]) => insertRowsStatement(table, rows))
+  const inserts = [...rowsByTable].flatMap(([table, rows]) => insertRowsStatements(table, rows))
   const results = await runInOneTransaction(db, [
-    itemLock(`${pType.db.table_name}:${itemId.toLowerCase()}:${fieldName}`),
+    paragraphFieldLock(itemId, fieldName),
     ...deletes,
     ...inserts,
   ])
@@ -142,7 +142,7 @@ export async function deleteParagraphField(
 ): Promise<MediaDelta> {
   const deletes = paragraphDeleteStatements(pType, sql`parent_id = ${itemId}`, fieldName, registry)
   const results = await runInOneTransaction(db, [
-    itemLock(`${pType.db.table_name}:${itemId.toLowerCase()}:${fieldName}`),
+    paragraphFieldLock(itemId, fieldName),
     ...deletes,
   ])
   return { added: [], removed: stringValues(results.slice(1)) }
@@ -218,15 +218,26 @@ function collectParagraphRows(
   }
 }
 
-// One INSERT for rows of one paragraph table. Every row of a table has the same
-// keys, in the same order, since collectParagraphRows builds them from its type.
-function insertRowsStatement(table: string, rows: Array<Record<string, unknown>>): SQL {
-  const cols = sql.join(Object.keys(rows[0]!).map((k) => sql.raw(quoteIdent(k))), sql`, `)
-  const values = sql.join(
-    rows.map((row) => sql`(${sql.join(Object.values(row).map((v) => sql`${v}`), sql`, `)})`),
-    sql`, `
-  )
-  return sql`INSERT INTO ${sql.raw(quoteIdent(table))} (${cols}) VALUES ${values}`
+// Postgres's limit on one statement's bind parameters.
+const MAX_BIND_PARAMS = 65535
+
+// INSERTs for rows of one paragraph table, as few as the bind-parameter limit
+// allows: each row binds at most one parameter per key. Every row of a table
+// has the same keys, in the same order, since collectParagraphRows builds them
+// from its type.
+function insertRowsStatements(table: string, rows: Array<Record<string, unknown>>): SQL[] {
+  const keys = Object.keys(rows[0]!)
+  const cols = sql.join(keys.map((k) => sql.raw(quoteIdent(k))), sql`, `)
+  const perStatement = Math.floor(MAX_BIND_PARAMS / keys.length)
+  const statements: SQL[] = []
+  for (let start = 0; start < rows.length; start += perStatement) {
+    const values = sql.join(
+      rows.slice(start, start + perStatement).map((row) => sql`(${sql.join(Object.values(row).map((v) => sql`${v}`), sql`, `)})`),
+      sql`, `
+    )
+    statements.push(sql`INSERT INTO ${sql.raw(quoteIdent(table))} (${cols}) VALUES ${values}`)
+  }
+  return statements
 }
 
 // Every non-empty string in the rows: the media ids a DELETE ... RETURNING of
@@ -241,6 +252,14 @@ function stringValues(results: Array<Array<Record<string, unknown>>>): string[] 
 // that takes it ends.
 function itemLock(key: string): SQL {
   return sql`SELECT pg_advisory_xact_lock(hashtextextended(${key}, 0))`
+}
+
+// The lock on one paragraph field of one parent. Keyed on the parent and the
+// field, not the paragraph table, so writers that resolve the field to
+// different paragraph types (mid-deploy, after a schema change) still exclude
+// each other. Parent ids are UUIDs, unique across tables.
+function paragraphFieldLock(parentId: string, fieldName: string): SQL {
+  return itemLock(`paragraph:${parentId.toLowerCase()}:${fieldName}`)
 }
 
 // Replaces an item's links for one many-to-many field. A repeated id is stored once, at its first

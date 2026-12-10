@@ -391,6 +391,18 @@ describe('overlapping paragraph writes', () => {
     }
   })
 
+  it('saves more cards than one INSERT\'s 65535 bind parameters allow', async () => {
+    // MUTATION: insert each table's rows in one statement. A card binds 8
+    // values, so 8200 cards need 65600 parameters and Postgres refuses the INSERT.
+    const { body } = await create({})
+    const postId = body.data!.id
+    const items = Array.from({ length: 8200 }, (_, i) => ({ heading: `c${i}`, card_tag: tagA }))
+    await saveCards(db, postId, items)
+    const stored = await storedCards(postId)
+    expect(stored).toHaveLength(8200)
+    expect(stored[8199]!.heading).toBe('c8199')
+  }, 30_000)
+
   it('a save whose insert fails keeps the field\'s old cards', async () => {
     // MUTATION: run the statements outside one transaction. The delete then
     // stands when the insert fails on its foreign key, and the old card is lost.
@@ -425,7 +437,8 @@ describe('overlapping paragraph writes', () => {
     const save = saveCards(db, postId, [{ heading: 'new', card_tag: tagA, card_link: { url: 'orphan-check' } }])
     save.catch(() => {})
     const pool = (db as unknown as { $client: PgPool }).$client
-    await Promise.race([save, waitForAdvisoryLockWait(pool)])
+    // The lock key persistParagraphField and deleteParagraphField share.
+    await Promise.race([save, waitForAdvisoryLockWait(pool, `paragraph:${postId}:cards`)])
     resume()
     await Promise.all([del, save])
     expect(
@@ -435,17 +448,20 @@ describe('overlapping paragraph writes', () => {
   })
 })
 
-// Resolves once a session is waiting for an advisory lock.
-async function waitForAdvisoryLockWait(pool: PgPool): Promise<void> {
+// Resolves once a session is waiting for the advisory lock on `key`. A bigint
+// advisory lock shows in pg_locks as classid (high 32 bits) and objid (low 32).
+async function waitForAdvisoryLockWait(pool: PgPool, key: string): Promise<void> {
   for (let i = 0; i < 250; i++) {
     const res = (await pool.query(
-      `SELECT count(*)::int AS n FROM pg_stat_activity WHERE wait_event_type = 'Lock' AND wait_event = 'advisory'`,
-      []
+      `SELECT count(*)::int AS n FROM pg_locks
+       WHERE locktype = 'advisory' AND NOT granted AND objsubid = 1
+         AND ((classid::bigint << 32) | objid::bigint) = hashtextextended($1, 0)`,
+      [key]
     )) as { rows: Array<{ n: number }> }
     if (res.rows[0]!.n > 0) return
     await new Promise((resolve) => setTimeout(resolve, 20))
   }
-  throw new Error('no session was waiting for an advisory lock')
+  throw new Error(`no session was waiting for the advisory lock on ${key}`)
 }
 
 // Resolves once an INSERT into the table is waiting on a lock, so the test
