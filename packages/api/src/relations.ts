@@ -15,7 +15,7 @@ import { paragraphTypeOf } from './relation-input.js'
 // lost (see media-references.ts), which the caller merges and reconciles once.
 // The repository's resolveRows() drives the read resolvers.
 
-function quoteIdent(name: string): string {
+export function quoteIdent(name: string): string {
   if (!/^[a-z][a-z0-9_-]*$/.test(name)) throw new Error(`Unsafe identifier: ${name}`)
   return `"${name}"`
 }
