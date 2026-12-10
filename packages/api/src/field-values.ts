@@ -4,8 +4,8 @@ import { isPlainObject, paragraphItemsIn, paragraphTypeOf, type RelationInputErr
 // Values in an admin write, checked before any write (#57). Postgres refuses
 // a value of the wrong type, text longer than its column, a number its column
 // cannot hold, or an enum value outside its set, but only once earlier
-// statements of the write have run, after a paragraph field's old rows are
-// already deleted. The schema's declared rules (pattern, min and max, max
+// statements of the write have run: the item's row and any field saved before
+// it have changed. The schema's declared rules (pattern, min and max, max
 // items) are checked here too, for every client, as the admin form does in the
 // browser. Covers top-level fields and paragraph items at every level; a field
 // absent from the body is not checked. Reference and media ids are checked by

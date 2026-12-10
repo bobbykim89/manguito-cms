@@ -23,39 +23,10 @@ function quoteIdent(name: string): string {
 // Paragraph rows live on a child table with their own image/video/file columns
 // (e.g. a "photo card" block embeds an image) — these need the same reference-count
 // bookkeeping as top-level content fields, one level down.
-function paragraphMediaFieldNames(pType: ParsedParagraphType): Set<string> {
-  return new Set(
-    pType.fields
-      .filter((f) => f.field_type === 'image' || f.field_type === 'video' || f.field_type === 'file')
-      .map((f) => f.name)
+function paragraphMediaFields(pType: ParsedParagraphType): ParsedField[] {
+  return pType.fields.filter(
+    (f) => (f.field_type === 'image' || f.field_type === 'video' || f.field_type === 'file') && f.db_column
   )
-}
-
-async function fetchParagraphMediaIds(
-  db: DrizzlePostgresInstance,
-  pType: ParsedParagraphType,
-  itemId: string,
-  fieldName: string
-): Promise<string[]> {
-  const mediaColumns = pType.fields
-    .filter((f) => f.field_type === 'image' || f.field_type === 'video' || f.field_type === 'file')
-    .map((f) => f.db_column!.column_name)
-  if (mediaColumns.length === 0) return []
-
-  const tbl = sql.raw(quoteIdent(pType.db.table_name))
-  const cols = sql.join(mediaColumns.map((c) => sql.raw(quoteIdent(c))), sql`, `)
-  const result = await db.execute(
-    sql`SELECT ${cols} FROM ${tbl} WHERE parent_id = ${itemId} AND parent_field = ${fieldName}`
-  )
-
-  const ids: string[] = []
-  for (const row of result.rows as Record<string, unknown>[]) {
-    for (const col of mediaColumns) {
-      const v = row[col]
-      if (typeof v === 'string' && v !== '') ids.push(v)
-    }
-  }
-  return ids
 }
 
 // A paragraph type's own paragraph fields — the one level of nesting ADR
@@ -128,6 +99,13 @@ export async function ownParagraphRowIds(
 // paragraph field has no column on its parent's table, so without this its items
 // were silently dropped on write. Nested rows hang off the *paragraph* row's id,
 // and are torn down with it so the delete+reinsert cannot orphan them.
+//
+// Every statement is built up front (row ids are generated here) and runs in
+// one transaction under the field's lock, like persistJunctionField (#90). A
+// second save of the same field waits for the first to commit, then replaces
+// its rows, so the item never keeps rows from both (#131). The removed media
+// are the ones the deletes returned, not a read made before the lock, so two
+// overlapping writes cannot both release the same media.
 export async function persistParagraphField(
   db: DrizzlePostgresInstance,
   itemId: string,
@@ -137,33 +115,85 @@ export async function persistParagraphField(
   items: unknown[],
   registry?: SchemaRegistry
 ): Promise<MediaDelta> {
-  const removed = await fetchParagraphMediaIds(db, pType, itemId, fieldName)
-  const nested = nestedParagraphFields(pType, registry)
-
-  // Tear down nested rows before their parents disappear, collecting the media
-  // they referenced so reference counts stay correct.
-  if (nested.length > 0) {
-    const staleIds = await fetchParagraphRowIds(db, pType, itemId, fieldName)
-    for (const rowId of staleIds) {
-      for (const n of nested) {
-        const d = await deleteParagraphField(db, rowId, n.fieldName, n.nType, registry)
-        removed.push(...d.removed)
-      }
-    }
-  }
-
-  const tbl = sql.raw(quoteIdent(pType.db.table_name))
-  await db.execute(sql`DELETE FROM ${tbl} WHERE parent_id = ${itemId} AND parent_field = ${fieldName}`)
-
-  const mediaFieldNames = paragraphMediaFieldNames(pType)
+  const deletes = paragraphDeleteStatements(pType, sql`parent_id = ${itemId}`, fieldName, registry)
+  const rowsByTable = new Map<string, Array<Record<string, unknown>>>()
   const added: string[] = []
+  collectParagraphRows(itemId, parentType, fieldName, pType, items, registry, rowsByTable, added)
+  const inserts = [...rowsByTable].flatMap(([table, rows]) => insertRowsStatements(table, rows))
+  const results = await runInOneTransaction(db, [
+    paragraphFieldLock(itemId, fieldName),
+    ...deletes,
+    ...inserts,
+  ])
+  return { added, removed: stringValues(results.slice(1, 1 + deletes.length)) }
+}
 
+// Deletes all paragraph rows for one field of one parent (used when the parent is
+// being deleted — paragraph rows have no FK/cascade back to their parent, so they'd
+// leak otherwise). Returns the media those rows referenced, all removed. Takes
+// the same lock as persistParagraphField, so a save running at the same time
+// finishes first or waits, and the media each reports are the media it changed.
+export async function deleteParagraphField(
+  db: DrizzlePostgresInstance,
+  itemId: string,
+  fieldName: string,
+  pType: ParsedParagraphType,
+  registry?: SchemaRegistry
+): Promise<MediaDelta> {
+  const deletes = paragraphDeleteStatements(pType, sql`parent_id = ${itemId}`, fieldName, registry)
+  const results = await runInOneTransaction(db, [
+    paragraphFieldLock(itemId, fieldName),
+    ...deletes,
+  ])
+  return { added: [], removed: stringValues(results.slice(1)) }
+}
+
+// DELETEs for one paragraph field's rows under the parents `parentFilter`
+// selects: nested rows first, while their parent rows still exist to find them
+// by. Each returns the media columns of the rows it removed.
+function paragraphDeleteStatements(
+  pType: ParsedParagraphType,
+  parentFilter: SQL,
+  fieldName: string,
+  registry?: SchemaRegistry
+): SQL[] {
+  const tbl = sql.raw(quoteIdent(pType.db.table_name))
+  const own = sql`${parentFilter} AND parent_field = ${fieldName}`
+  const statements: SQL[] = []
+  for (const n of nestedParagraphFields(pType, registry)) {
+    statements.push(
+      ...paragraphDeleteStatements(n.nType, sql`parent_id IN (SELECT id FROM ${tbl} WHERE ${own})`, n.fieldName, registry)
+    )
+  }
+  const mediaColumns = paragraphMediaFields(pType).map((f) => sql.raw(quoteIdent(f.db_column!.column_name)))
+  statements.push(
+    mediaColumns.length > 0
+      ? sql`DELETE FROM ${tbl} WHERE ${own} RETURNING ${sql.join(mediaColumns, sql`, `)}`
+      : sql`DELETE FROM ${tbl} WHERE ${own}`
+  )
+  return statements
+}
+
+// The rows one paragraph field's items store, nested items included, grouped by
+// table, with the media ids they hold appended to `added`.
+function collectParagraphRows(
+  parentId: string,
+  parentType: string,
+  fieldName: string,
+  pType: ParsedParagraphType,
+  items: unknown[],
+  registry: SchemaRegistry | undefined,
+  rowsByTable: Map<string, Array<Record<string, unknown>>>,
+  added: string[]
+): void {
+  const nested = nestedParagraphFields(pType, registry)
+  const mediaFields = paragraphMediaFields(pType)
   for (let i = 0; i < items.length; i++) {
     const pItem = items[i] as Record<string, unknown>
     const rowId = crypto.randomUUID()
     const data: Record<string, unknown> = {
       id: rowId,
-      parent_id: itemId,
+      parent_id: parentId,
       parent_type: parentType,
       parent_field: fieldName,
       order: i,
@@ -174,62 +204,62 @@ export async function persistParagraphField(
       if (!pf.db_column || pf.db_column.junction) continue
       data[pf.db_column.column_name] = pItem[pf.name] ?? null
     }
-    const cols = sql.join(Object.keys(data).map((k) => sql.raw(quoteIdent(k))), sql`, `)
-    const vals = sql.join(Object.values(data).map((v) => sql`${v}`), sql`, `)
-    await db.execute(sql`INSERT INTO ${tbl} (${cols}) VALUES (${vals})`)
+    const rows = rowsByTable.get(pType.db.table_name) ?? []
+    rows.push(data)
+    rowsByTable.set(pType.db.table_name, rows)
 
-    for (const name of mediaFieldNames) {
-      const val = pItem[name]
+    for (const f of mediaFields) {
+      const val = pItem[f.name]
       if (typeof val === 'string' && val !== '') added.push(val)
     }
-
-    // Persist this row's nested paragraph items against the row just inserted.
     for (const n of nested) {
-      const nestedItems = paragraphItems(n.field, pItem[n.fieldName])
-      const d = await persistParagraphField(
-        db,
-        rowId,
-        pType.db.table_name,
-        n.fieldName,
-        n.nType,
-        nestedItems,
-        registry
-      )
-      added.push(...d.added)
-      removed.push(...d.removed)
+      collectParagraphRows(rowId, pType.db.table_name, n.fieldName, n.nType, paragraphItems(n.field, pItem[n.fieldName]), registry, rowsByTable, added)
     }
   }
-
-  return { added, removed }
 }
 
-// Deletes all paragraph rows for one field of one parent (used when the parent is
-// being deleted — paragraph rows have no FK/cascade back to their parent, so they'd
-// leak otherwise). Returns the media those rows referenced, all removed.
-export async function deleteParagraphField(
-  db: DrizzlePostgresInstance,
-  itemId: string,
-  fieldName: string,
-  pType: ParsedParagraphType,
-  registry?: SchemaRegistry
-): Promise<MediaDelta> {
-  const removed = await fetchParagraphMediaIds(db, pType, itemId, fieldName)
+// Postgres's limit on one statement's bind parameters.
+const MAX_BIND_PARAMS = 65535
 
-  // Cascade to nested paragraph rows, which hang off these rows' ids.
-  const nested = nestedParagraphFields(pType, registry)
-  if (nested.length > 0) {
-    const rowIds = await fetchParagraphRowIds(db, pType, itemId, fieldName)
-    for (const rowId of rowIds) {
-      for (const n of nested) {
-        const d = await deleteParagraphField(db, rowId, n.fieldName, n.nType, registry)
-        removed.push(...d.removed)
-      }
-    }
+// INSERTs for rows of one paragraph table, as few as the bind-parameter limit
+// allows: each row binds at most one parameter per key. Every row of a table
+// has the same keys, in the same order, since collectParagraphRows builds them
+// from its type.
+function insertRowsStatements(table: string, rows: Array<Record<string, unknown>>): SQL[] {
+  const keys = Object.keys(rows[0]!)
+  const cols = sql.join(keys.map((k) => sql.raw(quoteIdent(k))), sql`, `)
+  const perStatement = Math.floor(MAX_BIND_PARAMS / keys.length)
+  const statements: SQL[] = []
+  for (let start = 0; start < rows.length; start += perStatement) {
+    const values = sql.join(
+      rows.slice(start, start + perStatement).map((row) => sql`(${sql.join(Object.values(row).map((v) => sql`${v}`), sql`, `)})`),
+      sql`, `
+    )
+    statements.push(sql`INSERT INTO ${sql.raw(quoteIdent(table))} (${cols}) VALUES ${values}`)
   }
+  return statements
+}
 
-  const tbl = sql.raw(quoteIdent(pType.db.table_name))
-  await db.execute(sql`DELETE FROM ${tbl} WHERE parent_id = ${itemId} AND parent_field = ${fieldName}`)
-  return { added: [], removed }
+// Every non-empty string in the rows: the media ids a DELETE ... RETURNING of
+// media columns gave back.
+function stringValues(results: Array<Array<Record<string, unknown>>>): string[] {
+  return results.flatMap((rows) =>
+    rows.flatMap((row) => Object.values(row).filter((v): v is string => typeof v === 'string' && v !== ''))
+  )
+}
+
+// A transaction-scoped advisory lock on one key: held until the transaction
+// that takes it ends.
+function itemLock(key: string): SQL {
+  return sql`SELECT pg_advisory_xact_lock(hashtextextended(${key}, 0))`
+}
+
+// The lock on one paragraph field of one parent. Keyed on the parent and the
+// field, not the paragraph table, so writers that resolve the field to
+// different paragraph types (mid-deploy, after a schema change) still exclude
+// each other. Parent ids are UUIDs, unique across tables.
+function paragraphFieldLock(parentId: string, fieldName: string): SQL {
+  return itemLock(`paragraph:${parentId.toLowerCase()}:${fieldName}`)
 }
 
 // Replaces an item's links for one many-to-many field. A repeated id is stored once, at its first
@@ -265,7 +295,7 @@ export async function persistJunctionField(
     return true
   })
   const statements: SQL[] = [
-    sql`SELECT pg_advisory_xact_lock(hashtextextended(${`${junction.table_name}:${itemId.toLowerCase()}`}, 0))`,
+    itemLock(`${junction.table_name}:${itemId.toLowerCase()}`),
     sql`DELETE FROM ${tbl} WHERE ${left} = ${itemId}`,
   ]
   if (ids.length > 0) {
@@ -284,19 +314,25 @@ export async function persistJunctionField(
   await runInOneTransaction(db, statements)
 }
 
-// Runs statements in order in one READ COMMITTED transaction: a batch on Neon
-// HTTP (the one driver with batch()), an interactive transaction on
-// node-postgres. The node-postgres path needs a Pool, as Drizzle's transaction()
-// does: on a single Client, concurrent calls would share one session.
-async function runInOneTransaction(db: DrizzlePostgresInstance, statements: SQL[]): Promise<void> {
+// Runs statements in order in one READ COMMITTED transaction and returns each
+// statement's rows: a batch on Neon HTTP (the one driver with batch()), an
+// interactive transaction on node-postgres. The node-postgres path needs a
+// Pool, as Drizzle's transaction() does: on a single Client, concurrent calls
+// would share one session.
+async function runInOneTransaction(
+  db: DrizzlePostgresInstance,
+  statements: SQL[]
+): Promise<Array<Array<Record<string, unknown>>>> {
   if ('batch' in db) {
     const [first, ...rest] = [sql`SET TRANSACTION ISOLATION LEVEL READ COMMITTED`, ...statements].map((s) => db.execute(s))
-    await db.batch([first!, ...rest])
-    return
+    const results = (await db.batch([first!, ...rest])) as unknown as Array<{ rows: Array<Record<string, unknown>> }>
+    return results.slice(1).map((r) => r.rows)
   }
-  await db.transaction(
+  return db.transaction(
     async (tx) => {
-      for (const s of statements) await tx.execute(s)
+      const out: Array<Array<Record<string, unknown>>> = []
+      for (const s of statements) out.push((await tx.execute(s)).rows as Array<Record<string, unknown>>)
+      return out
     },
     { isolationLevel: 'read committed' }
   )
