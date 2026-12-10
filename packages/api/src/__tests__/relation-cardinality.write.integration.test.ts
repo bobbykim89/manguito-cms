@@ -339,6 +339,8 @@ describe('overlapping paragraph writes', () => {
   })
 
   afterAll(async () => {
+    // Media foreign keys are RESTRICT (#140): the cards holding it go first.
+    await db.execute(sql`DELETE FROM ${sql.raw(`"${fx.tables.card}"`)} WHERE card_image IN (${media.old}, ${media.a}, ${media.b})`)
     await db.execute(sql`DELETE FROM media WHERE id IN (${media.old}, ${media.a}, ${media.b})`)
   })
 
@@ -814,6 +816,8 @@ describe('a save that fails after its paragraphs committed', () => {
   afterAll(async () => {
     await db.execute(sql.raw(`DROP TRIGGER IF EXISTS ${failFn} ON "${fx.tables.tags}"`))
     await db.execute(sql.raw(`DROP FUNCTION IF EXISTS ${failFn}()`))
+    // Media foreign keys are RESTRICT (#140): the cards holding it go first.
+    await db.execute(sql`DELETE FROM ${sql.raw(`"${fx.tables.card}"`)} WHERE card_image = ANY(${sql.param(created)}::uuid[])`)
     await db.execute(sql`DELETE FROM media WHERE id = ANY(${sql.param(created)}::uuid[])`)
   })
 
