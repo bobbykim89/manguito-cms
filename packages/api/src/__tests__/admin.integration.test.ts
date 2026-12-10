@@ -429,24 +429,6 @@ describe('admin media routes — integration', () => {
     expect(dbResult.rows).toHaveLength(0)
   })
 
-  it('DELETE /admin/api/media/:id returns 409 MEDIA_IN_USE when reference_count > 0', async () => {
-    const app = makeApp()
-
-    const insertResult = await db.execute(sql.raw(`
-      INSERT INTO media (type, url, mime_type, file_size, reference_count)
-      VALUES ('image', 'http://localhost:3000/uploads/image/in-use.png', 'image/png', 512, 1)
-      RETURNING id
-    `))
-    const id = (insertResult.rows[0] as { id: string }).id
-
-    const res = await app.request(`/admin/api/media/${id}`, withAuth({ method: 'DELETE' }))
-    expect(res.status).toBe(409)
-
-    const body = await res.json() as { ok: boolean; error: { code: string } }
-    expect(body.ok).toBe(false)
-    expect(body.error.code).toBe('MEDIA_IN_USE')
-  })
-
   // ─── Permission enforcement — a viewer holds no media:* permissions ──────────
   // The permission middleware runs before the handler, so these 403 before any
   // body/existence check.

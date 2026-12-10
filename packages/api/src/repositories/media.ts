@@ -2,7 +2,9 @@ import crypto from 'node:crypto'
 import { sql } from 'drizzle-orm'
 import type { DrizzlePostgresInstance } from '@bobbykim/manguito-cms-db'
 import { NOW } from '../db-now.js'
+import { createMediaReferenceCounter } from '../media-usage.js'
 import type {
+  SchemaRegistry,
   MediaRepository,
   MediaItem,
   CreateMediaInput,
@@ -10,8 +12,16 @@ import type {
   PaginatedResult,
 } from '@bobbykim/manguito-cms-core'
 
-export function createMediaRepository(db: DrizzlePostgresInstance): MediaRepository {
+// reference_count is derived from the media columns on every read
+// (media-usage.ts, docs/adr/api/0014); the stored column is never returned.
+export function createMediaRepository(db: DrizzlePostgresInstance, registry: SchemaRegistry): MediaRepository {
   const TABLE = sql.raw('"media"')
+  const counter = createMediaReferenceCounter(db, registry)
+
+  async function withCounts(rows: MediaItem[]): Promise<MediaItem[]> {
+    const counts = await counter.count(rows.map((r) => r.id))
+    return rows.map((r) => ({ ...r, reference_count: counts.get(r.id) ?? 0 }))
+  }
 
   return {
     async findMany(opts: MediaFindManyOptions = {}): Promise<PaginatedResult<MediaItem>> {
@@ -20,7 +30,7 @@ export function createMediaRepository(db: DrizzlePostgresInstance): MediaReposit
 
       const conds = []
       if (type) conds.push(sql`type = ${type}`)
-      if (orphaned) conds.push(sql`reference_count = 0`)
+      if (orphaned) conds.push(sql`NOT ${counter.isReferenced(sql.raw('"media".id'))}`)
 
       const where =
         conds.length > 0 ? sql` WHERE ${sql.join(conds, sql` AND `)}` : sql``
@@ -37,7 +47,7 @@ export function createMediaRepository(db: DrizzlePostgresInstance): MediaReposit
       const total_pages = Math.ceil(total / per_page)
       return {
         ok: true,
-        data: dataResult.rows as MediaItem[],
+        data: await withCounts(dataResult.rows as MediaItem[]),
         meta: {
           total,
           page,
@@ -54,14 +64,13 @@ export function createMediaRepository(db: DrizzlePostgresInstance): MediaReposit
         sql`SELECT * FROM ${TABLE} WHERE id = ${id} LIMIT 1`
       )
       if (result.rows.length === 0) return null
-      return result.rows[0] as MediaItem
+      return (await withCounts([result.rows[0] as MediaItem]))[0]!
     },
 
     async create(data: CreateMediaInput): Promise<MediaItem> {
       const record: Record<string, unknown> = {
         ...data,
         id: crypto.randomUUID(),
-        reference_count: 0,
         created_at: NOW,
         updated_at: NOW,
       }
@@ -91,7 +100,7 @@ export function createMediaRepository(db: DrizzlePostgresInstance): MediaReposit
         sql`UPDATE ${TABLE} SET ${setClauses} WHERE id = ${id} RETURNING *`
       )
       if (result.rows.length === 0) return null
-      return result.rows[0] as MediaItem
+      return (await withCounts([result.rows[0] as MediaItem]))[0]!
     },
 
     async delete(id: string): Promise<void> {

@@ -243,7 +243,7 @@ export function createCmsApp(options: CreateCmsAppOptions): ManguitoCmsAPIAdapte
     ])
   )
   const repos = { ...contentRepos, ...taxonomyRepos }
-  const mediaRepo = createMediaRepository(db)
+  const mediaRepo = createMediaRepository(db, registry)
 
   // ── Public repo factory ──────────────────────────────────────────────────────
   //

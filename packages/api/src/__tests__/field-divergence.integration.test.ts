@@ -255,7 +255,7 @@ function makeFieldKeyMaps() {
 
 function makeAdminApp() {
   const repo = createDrizzleContentRepository(db, TABLE)
-  const mediaRepo = createMediaRepository(db)
+  const mediaRepo = createMediaRepository(db, REGISTRY)
   const projectors = buildProjectors(REGISTRY, makeFieldKeyMaps())
 
   const app = new Hono()
