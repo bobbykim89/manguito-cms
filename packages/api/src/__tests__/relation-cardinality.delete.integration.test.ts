@@ -508,3 +508,68 @@ describe('media counts when the paragraphs go first', () => {
     expect(await mediaCount(blockOnly)).toBe(0)
   })
 })
+
+// #134: a write whose paragraph field fails after the node's row is written.
+// The row stays, so the media it added are counted. Removals are not applied:
+// the failed field rolled back, and its old rows may still hold them.
+describe('a taxonomy write whose paragraphs fail after its row is written', () => {
+  const failFn = 'rcdel_fail_insert'
+  const nodeUrl = (id = '') => `/admin/api/taxonomy/${OWN.node}${id ? `/${id}` : ''}`
+
+  beforeAll(async () => {
+    await db.execute(sql.raw(`CREATE OR REPLACE FUNCTION ${failFn}() RETURNS trigger AS $$ BEGIN RAISE EXCEPTION 'forced failure'; END $$ LANGUAGE plpgsql`))
+  })
+
+  afterAll(async () => {
+    await db.execute(sql.raw(`DROP TRIGGER IF EXISTS ${failFn} ON "${ownTables.block}"`))
+    await db.execute(sql.raw(`DROP FUNCTION IF EXISTS ${failFn}()`))
+  })
+
+  // Sends one request while every insert into the blocks table fails.
+  async function withBlocksFailing(method: 'POST' | 'PATCH', url: string, body: Record<string, unknown>): Promise<number> {
+    await db.execute(sql.raw(`CREATE TRIGGER ${failFn} BEFORE INSERT ON "${ownTables.block}" FOR EACH ROW EXECUTE FUNCTION ${failFn}()`))
+    try {
+      return (await authenticatedRequest(ownApp, 'admin', method, url, { body })).status
+    } finally {
+      await db.execute(sql.raw(`DROP TRIGGER IF EXISTS ${failFn} ON "${ownTables.block}"`))
+    }
+  }
+
+  const insertNode = async (photo: string | null): Promise<string> =>
+    ((await db.execute(
+      sql`INSERT INTO ${sql.raw(`"${ownTables.node}"`)} (name, photo, published) VALUES ('partial', ${photo}, true) RETURNING id`
+    )).rows[0] as { id: string }).id
+  const insertBlock = (node: string, image: string): Promise<string> =>
+    insertParagraph(db, ownTables.block, {
+      parentId: node, parentType: ownTables.node, parentField: 'blocks', order: 0, values: { back: node, image },
+    })
+  const blockImages = async (node: string) =>
+    (await db.execute(sql.raw(`SELECT image FROM "${ownTables.block}" WHERE parent_id = '${node}'`))).rows.map((r) => (r as { image: string }).image)
+
+  it('a create counts the top-level media of the row it stored', async () => {
+    // MUTATION: apply the media changes only after every field saved. The node
+    // is stored holding the photo, but the photo's count stays 0.
+    const photo = await insertMedia(0)
+    const target = await insertNode(null)
+    const status = await withBlocksFailing('POST', nodeUrl(), { name: 'partial-create', photo, blocks: [{ back: target }] })
+    expect(status).toBe(500)
+    expect(await countRows(db, ownTables.node, `name = 'partial-create' AND photo = '${photo}'`)).toBe(1)
+    expect(await mediaCount(photo)).toBe(1)
+  })
+
+  it('an update counts the photo it stored, and keeps counting one the failed field\'s block still holds', async () => {
+    // MUTATION: apply nothing on failure (newPhoto stays 0 while the node shows
+    // it), or apply the removals too (shared drops to 0 while the block that
+    // rolled back still shows it).
+    const shared = await insertMedia(1)
+    const newPhoto = await insertMedia(0)
+    const node = await insertNode(shared)
+    await insertBlock(node, shared)
+    const status = await withBlocksFailing('PATCH', nodeUrl(node), { photo: newPhoto, blocks: [{ back: node }] })
+    expect(status).toBe(500)
+    expect(await countRows(db, ownTables.node, `id = '${node}' AND photo = '${newPhoto}'`)).toBe(1)
+    expect(await blockImages(node)).toEqual([shared])
+    expect(await mediaCount(newPhoto)).toBe(1)
+    expect(await mediaCount(shared)).toBe(1)
+  })
+})

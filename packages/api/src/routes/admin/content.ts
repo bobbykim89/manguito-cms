@@ -143,30 +143,64 @@ async function valuesForPublishCheck(
 // Saves one write's paragraph fields and many-to-many links: every content and
 // taxonomy create and update goes through here, so the four routes cannot
 // drift apart. A field absent from the body is skipped: an update leaves it
-// untouched, and on a create there is nothing stored for it yet. Returns the
-// media changes of the paragraph rows, for the caller to reconcile.
+// untouched, and on a create there is nothing stored for it yet.
+//
+// Then reconciles media reference counts for everything the write committed:
+// `topLevel`, the change from the item row the caller already wrote, and each
+// paragraph field saved. The changes are merged and applied once, so a media
+// id moved between fields cancels out (counts are per item, media-references.ts).
+//
+// Each field commits on its own, so when a later field fails, the item row and
+// the earlier fields stay stored. Their additions are applied before the error
+// propagates, so media an item now shows are counted. Their removals are not:
+// the failed field's old rows, and the fields after it that never ran, may
+// still hold a removed id, and reading them would race other saves. So on a
+// failed save this path only raises counts: what it skips can leave a count
+// too high, but it never lowers one (the same trade-off as deleteItemCascade).
 async function persistRelationFields(
-  db: DrizzlePostgresInstance,
+  db: DrizzlePostgresInstance | undefined,
   registry: SchemaRegistry,
+  mediaRepo: MediaRepository,
   fields: ParsedField[],
   body: Record<string, unknown>,
   itemId: string,
-  ownerTable: string
-): Promise<MediaDelta[]> {
-  const deltas: MediaDelta[] = []
-  for (const f of fields) {
-    if (!Object.hasOwn(body, f.name)) continue
-    if (f.db_column === null) {
-      const pType = paragraphTypeOf(f, registry)
-      if (!pType) continue
-      deltas.push(await persistParagraphField(db, itemId, ownerTable, f.name, pType, paragraphItems(f, body[f.name]), registry))
-    } else if (f.db_column.junction) {
-      const value = body[f.name]
-      const relatedIds = Array.isArray(value) ? value.filter((v): v is string => typeof v === 'string') : []
-      await persistJunctionField(db, itemId, f.db_column.junction, relatedIds)
+  ownerTable: string,
+  topLevel: MediaDelta
+): Promise<void> {
+  const committed: MediaDelta[] = [topLevel]
+  try {
+    if (db) {
+      for (const f of fields) {
+        if (!Object.hasOwn(body, f.name)) continue
+        if (f.db_column === null) {
+          const pType = paragraphTypeOf(f, registry)
+          if (!pType) continue
+          committed.push(await persistParagraphField(db, itemId, ownerTable, f.name, pType, paragraphItems(f, body[f.name]), registry))
+        } else if (f.db_column.junction) {
+          const value = body[f.name]
+          const relatedIds = Array.isArray(value) ? value.filter((v): v is string => typeof v === 'string') : []
+          await persistJunctionField(db, itemId, f.db_column.junction, relatedIds)
+        }
+      }
     }
+  } catch (err) {
+    try {
+      await applyMediaReferenceDelta(additionsOnly(mergeMediaDeltas(...committed)), mediaRepo)
+    } catch (countErr) {
+      // The save's own error is the one to report. Log this one: the stored
+      // media it would have counted now read as unused.
+      console.error('[content] media count update after a failed save:', countErr)
+    }
+    throw err
   }
-  return deltas
+  await applyMediaReferenceDelta(mergeMediaDeltas(...committed), mediaRepo)
+}
+
+// The ids a delta adds that it does not also remove. An id on both sides moved
+// between slots and was held all along, so it is not new to the item.
+function additionsOnly(delta: MediaDelta): MediaDelta {
+  const removed = new Set(delta.removed)
+  return { added: delta.added.filter((id) => !removed.has(id)), removed: [] }
 }
 
 // Removes every paragraph row an item owns, nested rows included, and returns
@@ -680,14 +714,10 @@ export function registerAdminContentRoutes(
         const item = await repo.create(columnData as Parameters<typeof repo.create>[0])
         const itemId = (item as Record<string, unknown>)['id'] as string
 
-        // Reconcile media reference counts across top-level fields and paragraphs.
-        const mediaDeltas: MediaDelta[] = [topLevelMediaDelta(mediaFields, null, storageBody)]
-
-        if (db) {
-          mediaDeltas.push(...(await persistRelationFields(db, registry, contentType.fields, body, itemId, contentType.db.table_name)))
-        }
-
-        await applyMediaReferenceDelta(mergeMediaDeltas(...mediaDeltas), mediaRepo)
+        await persistRelationFields(
+          db, registry, mediaRepo, contentType.fields, body, itemId, contentType.db.table_name,
+          topLevelMediaDelta(mediaFields, null, storageBody)
+        )
 
         // Outbound boundary: rows are storage-keyed; responses speak labels.
         const data = projectRow(item as Record<string, unknown>, typeName, projectors)
@@ -819,16 +849,10 @@ export function registerAdminContentRoutes(
           )
         }
 
-        // Reconcile media reference counts across top-level fields and paragraphs.
-        const mediaDeltas: MediaDelta[] = [
-          topLevelMediaDelta(mediaFields, existing as Record<string, unknown>, storageBody),
-        ]
-
-        if (db) {
-          mediaDeltas.push(...(await persistRelationFields(db, registry, contentType.fields, body, id, contentType.db.table_name)))
-        }
-
-        await applyMediaReferenceDelta(mergeMediaDeltas(...mediaDeltas), mediaRepo)
+        await persistRelationFields(
+          db, registry, mediaRepo, contentType.fields, body, id, contentType.db.table_name,
+          topLevelMediaDelta(mediaFields, existing as Record<string, unknown>, storageBody)
+        )
 
         // Outbound boundary: rows are storage-keyed; responses speak labels.
         const data = projectRow(updated as Record<string, unknown>, typeName, projectors)
@@ -1049,14 +1073,10 @@ export function registerAdminContentRoutes(
         const item = await repo.create(taxColumnData as Parameters<typeof repo.create>[0])
         const taxItemId = (item as Record<string, unknown>)['id'] as string
 
-        // Reconcile media reference counts across top-level fields and paragraphs.
-        const mediaDeltas: MediaDelta[] = [topLevelMediaDelta(mediaFields, null, storageBody)]
-
-        if (db) {
-          mediaDeltas.push(...(await persistRelationFields(db, registry, taxonomyType.fields, body, taxItemId, taxonomyType.db.table_name)))
-        }
-
-        await applyMediaReferenceDelta(mergeMediaDeltas(...mediaDeltas), mediaRepo)
+        await persistRelationFields(
+          db, registry, mediaRepo, taxonomyType.fields, body, taxItemId, taxonomyType.db.table_name,
+          topLevelMediaDelta(mediaFields, null, storageBody)
+        )
 
         // Outbound boundary: rows are storage-keyed; responses speak labels.
         const data = projectRow(item as Record<string, unknown>, typeName, projectors)
@@ -1133,16 +1153,10 @@ export function registerAdminContentRoutes(
           )
         }
 
-        // Reconcile media reference counts across top-level fields and paragraphs.
-        const mediaDeltas: MediaDelta[] = [
-          topLevelMediaDelta(mediaFields, existing as Record<string, unknown>, storageBody),
-        ]
-
-        if (db) {
-          mediaDeltas.push(...(await persistRelationFields(db, registry, taxonomyType.fields, body, id, taxonomyType.db.table_name)))
-        }
-
-        await applyMediaReferenceDelta(mergeMediaDeltas(...mediaDeltas), mediaRepo)
+        await persistRelationFields(
+          db, registry, mediaRepo, taxonomyType.fields, body, id, taxonomyType.db.table_name,
+          topLevelMediaDelta(mediaFields, existing as Record<string, unknown>, storageBody)
+        )
 
         // Outbound boundary: rows are storage-keyed; responses speak labels.
         const data = projectRow(updated as Record<string, unknown>, typeName, projectors)

@@ -1,4 +1,4 @@
-import { describe, it, expect, beforeAll, afterAll } from 'vitest'
+import { describe, it, expect, beforeAll, afterAll, beforeEach } from 'vitest'
 import { sql } from 'drizzle-orm'
 import { getTestDb, authenticatedRequest, seedRoleUsers, testRoleUsers } from '@bobbykim/manguito-cms-test-utils'
 import { signToken } from '../auth/jwt'
@@ -794,5 +794,106 @@ describe('references and required fields checked before writing', () => {
     const { status, body } = await create({ cards: [{ card_tag: tagA, card_image: 'abc' }] })
     expect(status).toBe(422)
     expect(body.error!.details!.map((d) => d.field)).toEqual(['cards[0].card_image'])
+  })
+})
+
+// #134: a save whose later field fails after earlier fields committed. Each
+// field is its own transaction, so the earlier fields' rows stay, and the media
+// they added must be counted, or an image shows while its count says unused.
+describe('a save that fails after its paragraphs committed', () => {
+  const media = { old: '', next: '' }
+  const failFn = 'rcwrite_fail_insert'
+
+  beforeAll(async () => {
+    for (const k of ['old', 'next'] as const) {
+      const r = await db.execute(
+        sql`INSERT INTO media (type, url, mime_type, file_size) VALUES ('image', ${`https://x/rcwrite-partial-${k}.png`}, 'image/png', 1) RETURNING id`
+      )
+      media[k] = (r.rows[0] as { id: string }).id
+    }
+    await db.execute(sql.raw(`CREATE OR REPLACE FUNCTION ${failFn}() RETURNS trigger AS $$ BEGIN RAISE EXCEPTION 'forced failure'; END $$ LANGUAGE plpgsql`))
+  })
+
+  afterAll(async () => {
+    await db.execute(sql.raw(`DROP TRIGGER IF EXISTS ${failFn} ON "${fx.tables.tags}"`))
+    await db.execute(sql.raw(`DROP FUNCTION IF EXISTS ${failFn}()`))
+    await db.execute(sql`DELETE FROM media WHERE id IN (${media.old}, ${media.next})`)
+  })
+
+  beforeEach(async () => {
+    await db.execute(sql`UPDATE media SET reference_count = 0 WHERE id IN (${media.old}, ${media.next})`)
+  })
+
+  const refCount = async (id: string) =>
+    ((await db.execute(sql`SELECT reference_count FROM media WHERE id = ${id}`)).rows[0] as { reference_count: number }).reference_count
+
+  // `tags` is saved after `cards`; its link insert fails while this runs.
+  async function withTagLinksFailing<T>(run: () => Promise<T>): Promise<T> {
+    await db.execute(sql.raw(`CREATE TRIGGER ${failFn} BEFORE INSERT ON "${fx.tables.tags}" FOR EACH ROW EXECUTE FUNCTION ${failFn}()`))
+    try {
+      return await run()
+    } finally {
+      await db.execute(sql.raw(`DROP TRIGGER IF EXISTS ${failFn} ON "${fx.tables.tags}"`))
+    }
+  }
+
+  const cardImages = async (postId: string) =>
+    (await db.execute(sql.raw(`SELECT card_image FROM "${fx.tables.card}" WHERE parent_id = '${postId}' AND parent_field = 'cards'`))).rows.map(
+      (r) => (r as { card_image: string | null }).card_image
+    )
+
+  it('a create counts the media of the cards it stored', async () => {
+    // MUTATION: apply the media changes only after every field saved. The card
+    // and its image are stored, but the image's count stays 0.
+    const slug = `partial-create-${++slugN}`
+    const res = await withTagLinksFailing(() =>
+      authenticatedRequest(app, 'admin', 'POST', POSTS(), {
+        body: { slug, title: 'T', owner: tagA, cards: [{ heading: 'c', card_tag: tagA, card_image: media.next }], tags: [tagA] },
+      })
+    )
+    expect(res.status).toBe(500)
+    const post = (await db.execute(sql.raw(`SELECT id FROM "${fx.tables.post}" WHERE slug = '${slug}'`))).rows[0] as { id: string }
+    expect(await cardImages(post.id)).toEqual([media.next])
+    expect(await refCount(media.next)).toBe(1)
+  })
+
+  it('an update counts the cards it stored, and does not release the ones it replaced', async () => {
+    // MUTATION: apply the media changes only after every field saved (next
+    // stays 0 while a card shows it), or apply the removals on failure too.
+    const { body } = await create({ cards: [{ heading: 'old', card_tag: tagA, card_image: media.old }] })
+    const postId = body.data!.id
+    expect(await refCount(media.old)).toBe(1)
+    const res = await withTagLinksFailing(() =>
+      authenticatedRequest(app, 'admin', 'PATCH', `${POSTS()}/${postId}`, {
+        body: { cards: [{ heading: 'new', card_tag: tagA, card_image: media.next }], tags: [tagA] },
+      })
+    )
+    expect(res.status).toBe(500)
+    expect(await cardImages(postId)).toEqual([media.next])
+    expect(await refCount(media.next)).toBe(1)
+    // Too high, never too low: the failure path applies no removals.
+    expect(await refCount(media.old)).toBe(1)
+  })
+
+  it('an update that keeps a card\'s image counts it once, and counts the card it added', async () => {
+    // MUTATION: on failure, apply every addition without leaving out ids the
+    // saved cards also removed (the kept image goes to 2), or apply nothing
+    // (the added card's image stays 0).
+    const { body } = await create({ cards: [{ heading: 'old', card_tag: tagA, card_image: media.old }] })
+    const postId = body.data!.id
+    const res = await withTagLinksFailing(() =>
+      authenticatedRequest(app, 'admin', 'PATCH', `${POSTS()}/${postId}`, {
+        body: {
+          cards: [
+            { heading: 'renamed', card_tag: tagA, card_image: media.old },
+            { heading: 'added', card_tag: tagA, card_image: media.next },
+          ],
+          tags: [tagA],
+        },
+      })
+    )
+    expect(res.status).toBe(500)
+    expect(await refCount(media.old)).toBe(1)
+    expect(await refCount(media.next)).toBe(1)
   })
 })
