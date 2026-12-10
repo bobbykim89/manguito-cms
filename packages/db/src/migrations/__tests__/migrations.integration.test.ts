@@ -18,6 +18,28 @@ if (!DB_URL) {
   throw new Error('DB_URL must be set in .env.test before running integration tests')
 }
 
+function withDatabase(url: string, dbName: string): string {
+  const parsed = new URL(url)
+  parsed.pathname = `/${dbName}`
+  return parsed.toString()
+}
+
+// This suite applies a migration that creates the system tables, so it runs in
+// a dedicated database (see beforeAll), as the seeder suite does. In the shared
+// one it would have to drop them first, and DROP ... CASCADE takes every other
+// table's foreign keys to them along (#147). ADMIN_URL points at the
+// always-present `postgres` database to CREATE/DROP the throwaway one.
+const MIGRATIONS_DB = 'manguito_test_migrations'
+const ADMIN_URL = withDatabase(DB_URL, 'postgres')
+const MIGRATIONS_DB_URL = withDatabase(DB_URL, MIGRATIONS_DB)
+
+async function onAdmin(statement: string): Promise<void> {
+  const admin = createPostgresAdapter({ url: ADMIN_URL })
+  await admin.connect()
+  await admin.getDb().execute(sql.raw(statement))
+  await admin.disconnect()
+}
+
 // ─── Temp directory ───────────────────────────────────────────────────────────
 
 const TMP_DIR = path.resolve(__dirname, '..', '..', '..', 'tests', '.tmp-migrations')
@@ -65,8 +87,15 @@ const MINIMAL_REGISTRY: SchemaRegistry = {
 
 // ─── Suite setup ──────────────────────────────────────────────────────────────
 
+// A table in the shared test database that holds a foreign key to the shared
+// `media` table, as globalSetup's content tables do. This suite must leave it
+// alone (#147).
+const shared = createPostgresAdapter({ url: DB_URL })
+const CANARY_TABLE = 'mig147_canary'
+const CANARY_FK = 'mig147_canary_media_fk'
+
 let db: DrizzlePostgresInstance
-const adapter = createPostgresAdapter({ url: DB_URL })
+const adapter = createPostgresAdapter({ url: MIGRATIONS_DB_URL })
 
 const migrationOptions: MigrationRunnerOptions = {
   migrationsTable: MIGRATIONS_TABLE,
@@ -74,6 +103,11 @@ const migrationOptions: MigrationRunnerOptions = {
 }
 
 beforeAll(async () => {
+  await onAdmin(`DROP DATABASE IF EXISTS ${MIGRATIONS_DB} WITH (FORCE)`)
+  await onAdmin(`CREATE DATABASE ${MIGRATIONS_DB}`)
+  // The drizzle config reads MIGRATIONS_DB_URL, which the drizzle-kit child
+  // process inherits from here.
+  process.env['MIGRATIONS_DB_URL'] = MIGRATIONS_DB_URL
   mkdirSync(TMP_DIR, { recursive: true })
   writeFileSync(SCHEMA_PATH, generateSchemaFile(MINIMAL_REGISTRY))
   // Use relative paths — drizzle-kit migrate prepends './' to absolute out paths,
@@ -86,7 +120,7 @@ beforeAll(async () => {
       `  schema: './schema.ts',`,
       `  out: './migrations',`,
       "  dialect: 'postgresql',",
-      "  dbCredentials: { url: process.env['DB_URL']! },",
+      "  dbCredentials: { url: process.env['MIGRATIONS_DB_URL']! },",
       `  migrations: { table: '${MIGRATIONS_TABLE}', schema: 'public' },`,
       '})',
     ].join('\n'),
@@ -94,18 +128,19 @@ beforeAll(async () => {
 
   await adapter.connect()
   db = adapter.getDb()
+
+  await shared.connect()
+  await shared.getDb().execute(sql.raw(`DROP TABLE IF EXISTS ${CANARY_TABLE}`))
+  await shared.getDb().execute(
+    sql.raw(`CREATE TABLE ${CANARY_TABLE} (media_id uuid CONSTRAINT ${CANARY_FK} REFERENCES media(id))`),
+  )
 })
 
 afterAll(async () => {
-  // Drop tables created by this suite
-  await db
-    .execute(sql.raw('DROP TABLE IF EXISTS content_mig_test CASCADE'))
-    .catch(() => undefined)
-  await db
-    .execute(sql.raw(`DROP TABLE IF EXISTS "${MIGRATIONS_TABLE}" CASCADE`))
-    .catch(() => undefined)
-
   await adapter.disconnect()
+  await onAdmin(`DROP DATABASE IF EXISTS ${MIGRATIONS_DB} WITH (FORCE)`)
+  await shared.getDb().execute(sql.raw(`DROP TABLE IF EXISTS ${CANARY_TABLE}`))
+  await shared.disconnect()
   rmSync(TMP_DIR, { recursive: true, force: true })
 })
 
@@ -142,14 +177,6 @@ describe('getMigrationStatus', () => {
 
 describe('applyMigrations', () => {
   it('runs without error and getMigrationStatus reflects applied migrations', async () => {
-    // Drop all tables the migration will CREATE — drizzle-kit generates plain
-    // CREATE TABLE (no IF NOT EXISTS), so pre-existing tables from the seeder
-    // test's runDevMigration would cause "relation already exists" errors.
-    for (const table of ['users', 'content_mig_test', 'content_test_article', 'roles', 'base_paths', 'media']) {
-      await db.execute(sql.raw(`DROP TABLE IF EXISTS "${table}" CASCADE`))
-    }
-    await db.execute(sql.raw(`DROP TABLE IF EXISTS "${MIGRATIONS_TABLE}" CASCADE`))
-
     await generateMigration(CONFIG_PATH, MIGRATIONS_FOLDER)
 
     const sqlFilesBefore = readdirSync(MIGRATIONS_FOLDER).filter((f) =>
@@ -170,4 +197,18 @@ describe('applyMigrations', () => {
     const status = await getMigrationStatus(db, migrationOptions)
     expect(status.pending).toEqual([])
   }, 60_000)
+})
+
+// ─── The shared test database (#147) ──────────────────────────────────────────
+
+describe('the shared test database', () => {
+  // MUTATION: run the suite against the shared database again. Dropping its
+  // system tables with CASCADE removes this foreign key, and globalSetup's own
+  // keys to them, and the next migration that re-creates one fails.
+  it('keeps the foreign keys other tables hold to its system tables (#147)', async () => {
+    const result = await shared
+      .getDb()
+      .execute(sql`SELECT 1 FROM pg_constraint WHERE conname = ${CANARY_FK} AND contype = 'f'`)
+    expect(result.rows).toHaveLength(1)
+  })
 })
