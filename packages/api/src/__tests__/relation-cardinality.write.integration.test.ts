@@ -875,17 +875,25 @@ describe('a save that fails after its paragraphs committed', () => {
     expect(await refCount(media.old)).toBe(1)
   })
 
-  it('an update that keeps a card\'s image does not count it twice', async () => {
-    // MUTATION: on failure, apply every addition, without leaving out ids the
-    // saved cards also removed. The kept image then goes to 2.
+  it('an update that keeps a card\'s image counts it once, and counts the card it added', async () => {
+    // MUTATION: on failure, apply every addition without leaving out ids the
+    // saved cards also removed (the kept image goes to 2), or apply nothing
+    // (the added card's image stays 0).
     const { body } = await create({ cards: [{ heading: 'old', card_tag: tagA, card_image: media.old }] })
     const postId = body.data!.id
     const res = await withTagLinksFailing(() =>
       authenticatedRequest(app, 'admin', 'PATCH', `${POSTS()}/${postId}`, {
-        body: { cards: [{ heading: 'renamed', card_tag: tagA, card_image: media.old }], tags: [tagA] },
+        body: {
+          cards: [
+            { heading: 'renamed', card_tag: tagA, card_image: media.old },
+            { heading: 'added', card_tag: tagA, card_image: media.next },
+          ],
+          tags: [tagA],
+        },
       })
     )
     expect(res.status).toBe(500)
     expect(await refCount(media.old)).toBe(1)
+    expect(await refCount(media.next)).toBe(1)
   })
 })

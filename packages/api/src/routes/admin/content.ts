@@ -154,9 +154,9 @@ async function valuesForPublishCheck(
 // the earlier fields stay stored. Their additions are applied before the error
 // propagates, so media an item now shows are counted. Their removals are not:
 // the failed field's old rows, and the fields after it that never ran, may
-// still hold a removed id, and reading them would race other saves. Counts on
-// a failed save can so end up too high, never too low for media still in use
-// (the same trade-off as deleteItemCascade).
+// still hold a removed id, and reading them would race other saves. So on a
+// failed save this path only raises counts: what it skips can leave a count
+// too high, but it never lowers one (the same trade-off as deleteItemCascade).
 async function persistRelationFields(
   db: DrizzlePostgresInstance | undefined,
   registry: SchemaRegistry,
@@ -186,8 +186,10 @@ async function persistRelationFields(
   } catch (err) {
     try {
       await applyMediaReferenceDelta(additionsOnly(mergeMediaDeltas(...committed)), mediaRepo)
-    } catch {
-      // The save's own error is the one to report, not this follow-on one.
+    } catch (countErr) {
+      // The save's own error is the one to report. Log this one: the stored
+      // media it would have counted now read as unused.
+      console.error('[content] media count update after a failed save:', countErr)
     }
     throw err
   }
