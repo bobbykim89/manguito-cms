@@ -7,6 +7,8 @@ import { createAdminPaths } from '../../paths.js'
 import { parsePagination } from '../query-params.js'
 import { requireUuidParam } from '../../middleware/uuid-param.js'
 import { bodyNotAnObject, readJsonObject } from '../../json-body.js'
+import { isForeignKeyViolation } from '../../references-in-use.js'
+import { MEDIA_IN_USE_MESSAGE } from '../../repositories/media.js'
 
 // ─── Accepted MIME types ──────────────────────────────────────────────────────
 
@@ -460,44 +462,49 @@ export function registerAdminMediaRoutes(
         )
       }
 
-      if (item.reference_count > 0) {
-        return c.json(
+      const inUse = () =>
+        c.json(
           {
             ok: false,
             error: {
               code: 'MEDIA_IN_USE',
-              message: 'Cannot delete media that is referenced by content items',
+              message: MEDIA_IN_USE_MESSAGE,
             },
           },
           409
         )
+
+      if (item.reference_count > 0) return inUse()
+
+      // The row goes first, and the repository refuses it if an item holds the
+      // media by then (MEDIA_IN_USE), or a row it doesn't know does (a RESTRICT
+      // foreign key, #140). The file must still be there for whatever shows it.
+      try {
+        await mediaRepo.delete(id)
+      } catch (err) {
+        if (isForeignKeyViolation(err) || (err as { code?: unknown }).code === 'MEDIA_IN_USE') return inUse()
+        throw err
       }
 
-      // Derive storage key from URL.
-      // Cloudinary delivery URLs: https://res.cloudinary.com/{cloud}/{type}/upload/{public_id}
-      // Local delivery URLs:      http://localhost/uploads/{key}
-      // For Cloudinary, the adapter key is the public_id — everything after "/upload/".
-      // For local (and S3), the adapter key is the full path after the host.
-      const pathname = new URL(item.url).pathname
-      const uploadIdx = pathname.indexOf('/upload/')
-      const key = uploadIdx >= 0
-        ? pathname.slice(uploadIdx + '/upload/'.length)
-        : pathname.replace(/^\//, '')
-
+      // The media is gone from the library, so the delete has succeeded. A file
+      // storage failed to remove, or a url that gives no storage key, is left
+      // behind and logged, not reported as a failed delete that a retry could
+      // only answer with 404.
       try {
+        // Derive storage key from URL.
+        // Cloudinary delivery URLs: https://res.cloudinary.com/{cloud}/{type}/upload/{public_id}
+        // Local delivery URLs:      http://localhost/uploads/{key}
+        // For Cloudinary, the adapter key is the public_id — everything after "/upload/".
+        // For local (and S3), the adapter key is the full path after the host.
+        const pathname = new URL(item.url).pathname
+        const uploadIdx = pathname.indexOf('/upload/')
+        const key = uploadIdx >= 0
+          ? pathname.slice(uploadIdx + '/upload/'.length)
+          : pathname.replace(/^\//, '')
         await storage.delete(key)
       } catch (err) {
-        console.error('[media] storage.delete error:', err)
-        return c.json(
-          {
-            ok: false,
-            error: { code: 'STORAGE_ERROR', message: 'Failed to delete file from storage' },
-          },
-          502
-        )
+        console.error(`[media] deleted media ${id}, but couldn't remove its file (${item.url}) from storage:`, err)
       }
-
-      await mediaRepo.delete(id)
 
       return c.json({ ok: true })
     }

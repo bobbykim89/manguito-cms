@@ -7,14 +7,18 @@ import type {
 } from '@bobbykim/manguito-cms-core'
 import type { DrizzlePostgresInstance, SeederOptions, SeedResult } from '../types'
 
+// The current time in UTC, for the timestamp columns, which have no time zone
+// (#128). The generated column defaults use the same expression.
+const UTC_NOW = sql`timezone('utc'::text, now())`
+
 // ─── System Table Schema Objects ──────────────────────────────────────────────
 
 const base_paths = s.pgTable('base_paths', {
   id: s.uuid('id').primaryKey().defaultRandom(),
   name: s.varchar('name', { length: 255 }).notNull().unique(),
   path: s.varchar('path', { length: 1024 }).notNull().unique(),
-  created_at: s.timestamp('created_at').defaultNow().notNull(),
-  updated_at: s.timestamp('updated_at').defaultNow().notNull(),
+  created_at: s.timestamp('created_at').default(UTC_NOW).notNull(),
+  updated_at: s.timestamp('updated_at').default(UTC_NOW).notNull(),
 })
 
 const roles = s.pgTable('roles', {
@@ -24,8 +28,8 @@ const roles = s.pgTable('roles', {
   is_system: s.boolean('is_system').notNull().default(false),
   hierarchy_level: s.integer('hierarchy_level').notNull().unique(),
   permissions: s.text('permissions').array().notNull(),
-  created_at: s.timestamp('created_at').defaultNow().notNull(),
-  updated_at: s.timestamp('updated_at').defaultNow().notNull(),
+  created_at: s.timestamp('created_at').default(UTC_NOW).notNull(),
+  updated_at: s.timestamp('updated_at').default(UTC_NOW).notNull(),
 })
 
 const users = s.pgTable('users', {
@@ -36,8 +40,8 @@ const users = s.pgTable('users', {
     .notNull()
     .references(() => roles.id, { onDelete: 'restrict' }),
   token_version: s.integer('token_version').notNull().default(0),
-  created_at: s.timestamp('created_at').defaultNow().notNull(),
-  updated_at: s.timestamp('updated_at').defaultNow().notNull(),
+  created_at: s.timestamp('created_at').default(UTC_NOW).notNull(),
+  updated_at: s.timestamp('updated_at').default(UTC_NOW).notNull(),
 })
 
 // ─── checkBasePathsInUse ──────────────────────────────────────────────────────
@@ -160,7 +164,7 @@ async function seedRoles(
           is_system: sql`excluded.is_system`,
           hierarchy_level: sql`excluded.hierarchy_level`,
           permissions: sql`excluded.permissions`,
-          updated_at: sql`now()`,
+          updated_at: UTC_NOW,
         },
       })
   }
@@ -218,7 +222,7 @@ async function seedBasePaths(
         target: base_paths.name,
         set: {
           path: sql`excluded.path`,
-          updated_at: sql`now()`,
+          updated_at: UTC_NOW,
         },
       })
   }

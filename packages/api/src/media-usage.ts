@@ -129,3 +129,47 @@ export function createMediaReferenceCounter(db: DrizzlePostgresInstance, registr
     },
   }
 }
+
+// The statements that delete media `id`, in order, for one transaction (one
+// batch on Neon HTTP, which can't branch, so every condition is in the SQL):
+//
+// 1. Lock the media row. A save that adds this media takes a key-share lock on
+//    it for its foreign-key check, so it waits until this commits and then
+//    finds the row gone; a save that already committed is seen below.
+// 2. If no item holds the media, release it from the rows that hold it anyway:
+//    paragraph rows no item reaches, which the count treats as holding nothing
+//    (docs/adr/api/0014). Media foreign keys are RESTRICT (docs/adr/core/0010),
+//    so those rows would otherwise refuse the delete although the media is
+//    listed as orphaned. A nullable column is cleared, as ON DELETE SET NULL
+//    did; a row whose required column holds it is deleted, since no item
+//    shows it. Every registered paragraph type is released, not only those an
+//    owner path reaches: a type no field embeds any more keeps its table and
+//    foreign keys. When no item holds the media, no paragraph row holding it
+//    is reachable, so this touches only unreachable rows.
+// 3. Delete the media if no item holds it. It returns the id it deleted, so no
+//    row means an item holds the media.
+//
+// A row outside the registry (a column left behind by a declined DROP) is not
+// released, and its foreign key refuses step 3.
+export function deleteMediaStatements(registry: SchemaRegistry, id: string): SQL[] {
+  const paths = mediaReferencePaths(registry)
+  const held = paths.length === 0 ? sql`false` : sql`EXISTS (${unionOf(paths, [id])})`
+  const releases: SQL[] = []
+  for (const pType of Object.values(registry.paragraph_types)) {
+    const table = sql.raw(quoteIdent(pType.db.table_name))
+    for (const f of pType.fields) {
+      if (!isMediaField(f)) continue
+      const column = sql.raw(quoteIdent(f.db_column!.column_name))
+      releases.push(
+        f.db_column!.nullable
+          ? sql`UPDATE ${table} SET ${column} = NULL WHERE ${column} = ${id} AND NOT ${held}`
+          : sql`DELETE FROM ${table} WHERE ${column} = ${id} AND NOT ${held}`
+      )
+    }
+  }
+  return [
+    sql`SELECT 1 FROM media WHERE id = ${id} FOR UPDATE`,
+    ...releases,
+    sql`DELETE FROM media WHERE id = ${id} AND NOT ${held} RETURNING id`,
+  ]
+}

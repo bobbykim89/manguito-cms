@@ -14,7 +14,7 @@ A media item's `reference_count` is the number of distinct content items and tax
 
 - **Keep the stored counter and adjust it on each write (ADR 0007).** Rejected. Each save worked out a change from the fields in its request, so media held in fields the save left alone could be released or added twice (#136). Two overlapping updates both released the old photo, because each read it before the other wrote (#137). A save that failed partway could only apply some of its changes (#134). The Neon HTTP driver cannot hold a lock across the several statements of a save, so the counter could not be kept exact on it.
 - **Keep the stored counter and recompute an item's counts after each save.** Rejected for the same Neon reason: overlapping saves of one item could still interleave between the read and the update.
-- **Derive the count, and also make media foreign keys `ON DELETE RESTRICT`.** Split out to #140. It closes the remaining check-then-delete race at the cost of a migration in every project.
+- **Derive the count, and also make media foreign keys `ON DELETE RESTRICT`.** Split out to #140 and done there ([ADR core/0010](../core/0010-media-foreign-keys-restrict.md)). It closes the remaining check-then-delete race at the cost of a migration in every project.
 
 ## Consequences
 
@@ -22,4 +22,4 @@ A media item's `reference_count` is the number of distinct content items and tax
 - Each media read runs one count query across the tables with media columns, and each public content read that embeds media runs one more for that batch. Media columns are not indexed; at the sizes this CMS targets, sequential scans are acceptable.
 - The count query reads every table and column that holds media, so the database must match the schema. If an app starts before `manguito migrate` has created a new type's table or a new media field's column (`manguito start` only warns about pending migrations), every media read and every public read that embeds media fails until the migration runs, not only the new type's own routes. The query must not skip a missing table: an under-count would let in-use media be deleted.
 - The `reference_count` column stays in the generated `media` table, unread and unwritten. Dropping it would make every project's next migration a `DROP COLUMN`, which the migration scanner flags as destructive.
-- The delete check and the delete are still separate statements: a save that adds an image between them leaves the item pointing at deleted media (cleared by `ON DELETE SET NULL`). #140 closes that.
+- The delete check and the delete are separate statements. Media foreign keys are `ON DELETE RESTRICT` ([ADR core/0010](../core/0010-media-foreign-keys-restrict.md)), so a save that adds an image between them makes the database refuse the delete, and the route answers the same 409.

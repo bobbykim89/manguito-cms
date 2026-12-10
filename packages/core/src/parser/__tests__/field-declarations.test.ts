@@ -49,7 +49,7 @@ describe('field declarations — column', () => {
     const col = type.fields[0]!.db_column!
     expect(col.column_name).toBe('hero_image')
     expect(col.column_type).toBe('uuid')
-    expect(col.foreign_key).toEqual({ table: 'media', column: 'id', on_delete: 'SET NULL' })
+    expect(col.foreign_key).toEqual({ table: 'media', column: 'id', on_delete: 'RESTRICT' })
   })
 
   it('keeps the declared column on an enum field, preserving its check constraint', () => {

@@ -89,19 +89,30 @@ describe('field builders — primitives', () => {
 // ─── Media ────────────────────────────────────────────────────────────────────
 
 describe('field builders — media', () => {
-  it('image — uuid FK to media SET NULL, file-upload image/*, specific mime validation', () => {
+  it('image — uuid FK to media RESTRICT, file-upload image/*, specific mime validation', () => {
     const raw: RawImageField = { name: 'hero', label: 'Hero', type: 'image', required: false }
     const built = fieldTypeRegistry['image'](raw, ctx)
     expect(built.db_column).toEqual({
       column_name: 'hero',
       column_type: 'uuid',
       nullable: true,
-      foreign_key: { table: 'media', column: 'id', on_delete: 'SET NULL' },
+      foreign_key: { table: 'media', column: 'id', on_delete: 'RESTRICT' },
     })
     expect(built.ui_component).toEqual({ component: 'file-upload', accepted_mime_types: ['image/*'] })
     expect(built.validation.allowed_mime_types).toEqual([
       'image/jpeg', 'image/png', 'image/webp', 'image/gif', 'image/svg+xml',
     ])
+  })
+
+  it('every media field refuses deleting the media it holds, required or not (#140)', () => {
+    // MUTATION: keep SET NULL. The database then deletes media an item still
+    // shows whenever a save adds it after the delete route's in-use check.
+    for (const type of ['image', 'video', 'file'] as const) {
+      for (const required of [true, false]) {
+        const built = fieldTypeRegistry[type]({ name: 'm', label: 'M', type, required } as never, ctx)
+        expect(built.db_column?.foreign_key).toEqual({ table: 'media', column: 'id', on_delete: 'RESTRICT' })
+      }
+    }
   })
 
   it('image — parses human-readable max_size to bytes', () => {

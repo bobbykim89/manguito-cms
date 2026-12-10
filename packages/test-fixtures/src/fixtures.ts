@@ -47,7 +47,7 @@ const articleSchema: ParsedContentType = {
       },
       db_column: {
         column_name: 'cover', column_type: 'uuid', nullable: true,
-        foreign_key: { table: 'media', column: 'id', on_delete: 'SET NULL' },
+        foreign_key: { table: 'media', column: 'id', on_delete: 'RESTRICT' },
       },
       ui_component: { component: 'file-upload', accepted_mime_types: ['image/*'] },
     },

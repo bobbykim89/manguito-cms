@@ -34,16 +34,16 @@ export const media = s.pgTable('media', {
   height: s.integer('height'),
   duration: s.integer('duration'),
   reference_count: s.integer('reference_count').notNull().default(0),
-  created_at: s.timestamp('created_at').defaultNow().notNull(),
-  updated_at: s.timestamp('updated_at').defaultNow().notNull(),
+  created_at: s.timestamp('created_at').default(sql\`timezone('utc'::text, now())\`).notNull(),
+  updated_at: s.timestamp('updated_at').default(sql\`timezone('utc'::text, now())\`).notNull(),
 })
 
 export const base_paths = s.pgTable('base_paths', {
   id: s.uuid('id').primaryKey().defaultRandom(),
   name: s.varchar('name', { length: 255 }).notNull().unique(),
   path: s.varchar('path', { length: 1024 }).notNull().unique(),
-  created_at: s.timestamp('created_at').defaultNow().notNull(),
-  updated_at: s.timestamp('updated_at').defaultNow().notNull(),
+  created_at: s.timestamp('created_at').default(sql\`timezone('utc'::text, now())\`).notNull(),
+  updated_at: s.timestamp('updated_at').default(sql\`timezone('utc'::text, now())\`).notNull(),
 })
 
 export const roles = s.pgTable('roles', {
@@ -53,8 +53,8 @@ export const roles = s.pgTable('roles', {
   is_system: s.boolean('is_system').notNull().default(false),
   hierarchy_level: s.integer('hierarchy_level').notNull().unique(),
   permissions: s.text('permissions').array().notNull(),
-  created_at: s.timestamp('created_at').defaultNow().notNull(),
-  updated_at: s.timestamp('updated_at').defaultNow().notNull(),
+  created_at: s.timestamp('created_at').default(sql\`timezone('utc'::text, now())\`).notNull(),
+  updated_at: s.timestamp('updated_at').default(sql\`timezone('utc'::text, now())\`).notNull(),
 })
 
 export const users = s.pgTable('users', {
@@ -66,9 +66,20 @@ export const users = s.pgTable('users', {
     .references(() => roles.id, { onDelete: 'restrict' }),
   token_version: s.integer('token_version').notNull().default(0),
   must_change_password: s.boolean('must_change_password').notNull().default(false),
-  created_at: s.timestamp('created_at').defaultNow().notNull(),
-  updated_at: s.timestamp('updated_at').defaultNow().notNull(),
+  created_at: s.timestamp('created_at').default(sql\`timezone('utc'::text, now())\`).notNull(),
+  updated_at: s.timestamp('updated_at').default(sql\`timezone('utc'::text, now())\`).notNull(),
 })`
+
+// The DEFAULT for a timestamp a row is stamped with when it is written. The
+// columns have no time zone, so they keep whatever wall-clock text they get;
+// now() converts to the database session's zone, and timezone('utc'::text, now()) is
+// UTC whatever that zone is (#128). The api's writes use the same expression
+// (packages/api/src/db-now.ts), and the admin reads the text as UTC.
+//
+// Written as Postgres stores it ('utc'::text): drizzle-kit push compares this
+// text with the database's, so any other spelling plans a default change on
+// every push.
+const UTC_NOW_DEFAULT = "default(sql`timezone('utc'::text, now())`)"
 
 // ─── Column Generators ────────────────────────────────────────────────────────
 
@@ -102,7 +113,7 @@ function buildSystemBase(
     }
     case 'timestamp':
       return defaultVal === 'now()'
-        ? `s.timestamp('${name}').defaultNow()`
+        ? `s.timestamp('${name}').${UTC_NOW_DEFAULT}`
         : `s.timestamp('${name}')`
     case 'integer':
       return defaultVal !== undefined

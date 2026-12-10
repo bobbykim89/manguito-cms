@@ -4,7 +4,8 @@ import { createPostgresAdapter } from '@bobbykim/manguito-cms-db'
 import type { DrizzlePostgresInstance } from '@bobbykim/manguito-cms-db'
 import type { ParsedParagraphType } from '@bobbykim/manguito-cms-core'
 import { buildSchemaRegistry } from '@bobbykim/manguito-cms-core'
-import { testParsedSchema } from '@bobbykim/manguito-cms-test-utils'
+import { testParsedSchema, authenticatedRequest, seedRoleUsers } from '@bobbykim/manguito-cms-test-utils'
+import { createTestApp } from './test-app'
 import { createDrizzleContentRepository } from '../repositories/content'
 import { createMediaRepository } from '../repositories/media'
 import { persistParagraphField } from '../relations'
@@ -141,5 +142,97 @@ describe('system timestamps on a server outside UTC (#104)', () => {
     const d = await drift(PARAGRAPH_TABLE, rowId)
     expect(d.created).toBeLessThan(60)
     expect(d.updated).toBeLessThan(60)
+  })
+})
+
+// #128: the timestamp columns have no time zone, so the stored text must be
+// UTC whatever the database session's zone is. These writes go through a
+// session in Asia/Tokyo (UTC+9), set per connection by the URL's options.
+describe('system timestamps from a database session outside UTC (#128)', () => {
+  const tokyoUrl = new URL(DB_URL)
+  tokyoUrl.searchParams.set('options', '-c TimeZone=Asia/Tokyo')
+  const tokyoAdapter = createPostgresAdapter({ url: tokyoUrl.toString() })
+  let tokyo: DrizzlePostgresInstance
+
+  beforeAll(async () => {
+    process.env['AUTH_SECRET'] ??= 'test-secret'
+    // Suites that run earlier may truncate users; the admin requests below
+    // need the role users back.
+    await seedRoleUsers(db)
+    await tokyoAdapter.connect()
+    tokyo = tokyoAdapter.getDb()
+  })
+  afterAll(async () => {
+    await tokyoAdapter.disconnect()
+  })
+
+  // Seconds between the row's timestamps and the current time in UTC.
+  async function utcDrift(table: string, id: string): Promise<{ created: number; updated: number }> {
+    const result = await db.execute(sql`
+      SELECT abs(extract(epoch FROM created_at - (now() AT TIME ZONE 'UTC')))::float AS created,
+             abs(extract(epoch FROM updated_at - (now() AT TIME ZONE 'UTC')))::float AS updated
+      FROM ${sql.raw(`"${table}"`)} WHERE id = ${id}`)
+    const row = result.rows[0] as { created: number; updated: number }
+    return { created: Number(row.created), updated: Number(row.updated) }
+  }
+
+  // Without this the suite would pass whatever the code does.
+  it('runs its writes in a session nine hours ahead of UTC', async () => {
+    const result = await tokyo.execute(sql`SELECT extract(timezone FROM now())::int AS offset_seconds`)
+    expect((result.rows[0] as { offset_seconds: number }).offset_seconds).toBe(9 * 3600)
+  })
+
+  // MUTATION: stamp now() → every timestamp below lands nine hours ahead.
+  it('stores content timestamps in UTC', async () => {
+    const repo = createDrizzleContentRepository<{ id: string }>(tokyo, CONTENT_TABLE)
+    const created = await repo.create({ slug: 'utc', title: 'UTC' } as never)
+    const afterCreate = await utcDrift(CONTENT_TABLE, created.id)
+    expect(afterCreate.created).toBeLessThan(60)
+    expect(afterCreate.updated).toBeLessThan(60)
+    await db.execute(sql.raw(`UPDATE "${CONTENT_TABLE}" SET updated_at = now() - interval '1 day' WHERE id = '${created.id}'`))
+    await repo.update(created.id, { title: 'UTC 2' } as never)
+    expect((await utcDrift(CONTENT_TABLE, created.id)).updated).toBeLessThan(60)
+  })
+
+  it('stores media timestamps in UTC', async () => {
+    const repo = createMediaRepository(tokyo, buildSchemaRegistry([], { base_paths: [] }, testParsedSchema.roles))
+    const item = await repo.create({ type: 'image', url: 'https://cdn.example/utc.png', mime_type: 'image/png', file_size: 1 })
+    mediaIds.push(item.id)
+    const created = await utcDrift('media', item.id)
+    expect(created.created).toBeLessThan(60)
+    expect(created.updated).toBeLessThan(60)
+    await db.execute(sql`UPDATE media SET updated_at = now() - interval '1 day' WHERE id = ${item.id}`)
+    await repo.update(item.id, { alt: 'UTC' })
+    expect((await utcDrift('media', item.id)).updated).toBeLessThan(60)
+  })
+
+  it('stores paragraph row timestamps in UTC', async () => {
+    const parentId = crypto.randomUUID()
+    await db.execute(sql.raw(`INSERT INTO "${CONTENT_TABLE}" (id, slug, title) VALUES ('${parentId}', 'utc-parent', 'UTC parent')`))
+    await persistParagraphField(tokyo, parentId, CONTENT_TABLE, 'sections', PARAGRAPH, [{}])
+    const result = await db.execute(sql.raw(`SELECT id FROM "${PARAGRAPH_TABLE}" WHERE parent_id = '${parentId}'`))
+    const d = await utcDrift(PARAGRAPH_TABLE, (result.rows[0] as { id: string }).id)
+    expect(d.created).toBeLessThan(60)
+    expect(d.updated).toBeLessThan(60)
+  })
+
+  // MUTATION: keep NOW() in the users routes → the user lands nine hours ahead.
+  it('stores user timestamps in UTC when a user is created and edited', async () => {
+    const app = createTestApp(testParsedSchema, tokyo)
+    const email = `utc-${crypto.randomUUID()}@example.com`
+    const res = await authenticatedRequest(app, 'admin', 'POST', '/admin/api/users', { body: { email, role: 'viewer' } })
+    expect(res.status).toBe(201)
+    const id = ((await res.json()) as { data: { id: string } }).data.id
+    try {
+      const created = await utcDrift('users', id)
+      expect(created.created).toBeLessThan(60)
+      expect(created.updated).toBeLessThan(60)
+      await db.execute(sql`UPDATE users SET updated_at = now() - interval '1 day' WHERE id = ${id}`)
+      const edit = await authenticatedRequest(app, 'admin', 'PATCH', `/admin/api/users/${id}`, { body: { email: `edited-${email}` } })
+      expect(edit.status).toBe(200)
+      expect((await utcDrift('users', id)).updated).toBeLessThan(60)
+    } finally {
+      await db.execute(sql`DELETE FROM users WHERE id = ${id}`)
+    }
   })
 })

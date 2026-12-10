@@ -115,7 +115,10 @@ function buildMediaField(raw: RawImageField | RawVideoField | RawFileField): Bui
       column_name: raw.name,
       column_type: 'uuid',
       nullable: !raw.required,
-      foreign_key: { table: 'media', column: 'id', on_delete: 'SET NULL' },
+      // RESTRICT: the database refuses to delete media an item still holds.
+      // The admin delete route checks first and answers 409 MEDIA_IN_USE; the
+      // constraint stops a use added after that check (#140).
+      foreign_key: { table: 'media', column: 'id', on_delete: 'RESTRICT' },
     },
     ui_component: {
       component: 'file-upload',
@@ -182,7 +185,7 @@ export const fieldTypeRegistry: FieldTypeRegistry = {
     ui_component: { component: 'date-picker' },
   }),
 
-  // ── Media — FK → media.id, SET NULL on delete ───────────────────────────────
+  // ── Media — FK → media.id, RESTRICT on delete ───────────────────────────────
 
   image: (raw) => buildMediaField(raw),
   video: (raw) => buildMediaField(raw),

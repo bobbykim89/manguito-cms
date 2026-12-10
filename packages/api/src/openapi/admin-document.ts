@@ -342,7 +342,7 @@ function mediaRoutes(): AdminRoute[] {
       method: 'delete', path: paths.mediaItem(), tag, summary: 'Delete an unreferenced media item',
       request: { params: idParams },
       ok: success(okEnvelope()),
-      errors: { 404: ['NOT_FOUND'], 409: ['MEDIA_IN_USE'], 502: ['STORAGE_ERROR'] },
+      errors: { 404: ['NOT_FOUND'], 409: ['MEDIA_IN_USE'] },
     },
   ]
 }

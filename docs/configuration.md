@@ -245,20 +245,16 @@ storage: createCloudinaryAdapter({ folder: 'my-cms' })
 `DB_URL` must start with `postgres://` or `postgresql://`; the adapter throws
 on connect otherwise.
 
-### Timestamps are UTC: the database's time zone must be UTC
+### Timestamps are UTC
 
-`created_at` and `updated_at` are stamped by the database's `now()` into
-`timestamp` columns without a time zone, so they hold the database session's
-time zone. The API serves them as text with no zone, documented as UTC, and the
-admin panel reads them as UTC.
+`created_at` and `updated_at` are `timestamp` columns without a time zone. The
+API and the column defaults stamp them with `timezone('utc', now())`, so they
+hold UTC whatever the database's time zone is. The API serves them as text with
+no zone, documented as UTC, and the admin panel reads them as UTC.
 
-Neon and the official Postgres Docker images default to UTC, so they need
-nothing. A self-hosted Postgres set up on a server in a local time zone
-defaults to that zone. Set it to UTC once, before the first write:
-
-```sql
-ALTER DATABASE your_database SET timezone = 'UTC';
-```
+Versions before this one stamped `now()`, which is the database session's time
+zone. If your database runs in a local time zone, rows written before you
+upgraded hold that zone's wall-clock time; upgrading doesn't convert them.
 
 Postgres must also keep its default `DateStyle` (`ISO`), which is the format
 the API documents.
