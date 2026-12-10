@@ -59,7 +59,6 @@ beforeAll(async () => {
       type varchar(50) NOT NULL, url text NOT NULL, mime_type varchar(255) NOT NULL,
       alt text, file_size integer NOT NULL DEFAULT 0,
       width integer, height integer, duration integer,
-      reference_count integer NOT NULL DEFAULT 0,
       created_at timestamp NOT NULL DEFAULT now(), updated_at timestamp NOT NULL DEFAULT now()
     )`))
 })

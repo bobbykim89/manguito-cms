@@ -46,16 +46,15 @@ async function ensureMediaTable(): Promise<void> {
       alt VARCHAR(255),
       file_size INTEGER NOT NULL,
       width INTEGER, height INTEGER, duration INTEGER,
-      reference_count INTEGER NOT NULL DEFAULT 0,
       created_at TIMESTAMP NOT NULL DEFAULT NOW(),
       updated_at TIMESTAMP NOT NULL DEFAULT NOW()
     )`))
 }
 
-async function insertMedia(storedCount = 0): Promise<string> {
+async function insertMedia(): Promise<string> {
   const r = await db.execute(
-    sql`INSERT INTO media (type, url, mime_type, file_size, reference_count)
-        VALUES ('image', 'http://localhost/uploads/mrc.png', 'image/png', 1, ${storedCount}) RETURNING id`
+    sql`INSERT INTO media (type, url, mime_type, file_size)
+        VALUES ('image', 'http://localhost/uploads/mrc.png', 'image/png', 1) RETURNING id`
   )
   const id = (r.rows[0] as { id: string }).id
   seededMedia.push(id)
@@ -155,21 +154,20 @@ describe('#137: overlapping updates of one item', () => {
 })
 
 describe('media routes report the derived count', () => {
-  it('reports the derived count whatever the stored column says', async () => {
-    // MUTATION: return or check the stored column.
+  it('reports the derived count, and deletes media it counts as unused', async () => {
+    // MUTATION: return the media row as stored, which has no count.
     const x = await insertMedia()
     await create({ photo: x })
-    await db.execute(sql`UPDATE media SET reference_count = 7 WHERE id = ${x}`)
     expect(await count(x)).toBe(1)
-    const unused = await insertMedia(3)
+    const unused = await insertMedia()
     expect(await count(unused)).toBe(0)
     expect((await deleteMedia(unused)).status).toBe(200)
   })
 
   it('lists exactly the unreferenced media as orphaned, with a matching total', async () => {
-    // MUTATION: filter the page but not the COUNT(*), or filter on the stored column.
-    const held = await insertMedia(0)
-    const unheld = await insertMedia(5)
+    // MUTATION: filter the page but not the COUNT(*).
+    const held = await insertMedia()
+    const unheld = await insertMedia()
     await create({ cards: [{ card_image: held }] })
     const res = await authenticatedRequest(app, 'admin', 'GET', '/admin/api/media?orphaned=true&per_page=100')
     expect(res.status).toBe(200)
@@ -185,17 +183,15 @@ describe('media routes report the derived count', () => {
     // MUTATION: return the UPDATE's RETURNING * unchanged.
     const x = await insertMedia()
     await create({ photo: x })
-    await db.execute(sql`UPDATE media SET reference_count = 0 WHERE id = ${x}`)
     const res = await authenticatedRequest(app, 'admin', 'PATCH', `/admin/api/media/${x}`, { body: { alt: 'a' } })
     expect(res.status).toBe(200)
     expect(((await res.json()) as { data: { reference_count: number } }).data.reference_count).toBe(1)
   })
 
   it('fills the count on every row of the media list', async () => {
-    // MUTATION: list the stored column.
+    // MUTATION: list the rows as stored, which have no count.
     const x = await insertMedia()
     await create({ photo: x })
-    await db.execute(sql`UPDATE media SET reference_count = 0 WHERE id = ${x}`)
     const res = await authenticatedRequest(app, 'admin', 'GET', '/admin/api/media?per_page=100')
     const rows = ((await res.json()) as { data: Array<{ id: string; reference_count: number }> }).data
     expect(rows.find((m) => m.id === x)?.reference_count).toBe(1)
@@ -204,11 +200,10 @@ describe('media routes report the derived count', () => {
 
 describe('media embedded in public content reads', () => {
   it('embeds media in a public read with its derived count', async () => {
-    // MUTATION: embed the media row as stored. X's stored column says 0.
+    // MUTATION: embed the media row as stored, which has no count.
     const x = await insertMedia()
     const p1 = await create({ photo: x })
     await create({ photo: x })
-    await db.execute(sql`UPDATE media SET reference_count = 0 WHERE id = ${x}`)
     const res = await app.request(`/api/${fx.basePath}/${p1.slug}`)
     expect(res.status).toBe(200)
     const body = (await res.json()) as { data: { photo: { id: string; reference_count: number } } }

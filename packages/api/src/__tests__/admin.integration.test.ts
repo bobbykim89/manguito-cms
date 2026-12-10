@@ -198,7 +198,6 @@ beforeAll(async () => {
       width           INTEGER,
       height          INTEGER,
       duration        INTEGER,
-      reference_count INTEGER          NOT NULL DEFAULT 0,
       created_at      TIMESTAMP        NOT NULL DEFAULT NOW(),
       updated_at      TIMESTAMP        NOT NULL DEFAULT NOW()
     )
@@ -412,8 +411,8 @@ describe('admin media routes — integration', () => {
 
     // Insert a media row directly — local adapter ignores missing files on delete
     const insertResult = await db.execute(sql.raw(`
-      INSERT INTO media (type, url, mime_type, file_size, reference_count)
-      VALUES ('image', 'http://localhost:3000/uploads/image/to-delete.png', 'image/png', 1024, 0)
+      INSERT INTO media (type, url, mime_type, file_size)
+      VALUES ('image', 'http://localhost:3000/uploads/image/to-delete.png', 'image/png', 1024)
       RETURNING id
     `))
     const id = (insertResult.rows[0] as { id: string }).id
@@ -533,8 +532,8 @@ describe('admin media routes — integration', () => {
     async (_label, raw) => {
       const app = makeApp()
       const insertResult = await db.execute(sql.raw(`
-        INSERT INTO media (type, url, mime_type, file_size, reference_count, alt)
-        VALUES ('image', 'http://localhost:3000/uploads/image/patch-body.png', 'image/png', 1024, 0, 'kept')
+        INSERT INTO media (type, url, mime_type, file_size, alt)
+        VALUES ('image', 'http://localhost:3000/uploads/image/patch-body.png', 'image/png', 1024, 'kept')
         RETURNING id
       `))
       const id = (insertResult.rows[0] as { id: string }).id
