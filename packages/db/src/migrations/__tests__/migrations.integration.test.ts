@@ -95,6 +95,8 @@ const CANARY_TABLE = 'mig147_canary'
 const CANARY_FK = 'mig147_canary_media_fk'
 
 let db: DrizzlePostgresInstance
+let adapterConnected = false
+let sharedConnected = false
 const adapter = createPostgresAdapter({ url: MIGRATIONS_DB_URL })
 
 const migrationOptions: MigrationRunnerOptions = {
@@ -127,22 +129,32 @@ beforeAll(async () => {
   )
 
   await adapter.connect()
+  adapterConnected = true
   db = adapter.getDb()
 
   await shared.connect()
+  sharedConnected = true
   await shared.getDb().execute(sql.raw(`DROP TABLE IF EXISTS ${CANARY_TABLE}`))
   await shared.getDb().execute(
     sql.raw(`CREATE TABLE ${CANARY_TABLE} (media_id uuid CONSTRAINT ${CANARY_FK} REFERENCES media(id))`),
   )
-})
+}, 60_000)
 
+// Tears down only what beforeAll got to, and removes the canary from the shared
+// database first, so a failed setup or a failed DROP DATABASE neither hides its
+// own error nor leaves the canary behind.
 afterAll(async () => {
-  await adapter.disconnect()
-  await onAdmin(`DROP DATABASE IF EXISTS ${MIGRATIONS_DB} WITH (FORCE)`)
-  await shared.getDb().execute(sql.raw(`DROP TABLE IF EXISTS ${CANARY_TABLE}`))
-  await shared.disconnect()
-  rmSync(TMP_DIR, { recursive: true, force: true })
-})
+  try {
+    if (sharedConnected) {
+      await shared.getDb().execute(sql.raw(`DROP TABLE IF EXISTS ${CANARY_TABLE}`))
+      await shared.disconnect()
+    }
+  } finally {
+    if (adapterConnected) await adapter.disconnect()
+    await onAdmin(`DROP DATABASE IF EXISTS ${MIGRATIONS_DB} WITH (FORCE)`)
+    rmSync(TMP_DIR, { recursive: true, force: true })
+  }
+}, 60_000)
 
 // ─── getMigrationStatus — fresh state ────────────────────────────────────────
 
