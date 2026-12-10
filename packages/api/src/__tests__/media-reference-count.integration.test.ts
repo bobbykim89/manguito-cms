@@ -278,6 +278,19 @@ describe('#140: the database refuses to delete media an item still holds', () =>
     expect(existsSync(file)).toBe(false)
   })
 
+  it('keeps the delete when the stored url gives no storage key', async () => {
+    // MUTATION: parse the url outside the logged storage step. new URL throws
+    // after the row is gone, so the delete answers 500 and a retry 404.
+    const r = await db.execute(
+      sql`INSERT INTO media (type, url, mime_type, file_size) VALUES ('image', 'uploads/relative.png', 'image/png', 1) RETURNING id`
+    )
+    const id = (r.rows[0] as { id: string }).id
+    seededMedia.push(id)
+    const res = await authenticatedRequest(appWith(fx.registry, createLocalAdapter({ upload_dir: dir })), 'admin', 'DELETE', `/admin/api/media/${id}`)
+    expect(res.status).toBe(200)
+    expect(await mediaRows(id)).toBe(0)
+  })
+
   it('keeps the delete when storage fails to remove the file afterwards', async () => {
     // MUTATION: answer 502 after the row is gone. The media has left the
     // library, and a retry can only answer 404.
