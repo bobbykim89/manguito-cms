@@ -39,6 +39,7 @@ function registry(ownerRequired: boolean) {
           only_one: false,
           fields: [{ tab: { name: 'main', label: 'Main', fields: [
             { name: 'owner', label: 'Owner', type: 'reference', target: 'taxonomy--od_tag', rel: 'one-to-one', required: ownerRequired },
+            { name: 'hero', label: 'Hero', type: 'image', required: false },
           ] } }],
         },
         'content-type',
@@ -52,26 +53,30 @@ function registry(ownerRequired: boolean) {
 
 afterAll(() => rmSync(TMP_DIR, { recursive: true, force: true }))
 
+function freshWorkspace(): void {
+  rmSync(TMP_DIR, { recursive: true, force: true })
+  mkdirSync(TMP_DIR, { recursive: true })
+  writeFileSync(
+    CONFIG_PATH,
+    [
+      "import { defineConfig } from 'drizzle-kit'",
+      'export default defineConfig({',
+      "  schema: './schema.ts',",
+      "  out: './migrations',",
+      "  dialect: 'postgresql',",
+      "  dbCredentials: { url: 'postgresql://unused:unused@localhost:1/unused' },",
+      '})',
+    ].join('\n')
+  )
+}
+
 describe('drizzle-kit and a reference delete-rule change', () => {
   it('emits a migration that re-creates the FK with ON DELETE restrict', async () => {
     // MUTATION (in core): keep SET NULL for required references (revert Task 2's
     // fieldTypeRegistry change). The FK statement then reads ON DELETE set null,
     // failing the first assertion, while the NOT NULL one still passes: the
     // NOT NULL change alone can no longer satisfy the delete-rule check.
-    rmSync(TMP_DIR, { recursive: true, force: true })
-    mkdirSync(TMP_DIR, { recursive: true })
-    writeFileSync(
-      CONFIG_PATH,
-      [
-        "import { defineConfig } from 'drizzle-kit'",
-        'export default defineConfig({',
-        "  schema: './schema.ts',",
-        "  out: './migrations',",
-        "  dialect: 'postgresql',",
-        "  dbCredentials: { url: 'postgresql://unused:unused@localhost:1/unused' },",
-        '})',
-      ].join('\n')
-    )
+    freshWorkspace()
 
     writeFileSync(SCHEMA_PATH, generateSchemaFile(registry(false)))
     const first = await generateMigration(CONFIG_PATH, MIGRATIONS_FOLDER)
@@ -87,5 +92,25 @@ describe('drizzle-kit and a reference delete-rule change', () => {
       /ADD CONSTRAINT "content_od_post_owner_taxonomy_od_tag_id_fk" FOREIGN KEY \("owner"\)[^;]*ON DELETE restrict/
     )
     expect(text).toMatch(/ALTER COLUMN "owner" SET NOT NULL/)
+  })
+
+  it('emits a migration that re-creates a media FK with ON DELETE restrict (#140)', async () => {
+    // MUTATION (in core): keep SET NULL for media fields. The schema a project
+    // generated before #140 and the current one are then the same, no migration
+    // is emitted, and existing projects keep deleting media their items show.
+    freshWorkspace()
+    const current = registry(true)
+    const before = structuredClone(current)
+    const hero = before.content_types['content--od_post']!.fields.find((f) => f.name === 'hero')!
+    hero.db_column!.foreign_key = { table: 'media', column: 'id', on_delete: 'SET NULL' }
+
+    writeFileSync(SCHEMA_PATH, generateSchemaFile(before))
+    expect((await generateMigration(CONFIG_PATH, MIGRATIONS_FOLDER)).length).toBeGreaterThan(0)
+
+    writeFileSync(SCHEMA_PATH, generateSchemaFile(current))
+    const upgrade = await generateMigration(CONFIG_PATH, MIGRATIONS_FOLDER)
+    expect(upgrade.length).toBe(1)
+    const text = readFileSync(path.join(MIGRATIONS_FOLDER, upgrade[0]!), 'utf8')
+    expect(text).toMatch(/ADD CONSTRAINT "content_od_post_hero_media_id_fk" FOREIGN KEY \("hero"\)[^;]*ON DELETE restrict/)
   })
 })

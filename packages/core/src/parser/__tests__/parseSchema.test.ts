@@ -630,7 +630,7 @@ describe('parseSchema — field types', () => {
     const f = (result.schema as ParsedContentType).fields[0]!
     expect(f.db_column?.column_type).toBe('uuid')
     expect(f.db_column?.foreign_key?.table).toBe('media')
-    expect(f.db_column?.foreign_key?.on_delete).toBe('SET NULL')
+    expect(f.db_column?.foreign_key?.on_delete).toBe('RESTRICT')
     expect(f.validation.max_size).toBe(2 * 1024 * 1024)
     expect(f.validation.allowed_mime_types).toContain('image/jpeg')
     expect(f.validation.allowed_mime_types).toContain('image/png')

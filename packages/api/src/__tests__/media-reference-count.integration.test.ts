@@ -1,8 +1,15 @@
 import { describe, it, expect, beforeAll, afterAll } from 'vitest'
+import { promises as fs, existsSync } from 'node:fs'
+import os from 'node:os'
+import path from 'node:path'
+import crypto from 'node:crypto'
 import { sql } from 'drizzle-orm'
+import type { ParsedContentType, SchemaRegistry, StorageAdapter } from '@bobbykim/manguito-cms-core'
 import type { DrizzlePostgresInstance } from '@bobbykim/manguito-cms-db'
 import { getTestDb, authenticatedRequest, seedRoleUsers } from '@bobbykim/manguito-cms-test-utils'
 import { createTestApp } from './test-app'
+import { createCmsApp } from '../app'
+import { createLocalAdapter } from '../storage/adapters/local'
 import { makeMediaUsageFixture } from './media-usage.fixture'
 import { mediaReferenceCount } from './media-reference-count'
 import { tableSql } from './relation-cardinality.fixture'
@@ -204,5 +211,85 @@ describe('media embedded in public content reads', () => {
     const body = (await res.json()) as { data: { photo: { id: string; reference_count: number } } }
     expect(body.data.photo.id).toBe(x)
     expect(body.data.photo.reference_count).toBe(2)
+  })
+})
+
+describe('#140: the database refuses to delete media an item still holds', () => {
+  let dir = ''
+  beforeAll(async () => {
+    dir = await fs.mkdtemp(path.join(os.tmpdir(), 'mrc-media-'))
+  })
+  afterAll(async () => {
+    await fs.rm(dir, { recursive: true, force: true })
+  })
+
+  const appWith = (registry: SchemaRegistry, storage: StorageAdapter) => createCmsApp({ storage, registry, db }).app
+
+  // The in-use check reads the registry; the page table keeps the photo column
+  // and its foreign key. An app whose registry lacks the photo field passes the
+  // check for a photo the page holds, as a check that ran just before a save
+  // added the photo does.
+  function blindToPhoto(): SchemaRegistry {
+    const registry = structuredClone(fx.registry)
+    const page = registry.content_types[fx.names.page] as ParsedContentType
+    page.fields = page.fields.filter((f) => f.name !== 'photo')
+    return registry
+  }
+
+  // A media row whose file exists in local storage under `dir`.
+  async function mediaWithFile(): Promise<{ id: string; file: string }> {
+    const key = `image/${crypto.randomUUID()}.png`
+    const file = path.join(dir, key)
+    await fs.mkdir(path.dirname(file), { recursive: true })
+    await fs.writeFile(file, 'png')
+    const r = await db.execute(
+      sql`INSERT INTO media (type, url, mime_type, file_size) VALUES ('image', ${`http://localhost/uploads/${key}`}, 'image/png', 1) RETURNING id`
+    )
+    const id = (r.rows[0] as { id: string }).id
+    seededMedia.push(id)
+    return { id, file }
+  }
+
+  const mediaRows = async (id: string) => (await db.execute(sql`SELECT 1 FROM media WHERE id = ${id}`)).rows.length
+  const photoOf = async (pageId: string) =>
+    ((await db.execute(sql.raw(`SELECT photo FROM "${t.page}" WHERE id = '${pageId}'`))).rows[0] as { photo: string | null }).photo
+
+  it('answers 409 MEDIA_IN_USE for media used after the in-use check, and keeps its file', async () => {
+    // MUTATION: keep ON DELETE SET NULL (the delete answers 200 and clears the
+    // page's photo), or delete the file before the row (the media survives
+    // with its file gone).
+    const { id, file } = await mediaWithFile()
+    const page = await create({ photo: id })
+    const blind = appWith(blindToPhoto(), createLocalAdapter({ upload_dir: dir }))
+    const res = await authenticatedRequest(blind, 'admin', 'DELETE', `/admin/api/media/${id}`)
+    expect(res.status).toBe(409)
+    expect(((await res.json()) as { error: { code: string } }).error.code).toBe('MEDIA_IN_USE')
+    expect(await mediaRows(id)).toBe(1)
+    expect(await photoOf(page.id)).toBe(id)
+    expect(existsSync(file)).toBe(true)
+  })
+
+  it('deletes unused media and its file', async () => {
+    // MUTATION: skip the storage delete once the row is gone.
+    const { id, file } = await mediaWithFile()
+    const res = await authenticatedRequest(appWith(fx.registry, createLocalAdapter({ upload_dir: dir })), 'admin', 'DELETE', `/admin/api/media/${id}`)
+    expect(res.status).toBe(200)
+    expect(await mediaRows(id)).toBe(0)
+    expect(existsSync(file)).toBe(false)
+  })
+
+  it('keeps the delete when storage fails to remove the file afterwards', async () => {
+    // MUTATION: answer 502 after the row is gone. The media has left the
+    // library, and a retry can only answer 404.
+    const { id } = await mediaWithFile()
+    const failing: StorageAdapter = {
+      ...createLocalAdapter({ upload_dir: dir }),
+      async delete() {
+        throw new Error('storage down')
+      },
+    }
+    const res = await authenticatedRequest(appWith(fx.registry, failing), 'admin', 'DELETE', `/admin/api/media/${id}`)
+    expect(res.status).toBe(200)
+    expect(await mediaRows(id)).toBe(0)
   })
 })

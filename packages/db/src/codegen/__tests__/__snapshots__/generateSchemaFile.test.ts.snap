@@ -84,7 +84,7 @@ export const content_article = s.pgTable('content_article', {
   updated_at: s.timestamp('updated_at').defaultNow().notNull(),
   title: s.varchar('title', { length: 255 }).notNull(),
   body: s.text('body').notNull(),
-  cover: s.uuid('cover').references(() => media.id, { onDelete: 'set null' }),
+  cover: s.uuid('cover').references(() => media.id, { onDelete: 'restrict' }),
   category: s.uuid('category').references(() => taxonomy_category.id, { onDelete: 'set null' }),
   published_at: s.timestamp('published_at'),
   priority: s.integer('priority'),

@@ -7,6 +7,7 @@ import { createAdminPaths } from '../../paths.js'
 import { parsePagination } from '../query-params.js'
 import { requireUuidParam } from '../../middleware/uuid-param.js'
 import { bodyNotAnObject, readJsonObject } from '../../json-body.js'
+import { isForeignKeyViolation } from '../../references-in-use.js'
 
 // ─── Accepted MIME types ──────────────────────────────────────────────────────
 
@@ -460,8 +461,8 @@ export function registerAdminMediaRoutes(
         )
       }
 
-      if (item.reference_count > 0) {
-        return c.json(
+      const inUse = () =>
+        c.json(
           {
             ok: false,
             error: {
@@ -471,6 +472,17 @@ export function registerAdminMediaRoutes(
           },
           409
         )
+
+      if (item.reference_count > 0) return inUse()
+
+      // The row goes first. A save that adds this media after the check above
+      // makes the database refuse the delete (media foreign keys are RESTRICT,
+      // #140), and the file must still be there for the item that shows it.
+      try {
+        await mediaRepo.delete(id)
+      } catch (err) {
+        if (isForeignKeyViolation(err)) return inUse()
+        throw err
       }
 
       // Derive storage key from URL.
@@ -484,20 +496,14 @@ export function registerAdminMediaRoutes(
         ? pathname.slice(uploadIdx + '/upload/'.length)
         : pathname.replace(/^\//, '')
 
+      // The media is gone from the library, so the delete has succeeded. A file
+      // storage failed to remove is left behind and logged, not reported as a
+      // failed delete that a retry could only answer with 404.
       try {
         await storage.delete(key)
       } catch (err) {
-        console.error('[media] storage.delete error:', err)
-        return c.json(
-          {
-            ok: false,
-            error: { code: 'STORAGE_ERROR', message: 'Failed to delete file from storage' },
-          },
-          502
-        )
+        console.error(`[media] deleted media ${id}, but storage failed to remove ${key}:`, err)
       }
-
-      await mediaRepo.delete(id)
 
       return c.json({ ok: true })
     }
