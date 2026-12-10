@@ -115,6 +115,18 @@ function whereFragment(conds: SQL[]): SQL {
     : sql``
 }
 
+// The INSERT a create runs for an item's row, with the id it assigns, so the
+// admin create route can run it in one transaction with the item's relation
+// rows (#144). RETURNING * gives back the stored row.
+export function insertRowStatement(tableName: string, data: Record<string, unknown>): { id: string; statement: SQL } {
+  const id = crypto.randomUUID()
+  const record: Record<string, unknown> = { ...data, id, created_at: NOW, updated_at: NOW }
+  const entries = Object.entries(record).filter(([, v]) => v !== undefined)
+  const colsSql = sql.join(entries.map(([k]) => sql.raw(quoteIdent(k))), sql`, `)
+  const valsSql = sql.join(entries.map(([, v]) => sql`${v}`), sql`, `)
+  return { id, statement: sql`INSERT INTO ${sql.raw(quoteIdent(tableName))} (${colsSql}) VALUES (${valsSql}) RETURNING *` }
+}
+
 // ─── Factory ──────────────────────────────────────────────────────────────────
 
 export function createDrizzleContentRepository<T>(
@@ -249,19 +261,7 @@ export function createDrizzleContentRepository<T>(
     },
 
     async create(data: CreateInput<T>): Promise<T> {
-      const record: Record<string, unknown> = {
-        ...(data as Record<string, unknown>),
-        id: crypto.randomUUID(),
-        created_at: NOW,
-        updated_at: NOW,
-      }
-      const entries = Object.entries(record).filter(([, v]) => v !== undefined)
-      const colsSql = sql.join(entries.map(([k]) => sql.raw(quoteIdent(k))), sql`, `)
-      const valsSql = sql.join(entries.map(([, v]) => sql`${v}`), sql`, `)
-
-      const result = await db.execute(
-        sql`INSERT INTO ${tableRaw()} (${colsSql}) VALUES (${valsSql}) RETURNING *`
-      )
+      const result = await db.execute(insertRowStatement(tableName, data as Record<string, unknown>).statement)
       return result.rows[0] as T
     },
 

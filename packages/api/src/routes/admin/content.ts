@@ -18,9 +18,11 @@ import type { DrizzlePostgresInstance } from '@bobbykim/manguito-cms-db'
 import { checkFieldValues, emptyValuesToNull } from '../../field-values.js'
 import {
   persistParagraphField,
+  paragraphInsertStatements,
   deleteParagraphField,
-  deleteItemIfUnchanged,
   persistJunctionField,
+  junctionInsertStatements,
+  runInOneTransaction,
   junctionOrderBy,
   oneOrMany,
   paragraphItems,
@@ -40,6 +42,7 @@ import { projectRow, type Projectors } from '../../projector.js'
 import { createAdminPaths } from '../../paths.js'
 import { requireUuidParam } from '../../middleware/uuid-param.js'
 import { bodyNotAnObject, readJsonObject } from '../../json-body.js'
+import { insertRowStatement } from '../../repositories/content.js'
 
 // ─── SQL helpers ─────────────────────────────────────────────────────────────
 
@@ -134,16 +137,40 @@ async function valuesForPublishCheck(
   return { ...stored, ...body }
 }
 
-// Saves one write's paragraph fields and many-to-many links: every content and
-// taxonomy create and update goes through here, so the four routes cannot
-// drift apart. A field absent from the body is skipped: an update leaves it
+// What a write stores for its paragraph fields and many-to-many links, in field
+// order. A field absent from the body is skipped: an update leaves it
 // untouched, and on a create there is nothing stored for it yet.
+type RelationWrite =
+  | { kind: 'paragraph'; fieldName: string; pType: ParsedParagraphType; items: unknown[] }
+  | { kind: 'junction'; junction: NonNullable<NonNullable<ParsedField['db_column']>['junction']>; relatedIds: string[] }
+
+function relationWrites(registry: SchemaRegistry, fields: ParsedField[], body: Record<string, unknown>): RelationWrite[] {
+  const writes: RelationWrite[] = []
+  for (const f of fields) {
+    if (!Object.hasOwn(body, f.name)) continue
+    if (f.db_column === null) {
+      const pType = paragraphTypeOf(f, registry)
+      if (pType) writes.push({ kind: 'paragraph', fieldName: f.name, pType, items: paragraphItems(f, body[f.name]) })
+    } else if (f.db_column.junction) {
+      const value = body[f.name]
+      const relatedIds = Array.isArray(value) ? value.filter((v): v is string => typeof v === 'string') : []
+      writes.push({ kind: 'junction', junction: f.db_column.junction, relatedIds })
+    }
+  }
+  return writes
+}
+
+// Saves an update's paragraph fields and many-to-many links: the content and
+// taxonomy update routes both go through here, so they cannot drift apart.
 //
 // Each field commits on its own, so when a later field fails, the item row and
-// the earlier fields stay stored. An update keeps them; a create removes them
-// (createRelationFields). Media reference counts need no bookkeeping here:
-// they are derived from what is stored whenever media is read (media-usage.ts,
-// docs/adr/api/0014).
+// the earlier fields stay stored. Media reference counts need no bookkeeping
+// here: they are derived from what is stored whenever media is read
+// (media-usage.ts, docs/adr/api/0014).
+//
+// Returns false when the item was deleted while its paragraphs were being
+// saved: the save kept nothing, and the route answers 404 (#145). The fields
+// after it are skipped, since there is no item to save them for.
 async function persistRelationFields(
   db: DrizzlePostgresInstance | undefined,
   registry: SchemaRegistry,
@@ -151,52 +178,44 @@ async function persistRelationFields(
   body: Record<string, unknown>,
   itemId: string,
   ownerTable: string
-): Promise<void> {
-  if (!db) return
-  for (const f of fields) {
-    if (!Object.hasOwn(body, f.name)) continue
-    if (f.db_column === null) {
-      const pType = paragraphTypeOf(f, registry)
-      if (!pType) continue
-      await persistParagraphField(db, itemId, ownerTable, f.name, pType, paragraphItems(f, body[f.name]), registry)
-    } else if (f.db_column.junction) {
-      const value = body[f.name]
-      const relatedIds = Array.isArray(value) ? value.filter((v): v is string => typeof v === 'string') : []
-      await persistJunctionField(db, itemId, f.db_column.junction, relatedIds)
+): Promise<boolean> {
+  if (!db) return true
+  for (const w of relationWrites(registry, fields, body)) {
+    if (w.kind === 'paragraph') {
+      if (!(await persistParagraphField(db, itemId, ownerTable, w.fieldName, w.pType, w.items, registry))) return false
+    } else {
+      await persistJunctionField(db, itemId, w.junction, w.relatedIds)
     }
   }
+  return true
 }
 
-// The create routes' persistRelationFields. When a field fails, the item the
-// route just stored is removed with what was saved for it, and the error
-// propagates. The client is told the create failed, so nothing it can't see is
-// left behind, and a retry doesn't collide with the first attempt's slug
-// (#138). The item stays if another request has written to it since the create
-// (deleteItemIfUnchanged): that request was told its save worked. A failed
-// cleanup is logged: the save's own error is the one to report.
-async function createRelationFields(
+// Stores a new content item or taxonomy term with its paragraph fields and
+// many-to-many links in one transaction, and returns the stored row. Until it
+// commits nobody can read the item; if any field fails, nothing is stored, so
+// a retry starts clean (#138, #144). A new item has no rows to replace, so
+// unlike an update this needs no locks or deletes.
+//
+// Without a db (route tests with a stub repository) there is nowhere to store
+// relations, and the repository stores the row.
+async function createWithRelationFields(
   db: DrizzlePostgresInstance | undefined,
   registry: SchemaRegistry,
+  repo: { create(data: never): Promise<unknown> },
+  ownerTable: string,
+  columnData: Record<string, unknown>,
   fields: ParsedField[],
-  body: Record<string, unknown>,
-  itemId: string,
-  ownerTable: string
-): Promise<void> {
-  try {
-    await persistRelationFields(db, registry, fields, body, itemId, ownerTable)
-  } catch (err) {
-    // persistRelationFields writes nothing without a db, so it failed with one.
-    try {
-      const paragraphFields = fields.flatMap((f) => {
-        const pType = paragraphTypeOf(f, registry)
-        return pType ? [{ fieldName: f.name, pType }] : []
-      })
-      await deleteItemIfUnchanged(db!, ownerTable, itemId, paragraphFields, registry)
-    } catch (cleanupErr) {
-      console.error('[content] removing a create that failed partway:', cleanupErr)
-    }
-    throw err
-  }
+  body: Record<string, unknown>
+): Promise<Record<string, unknown>> {
+  if (!db) return (await repo.create(columnData as never)) as Record<string, unknown>
+  const row = insertRowStatement(ownerTable, columnData)
+  const relations = relationWrites(registry, fields, body).flatMap((w) =>
+    w.kind === 'paragraph'
+      ? paragraphInsertStatements(row.id, ownerTable, w.fieldName, w.pType, w.items, registry)
+      : junctionInsertStatements(w.junction, row.id, w.relatedIds)
+  )
+  const results = await runInOneTransaction(db, [row.statement, ...relations])
+  return results[0]![0]!
 }
 
 // Removes every paragraph row an item owns, nested rows included. Paragraph
@@ -675,13 +694,10 @@ export function registerAdminContentRoutes(
           columnData['base_path_id'] = basePathId
         }
 
-        const item = await repo.create(columnData as Parameters<typeof repo.create>[0])
-        const itemId = (item as Record<string, unknown>)['id'] as string
-
-        await createRelationFields(db, registry, contentType.fields, body, itemId, contentType.db.table_name)
+        const item = await createWithRelationFields(db, registry, repo, contentType.db.table_name, columnData, contentType.fields, body)
 
         // Outbound boundary: rows are storage-keyed; responses speak labels.
-        const data = projectRow(item as Record<string, unknown>, typeName, projectors)
+        const data = projectRow(item, typeName, projectors)
 
         return c.json({ ok: true, data }, 201)
     }
@@ -810,7 +826,12 @@ export function registerAdminContentRoutes(
           )
         }
 
-        await persistRelationFields(db, registry, contentType.fields, body, id, contentType.db.table_name)
+        if (!(await persistRelationFields(db, registry, contentType.fields, body, id, contentType.db.table_name))) {
+          return c.json(
+            { ok: false, error: { code: 'NOT_FOUND', message: 'Not found' } },
+            404
+          )
+        }
 
         // Outbound boundary: rows are storage-keyed; responses speak labels.
         const data = projectRow(updated as Record<string, unknown>, typeName, projectors)
@@ -1017,13 +1038,10 @@ export function registerAdminContentRoutes(
           taxColumnData[key] = storageBody[key]
         }
 
-        const item = await repo.create(taxColumnData as Parameters<typeof repo.create>[0])
-        const taxItemId = (item as Record<string, unknown>)['id'] as string
-
-        await createRelationFields(db, registry, taxonomyType.fields, body, taxItemId, taxonomyType.db.table_name)
+        const item = await createWithRelationFields(db, registry, repo, taxonomyType.db.table_name, taxColumnData, taxonomyType.fields, body)
 
         // Outbound boundary: rows are storage-keyed; responses speak labels.
-        const data = projectRow(item as Record<string, unknown>, typeName, projectors)
+        const data = projectRow(item, typeName, projectors)
 
         return c.json({ ok: true, data }, 201)
       }
@@ -1097,7 +1115,12 @@ export function registerAdminContentRoutes(
           )
         }
 
-        await persistRelationFields(db, registry, taxonomyType.fields, body, id, taxonomyType.db.table_name)
+        if (!(await persistRelationFields(db, registry, taxonomyType.fields, body, id, taxonomyType.db.table_name))) {
+          return c.json(
+            { ok: false, error: { code: 'NOT_FOUND', message: 'Taxonomy term not found' } },
+            404
+          )
+        }
 
         // Outbound boundary: rows are storage-keyed; responses speak labels.
         const data = projectRow(updated as Record<string, unknown>, typeName, projectors)

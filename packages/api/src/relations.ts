@@ -105,6 +105,9 @@ export async function ownParagraphRowIds(
 // cleanup takes this field's lock and waits. A delete that removes the
 // paragraphs first (an item one of whose own paragraphs refers back to it) can
 // still lose this race, and leave the rows saved between its two steps.
+//
+// Returns whether the item still existed at the end of the save, so a route can
+// answer 404 rather than report a save that kept nothing (#145).
 export async function persistParagraphField(
   db: DrizzlePostgresInstance,
   itemId: string,
@@ -113,19 +116,35 @@ export async function persistParagraphField(
   pType: ParsedParagraphType,
   items: unknown[],
   registry?: SchemaRegistry
-): Promise<void> {
+): Promise<boolean> {
+  const parent = sql.raw(quoteIdent(parentType))
   const deletes = paragraphDeleteStatements(pType, sql`parent_id = ${itemId}`, fieldName, registry)
-  const rowsByTable = new Map<string, Array<Record<string, unknown>>>()
-  collectParagraphRows(itemId, parentType, fieldName, pType, items, registry, rowsByTable)
-  const inserts = [...rowsByTable].flatMap(([table, rows]) => insertRowsStatements(table, rows))
-  const parentGone = sql`parent_id = ${itemId} AND NOT EXISTS (SELECT 1 FROM ${sql.raw(quoteIdent(parentType))} WHERE id = ${itemId})`
+  const inserts = paragraphInsertStatements(itemId, parentType, fieldName, pType, items, registry)
+  const parentGone = sql`parent_id = ${itemId} AND NOT EXISTS (SELECT 1 FROM ${parent} WHERE id = ${itemId})`
   const removeIfParentGone = inserts.length > 0 ? paragraphDeleteStatements(pType, parentGone, fieldName, registry) : []
-  await runInOneTransaction(db, [
+  const results = await runInOneTransaction(db, [
     paragraphFieldLock(itemId, fieldName),
     ...deletes,
     ...inserts,
     ...removeIfParentGone,
+    sql`SELECT EXISTS (SELECT 1 FROM ${parent} WHERE id = ${itemId}) AS present`,
   ])
+  return results[results.length - 1]![0]!['present'] === true
+}
+
+// The INSERTs that store one paragraph field's items under `parentId`, nested
+// items included. Each item gets a fresh row id.
+export function paragraphInsertStatements(
+  parentId: string,
+  parentType: string,
+  fieldName: string,
+  pType: ParsedParagraphType,
+  items: unknown[],
+  registry?: SchemaRegistry
+): SQL[] {
+  const rowsByTable = new Map<string, Array<Record<string, unknown>>>()
+  collectParagraphRows(parentId, parentType, fieldName, pType, items, registry, rowsByTable)
+  return [...rowsByTable].flatMap(([table, rows]) => insertRowsStatements(table, rows))
 }
 
 // Deletes all paragraph rows for one field of one parent (used when the parent is
@@ -144,32 +163,6 @@ export async function deleteParagraphField(
     paragraphFieldLock(itemId, fieldName),
     ...deletes,
   ])
-}
-
-// Removes an item and its rows in `paragraphFields`, but only while nothing has
-// written to the item since it was created: every update sets updated_at, and a
-// create stores it equal to created_at. A failed create uses it to undo itself
-// without removing a save another request made to the item in the meantime.
-//
-// One transaction, which first locks the row: an update arriving meanwhile
-// waits, then finds the row gone. Paragraph rows go before the row, since one
-// may refer back to it. Returns whether the item was removed.
-export async function deleteItemIfUnchanged(
-  db: DrizzlePostgresInstance,
-  table: string,
-  itemId: string,
-  paragraphFields: Array<{ fieldName: string; pType: ParsedParagraphType }>,
-  registry?: SchemaRegistry
-): Promise<boolean> {
-  const tbl = sql.raw(quoteIdent(table))
-  const unchanged = sql`id = ${itemId} AND updated_at = created_at`
-  const ofUnchangedItem = sql`parent_id = ${itemId} AND EXISTS (SELECT 1 FROM ${tbl} WHERE ${unchanged})`
-  const results = await runInOneTransaction(db, [
-    sql`SELECT 1 FROM ${tbl} WHERE id = ${itemId} FOR UPDATE`,
-    ...paragraphFields.flatMap((f) => paragraphDeleteStatements(f.pType, ofUnchangedItem, f.fieldName, registry)),
-    sql`DELETE FROM ${tbl} WHERE ${unchanged} RETURNING id`,
-  ])
-  return results[results.length - 1]!.length > 0
 }
 
 // DELETEs for one paragraph field's rows under the parents `parentFilter`
@@ -286,9 +279,21 @@ function paragraphFieldLock(parentId: string, fieldName: string): SQL {
 export async function persistJunctionField(
   db: DrizzlePostgresInstance,
   itemId: string,
-  junction: { table_name: string; left_column: string; right_column: string; order_column: boolean },
+  junction: JunctionTable,
   relatedIds: string[]
 ): Promise<void> {
+  await runInOneTransaction(db, [
+    itemLock(`${junction.table_name}:${itemId.toLowerCase()}`),
+    sql`DELETE FROM ${sql.raw(quoteIdent(junction.table_name))} WHERE ${sql.raw(quoteIdent(junction.left_column))} = ${itemId}`,
+    ...junctionInsertStatements(junction, itemId, relatedIds),
+  ])
+}
+
+type JunctionTable = { table_name: string; left_column: string; right_column: string; order_column: boolean }
+
+// The INSERT that links `itemId` to `relatedIds`, in order; none for an empty
+// list. A repeated id is stored once, at its first position.
+export function junctionInsertStatements(junction: JunctionTable, itemId: string, relatedIds: string[]): SQL[] {
   const tbl = sql.raw(quoteIdent(junction.table_name))
   const left = sql.raw(quoteIdent(junction.left_column))
   const right = sql.raw(quoteIdent(junction.right_column))
@@ -299,24 +304,18 @@ export async function persistJunctionField(
     seen.add(key)
     return true
   })
-  const statements: SQL[] = [
-    itemLock(`${junction.table_name}:${itemId.toLowerCase()}`),
-    sql`DELETE FROM ${tbl} WHERE ${left} = ${itemId}`,
+  if (ids.length === 0) return []
+  const rows = sql.join(
+    ids.map((rid, position) =>
+      junction.order_column ? sql`(${itemId}, ${rid}, ${position})` : sql`(${itemId}, ${rid})`
+    ),
+    sql`, `
+  )
+  return [
+    junction.order_column
+      ? sql`INSERT INTO ${tbl} (${left}, ${right}, "order") VALUES ${rows} ON CONFLICT DO NOTHING`
+      : sql`INSERT INTO ${tbl} (${left}, ${right}) VALUES ${rows} ON CONFLICT DO NOTHING`,
   ]
-  if (ids.length > 0) {
-    const rows = sql.join(
-      ids.map((rid, position) =>
-        junction.order_column ? sql`(${itemId}, ${rid}, ${position})` : sql`(${itemId}, ${rid})`
-      ),
-      sql`, `
-    )
-    statements.push(
-      junction.order_column
-        ? sql`INSERT INTO ${tbl} (${left}, ${right}, "order") VALUES ${rows} ON CONFLICT DO NOTHING`
-        : sql`INSERT INTO ${tbl} (${left}, ${right}) VALUES ${rows} ON CONFLICT DO NOTHING`
-    )
-  }
-  await runInOneTransaction(db, statements)
 }
 
 // Runs statements in order in one READ COMMITTED transaction and returns each
@@ -324,7 +323,7 @@ export async function persistJunctionField(
 // interactive transaction on node-postgres. The node-postgres path needs a
 // Pool, as Drizzle's transaction() does: on a single Client, concurrent calls
 // would share one session.
-async function runInOneTransaction(
+export async function runInOneTransaction(
   db: DrizzlePostgresInstance,
   statements: SQL[]
 ): Promise<Array<Array<Record<string, unknown>>>> {
