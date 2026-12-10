@@ -7,6 +7,7 @@ import { getTestDb, testParsedSchema } from '@bobbykim/manguito-cms-test-utils'
 import { createMediaReferenceCounter } from '../media-usage'
 import { makeMediaUsageFixture } from './media-usage.fixture'
 import { insertParagraph, parseOrThrow, tableSql } from './relation-cardinality.fixture'
+import { neonHttpOver } from './neon-http'
 
 const fx = makeMediaUsageFixture('muint')
 const t = fx.tables
@@ -164,5 +165,30 @@ describe('createMediaReferenceCounter', () => {
     expect((await plainCounter.count([m])).get(m)).toBe(0)
     const r = await db.execute(sql`SELECT id FROM media WHERE id = ${m} AND ${plainCounter.isReferenced(sql.raw('media.id'))}`)
     expect(r.rows).toHaveLength(0)
+  })
+})
+
+// The count query binds its ids as one uuid[] parameter, and the orphaned
+// filter inlines the whole path union. Both must also run through Drizzle's
+// neon-http driver, the serverless deployment's.
+describe('createMediaReferenceCounter on Neon HTTP', () => {
+  it('counts through the neon-http driver', async () => {
+    // MUTATION: bind ids in a form only node-postgres accepts.
+    const m = await insertMedia()
+    const page = await insertPage(m)
+    await insertCard(page, 'cards', m)
+    const counts = await createMediaReferenceCounter(neonHttpOver(db), fx.registry).count([m])
+    expect(counts.get(m)).toBe(1)
+  })
+
+  it('filters held media through the neon-http driver', async () => {
+    const held = await insertMedia()
+    const unheld = await insertMedia()
+    await insertPage(held)
+    const neon = neonHttpOver(db)
+    const r = await neon.execute(
+      sql`SELECT id FROM media WHERE id = ANY(${sql.param([held, unheld])}::uuid[]) AND ${createMediaReferenceCounter(neon, fx.registry).isReferenced(sql.raw('media.id'))}`
+    )
+    expect((r.rows as Array<{ id: string }>).map((row) => row.id)).toEqual([held])
   })
 })
