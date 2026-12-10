@@ -130,9 +130,9 @@ export function isMissing(value: unknown): boolean {
 
 // Required fields inside paragraph items. A required field that has its own
 // column is NOT NULL in the paragraph table, so an item missing it makes
-// Postgres refuse the insert, after persistParagraphField has already deleted
-// the field's stored rows. Checked here, before any write, at every nesting
-// level. Column-less fields (a nested paragraph, a many-to-many list) cannot
+// Postgres refuse the insert: a 500, after the item's row and any field saved
+// before this one have changed (the field's own delete rolls back with its
+// insert). Checked here, before any write, at every nesting level. Column-less fields (a nested paragraph, a many-to-many list) cannot
 // make the insert fail and are not checked.
 export function checkRequiredInParagraphItems(
   fields: ParsedField[],
@@ -192,7 +192,7 @@ function collectReferences(
 
 // Foreign-key ids (references and media) that point at no row. A missing target
 // makes Postgres refuse the insert on its foreign key (23503) part-way through a
-// write that has already deleted the field's old links or paragraph rows. An id
+// write, after the item's row and any field saved before it have changed. An id
 // that is not a UUID counts as missing without a query: Postgres would refuse it
 // as a uuid (22P02) inside the lookup itself. One query per target table, run in
 // parallel. Unpublished targets exist and pass.

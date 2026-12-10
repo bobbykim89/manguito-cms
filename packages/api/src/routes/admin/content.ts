@@ -249,8 +249,9 @@ async function deleteItemCascade(
   // go first then. The trade-off: a use added between the check and the
   // delete, in this case only, leaves the item without its paragraphs.
   //
-  // Not covered: if deleteOwnParagraphs itself fails partway, some rows are
-  // gone and others remain. Which media the remaining rows still hold is not
+  // Not covered: if deleteOwnParagraphs itself fails partway, the fields it
+  // finished are gone and the rest remain (each field's rows go in one
+  // transaction). Which media the remaining rows still hold is not
   // known without reading them again, so nothing is released and the error
   // propagates. Those counts stay too high, which never orphans media in use.
   const paragraphDeltas = await deleteOwnParagraphs(db, registry, fields, id)

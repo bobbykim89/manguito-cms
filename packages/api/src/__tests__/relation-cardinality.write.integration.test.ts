@@ -5,7 +5,8 @@ import { signToken } from '../auth/jwt'
 import { createTestApp } from './test-app'
 import type { DrizzlePostgresInstance } from '@bobbykim/manguito-cms-db'
 import { drizzle as drizzleNeon } from 'drizzle-orm/neon-http'
-import { persistJunctionField } from '../relations'
+import { persistJunctionField, persistParagraphField, deleteParagraphField } from '../relations'
+import type { MediaDelta } from '../media-references'
 import {
   makeCardinalityFixture,
   createFixtureTables,
@@ -297,6 +298,156 @@ describe('many-to-many links keep their order and store each id once', () => {
   })
 })
 
+// #131: overlapping saves of one paragraph field, and a save overlapping the
+// field's delete. Each must leave one write's rows, and the media changes they
+// report must add up to what is stored.
+describe('overlapping paragraph writes', () => {
+  const media = { old: '', a: '', b: '' }
+
+  beforeAll(async () => {
+    for (const k of ['old', 'a', 'b'] as const) {
+      const r = await db.execute(
+        sql`INSERT INTO media (type, url, mime_type, file_size) VALUES ('image', ${`https://x/rcwrite-${k}.png`}, 'image/png', 1) RETURNING id`
+      )
+      media[k] = (r.rows[0] as { id: string }).id
+    }
+  })
+
+  afterAll(async () => {
+    await db.execute(sql`DELETE FROM media WHERE id IN (${media.old}, ${media.a}, ${media.b})`)
+  })
+
+  const cardType = () => fx.registry.paragraph_types[fx.names.card]!
+  const saveCards = (conn: DrizzlePostgresInstance, postId: string, items: unknown[]) =>
+    persistParagraphField(conn, postId, fx.tables.post, 'cards', cardType(), items, fx.registry)
+
+  async function storedCards(postId: string) {
+    const r = await db.execute(
+      sql.raw(`SELECT id, heading, card_image FROM "${fx.tables.card}" WHERE parent_id = '${postId}' AND parent_field = 'cards' ORDER BY "order"`)
+    )
+    return r.rows as Array<{ id: string; heading: string; card_image: string | null }>
+  }
+  async function nestedLinks(postId: string) {
+    return countRows(db, fx.tables.link, `parent_field = 'card_link' AND parent_id IN (SELECT id FROM "${fx.tables.card}" WHERE parent_id = '${postId}')`)
+  }
+  // Per media id: times added minus times removed, over every write.
+  function net(...deltas: MediaDelta[]) {
+    const out: Record<string, number> = {}
+    for (const d of deltas) {
+      for (const id of d.added) out[id] = (out[id] ?? 0) + 1
+      for (const id of d.removed) out[id] = (out[id] ?? 0) - 1
+    }
+    for (const id of Object.keys(out)) if (out[id] === 0) delete out[id]
+    return out
+  }
+
+  async function overlappingSaves(conn: DrizzlePostgresInstance) {
+    const saveA = [
+      { heading: 'a1', card_tag: tagA, card_image: media.a, card_link: { url: 'a1' } },
+      { heading: 'a2', card_tag: tagA, card_link: { url: 'a2' } },
+    ]
+    const saveB = [{ heading: 'b1', card_tag: tagB, card_image: media.b }]
+    for (let round = 0; round < 10; round++) {
+      const { body } = await create({})
+      const postId = body.data!.id
+      const before = await saveCards(db, postId, [{ heading: 'old', card_tag: tagA, card_image: media.old }])
+      const [dA, dB] = await Promise.all([saveCards(conn, postId, saveA), saveCards(conn, postId, saveB)])
+      const headings = (await storedCards(postId)).map((c) => c.heading)
+      expect([['a1', 'a2'], ['b1']]).toContainEqual(headings)
+      const aWon = headings[0] === 'a1'
+      expect(await nestedLinks(postId)).toBe(aWon ? 2 : 0)
+      // The old card's media is released once, and only the stored list's media stays counted.
+      expect(net(before, dA, dB)).toEqual({ [aWon ? media.a : media.b]: 1 })
+    }
+  }
+
+  it('leave one save\'s cards, and media counts that match them, on node-postgres', async () => {
+    // MUTATION: read the old rows' media before the lock, or run the deletes
+    // and inserts outside one locked transaction. Both saves then report the
+    // old card's media as removed, or the post keeps cards from both saves.
+    await overlappingSaves(db)
+  })
+
+  it('leave one save\'s cards, and media counts that match them, on Neon HTTP', async () => {
+    // MUTATION: as above, through db.batch.
+    await overlappingSaves(neonHttpOver(db))
+  })
+
+  it('a save overlapping the field\'s delete leaves one write\'s result, with matching media counts', async () => {
+    // MUTATION: leave deleteParagraphField unlocked, or have it read media
+    // before deleting. The delete and the save then both release the old
+    // card's media, or the delete reports media it never removed.
+    for (let round = 0; round < 10; round++) {
+      const { body } = await create({})
+      const postId = body.data!.id
+      const before = await saveCards(db, postId, [{ heading: 'old', card_tag: tagA, card_image: media.old }])
+      const [dDel, dSave] = await Promise.all([
+        deleteParagraphField(db, postId, 'cards', cardType(), fx.registry),
+        saveCards(db, postId, [{ heading: 'new', card_tag: tagA, card_image: media.a }]),
+      ])
+      const stored = await storedCards(postId)
+      expect([[], ['new']]).toContainEqual(stored.map((c) => c.heading))
+      expect(net(before, dDel, dSave)).toEqual(stored.length > 0 ? { [media.a]: 1 } : {})
+    }
+  })
+
+  it('a save whose insert fails keeps the field\'s old cards', async () => {
+    // MUTATION: run the statements outside one transaction. The delete then
+    // stands when the insert fails on its foreign key, and the old card is lost.
+    const { body } = await create({})
+    const postId = body.data!.id
+    await saveCards(db, postId, [{ heading: 'old', card_tag: tagA }])
+    const missingTag = '00000000-0000-4000-8000-0000000000fe'
+    await expect(saveCards(db, postId, [{ heading: 'new', card_tag: missingTag }])).rejects.toThrow()
+    expect((await storedCards(postId)).map((c) => c.heading)).toEqual(['old'])
+  })
+
+  it('a save that commits while the field is being deleted leaves no nested rows behind', async () => {
+    // MUTATION: leave deleteParagraphField unlocked. The save then commits
+    // between the delete's two statements, the second deletes the save's new
+    // card, and the card's nested link is left with no parent.
+    const { body } = await create({})
+    const postId = body.data!.id
+    await saveCards(db, postId, [{ heading: 'old', card_tag: tagA }])
+    let resume: () => void = () => {}
+    const resumed = new Promise<void>((resolve) => { resume = resolve })
+    let paused: () => void = () => {}
+    const reachedPause = new Promise<void>((resolve) => { paused = resolve })
+    // Batch statements: 0 SET TRANSACTION, 1 the lock, 2 the nested links' delete, 3 the cards' delete.
+    const pausing = neonHttpOver(db, undefined, async (i) => {
+      if (i === 2) {
+        paused()
+        await resumed
+      }
+    })
+    const del = deleteParagraphField(pausing, postId, 'cards', cardType(), fx.registry)
+    await reachedPause
+    const save = saveCards(db, postId, [{ heading: 'new', card_tag: tagA, card_link: { url: 'orphan-check' } }])
+    save.catch(() => {})
+    const pool = (db as unknown as { $client: PgPool }).$client
+    await Promise.race([save, waitForAdvisoryLockWait(pool)])
+    resume()
+    await Promise.all([del, save])
+    expect(
+      await countRows(db, fx.tables.link, `url = 'orphan-check' AND parent_id NOT IN (SELECT id FROM "${fx.tables.card}")`)
+    ).toBe(0)
+    expect((await storedCards(postId)).map((c) => c.heading)).toEqual(['new'])
+  })
+})
+
+// Resolves once a session is waiting for an advisory lock.
+async function waitForAdvisoryLockWait(pool: PgPool): Promise<void> {
+  for (let i = 0; i < 250; i++) {
+    const res = (await pool.query(
+      `SELECT count(*)::int AS n FROM pg_stat_activity WHERE wait_event_type = 'Lock' AND wait_event = 'advisory'`,
+      []
+    )) as { rows: Array<{ n: number }> }
+    if (res.rows[0]!.n > 0) return
+    await new Promise((resolve) => setTimeout(resolve, 20))
+  }
+  throw new Error('no session was waiting for an advisory lock')
+}
+
 // Resolves once an INSERT into the table is waiting on a lock, so the test
 // commits the other writer's row only after the save's insert has met it.
 async function waitForInsertBlockedOn(pool: PgPool, table: string): Promise<void> {
@@ -320,8 +471,13 @@ type PgPool = {
 // Drizzle's neon-http batch() hands its statements to client.transaction(),
 // which Neon runs as one transaction on one connection; this client does the
 // same through a pooled node-postgres connection. defaultIsolation models a
-// database whose default_transaction_isolation isn't READ COMMITTED.
-function neonHttpOver(nodeDb: DrizzlePostgresInstance, defaultIsolation?: 'repeatable read'): DrizzlePostgresInstance {
+// database whose default_transaction_isolation isn't READ COMMITTED;
+// afterStatement runs after each statement, so a test can pause a transaction.
+function neonHttpOver(
+  nodeDb: DrizzlePostgresInstance,
+  defaultIsolation?: 'repeatable read',
+  afterStatement?: (index: number) => Promise<void>
+): DrizzlePostgresInstance {
   const pool = (nodeDb as unknown as { $client: PgPool }).$client
   type Pending = { text: string; params: unknown[] }
   const query = (text: string, params: unknown[] = []) => ({
@@ -336,7 +492,10 @@ function neonHttpOver(nodeDb: DrizzlePostgresInstance, defaultIsolation?: 'repea
       if (defaultIsolation) await client.query(`SET default_transaction_isolation = '${defaultIsolation}'`)
       await client.query('BEGIN')
       const results: unknown[] = []
-      for (const q of queries) results.push(await client.query(q.text, q.params))
+      for (const [i, q] of queries.entries()) {
+        results.push(await client.query(q.text, q.params))
+        await afterStatement?.(i)
+      }
       await client.query('COMMIT')
       return results
     } catch (e) {
