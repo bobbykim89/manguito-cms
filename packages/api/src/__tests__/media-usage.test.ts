@@ -11,14 +11,14 @@ const t = fx.tables
 
 describe('mediaReferencePaths', () => {
   it('lists a top-level media column with no hops', () => {
-    expect(mediaReferencePaths(fx.registry)).toContainEqual({ ownerTable: t.page, hops: [], mediaColumn: 'photo' })
+    expect(mediaReferencePaths(fx.registry)).toContainEqual({ ownerTable: t.page, hops: [], mediaColumn: 'photo', nullable: true })
   })
 
   it('lists each paragraph field of a shared paragraph type as its own path', () => {
     // MUTATION: key paths by paragraph table. Only one of the two would be listed.
     const paths = mediaReferencePaths(fx.registry)
-    expect(paths).toContainEqual({ ownerTable: t.page, hops: [{ table: t.card, parentField: 'cards' }], mediaColumn: 'card_image' })
-    expect(paths).toContainEqual({ ownerTable: t.page, hops: [{ table: t.card, parentField: 'extras' }], mediaColumn: 'card_image' })
+    expect(paths).toContainEqual({ ownerTable: t.page, hops: [{ table: t.card, parentField: 'cards' }], mediaColumn: 'card_image', nullable: true })
+    expect(paths).toContainEqual({ ownerTable: t.page, hops: [{ table: t.card, parentField: 'extras' }], mediaColumn: 'card_image', nullable: true })
   })
 
   it('walks nested paragraphs innermost first', () => {
@@ -27,11 +27,12 @@ describe('mediaReferencePaths', () => {
       ownerTable: t.page,
       hops: [{ table: t.inner, parentField: 'inner' }, { table: t.card, parentField: 'cards' }],
       mediaColumn: 'inner_file',
+      nullable: true,
     })
   })
 
   it('includes taxonomy owners', () => {
-    expect(mediaReferencePaths(fx.registry)).toContainEqual({ ownerTable: t.tag, hops: [], mediaColumn: 'icon' })
+    expect(mediaReferencePaths(fx.registry)).toContainEqual({ ownerTable: t.tag, hops: [], mediaColumn: 'icon', nullable: true })
   })
 
   it('lists every path exactly once', () => {
@@ -46,7 +47,23 @@ describe('mediaReferencePaths', () => {
     const tomb = makeMediaUsageFixture('mutomb')
     const photo = tomb.registry.content_types[tomb.names.page]!.fields.find((f) => f.name === 'photo')!
     photo.removed = true
-    expect(mediaReferencePaths(tomb.registry)).toContainEqual({ ownerTable: tomb.tables.page, hops: [], mediaColumn: 'photo' })
+    expect(mediaReferencePaths(tomb.registry)).toContainEqual({ ownerTable: tomb.tables.page, hops: [], mediaColumn: 'photo', nullable: true })
+  })
+
+  it('marks a required media column as not nullable', () => {
+    // MUTATION: read nullability from anything but the column. Deleting media
+    // would then try to clear a NOT NULL column instead of removing the row.
+    const required: SchemaRegistry = buildSchemaRegistry(
+      [
+        parseOrThrow(
+          { name: 'taxonomy--mureq_tag', label: 'Tag', type: 'taxonomy-type', fields: [{ name: 'icon', label: 'Icon', type: 'image', required: true }] },
+          'taxonomy-type'
+        ),
+      ],
+      { base_paths: [] },
+      testParsedSchema.roles
+    )
+    expect(mediaReferencePaths(required)).toEqual([{ ownerTable: 'taxonomy_mureq_tag', hops: [], mediaColumn: 'icon', nullable: false }])
   })
 
   it('returns no paths for a registry without media fields', () => {

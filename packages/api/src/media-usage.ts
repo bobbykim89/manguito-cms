@@ -26,6 +26,8 @@ export type MediaReferencePath = {
   hops: Array<{ table: string; parentField: string }>
   // On hops[0].table, or on ownerTable when hops is empty.
   mediaColumn: string
+  // Whether mediaColumn accepts NULL: false for a required media field.
+  nullable: boolean
 }
 
 function isMediaField(f: ParsedField): boolean {
@@ -42,7 +44,7 @@ export function mediaReferencePaths(registry: SchemaRegistry): MediaReferencePat
   // rejects paragraph cycles (CIRCULAR_REFERENCE), so this ends.
   const walk = (ownerTable: string, pType: ParsedParagraphType, hops: MediaReferencePath['hops']): void => {
     for (const f of pType.fields) {
-      if (isMediaField(f)) paths.push({ ownerTable, hops, mediaColumn: f.db_column!.column_name })
+      if (isMediaField(f)) paths.push({ ownerTable, hops, mediaColumn: f.db_column!.column_name, nullable: f.db_column!.nullable })
     }
     for (const f of pType.fields) {
       if (f.db_column !== null) continue
@@ -55,7 +57,7 @@ export function mediaReferencePaths(registry: SchemaRegistry): MediaReferencePat
   for (const owner of owners) {
     const ownerTable = owner.db.table_name
     for (const f of owner.fields) {
-      if (isMediaField(f)) paths.push({ ownerTable, hops: [], mediaColumn: f.db_column!.column_name })
+      if (isMediaField(f)) paths.push({ ownerTable, hops: [], mediaColumn: f.db_column!.column_name, nullable: f.db_column!.nullable })
     }
     for (const f of owner.fields) {
       if (f.db_column !== null) continue
@@ -128,4 +130,44 @@ export function createMediaReferenceCounter(db: DrizzlePostgresInstance, registr
       return sql`EXISTS (SELECT 1 FROM (${unionOf(paths, null)}) refs WHERE refs.media_id = ${mediaIdColumn})`
     },
   }
+}
+
+// The statements that delete media `id`, in order, for one transaction (one
+// batch on Neon HTTP, which can't branch, so every condition is in the SQL):
+//
+// 1. Lock the media row. A save that adds this media takes a key-share lock on
+//    it for its foreign-key check, so it waits until this commits and then
+//    finds the row gone; a save that already committed is seen below.
+// 2. If no item holds the media, release it from the rows that hold it anyway:
+//    paragraph rows no item reaches, which the count treats as holding nothing
+//    (docs/adr/api/0014). Media foreign keys are RESTRICT (docs/adr/core/0010),
+//    so those rows would otherwise refuse the delete although the media is
+//    listed as orphaned. A nullable column is cleared, as ON DELETE SET NULL
+//    did; a row whose required column holds it is deleted, since no item
+//    shows it.
+// 3. Delete the media if no item holds it. It returns the id it deleted, so no
+//    row means an item holds the media.
+//
+// A row outside the registry (a column left behind by a declined DROP) is not
+// released, and its foreign key refuses step 3.
+export function deleteMediaStatements(registry: SchemaRegistry, id: string): SQL[] {
+  const paths = mediaReferencePaths(registry)
+  const held = paths.length === 0 ? sql`false` : sql`EXISTS (${unionOf(paths, [id])})`
+  const releases = new Map<string, SQL>()
+  for (const p of paths) {
+    if (p.hops.length === 0) continue // an owner row's own column: always reached
+    const table = sql.raw(quoteIdent(p.hops[0]!.table))
+    const column = sql.raw(quoteIdent(p.mediaColumn))
+    releases.set(
+      `${p.hops[0]!.table}.${p.mediaColumn}`,
+      p.nullable
+        ? sql`UPDATE ${table} SET ${column} = NULL WHERE ${column} = ${id} AND NOT ${held}`
+        : sql`DELETE FROM ${table} WHERE ${column} = ${id} AND NOT ${held}`
+    )
+  }
+  return [
+    sql`SELECT 1 FROM media WHERE id = ${id} FOR UPDATE`,
+    ...releases.values(),
+    sql`DELETE FROM media WHERE id = ${id} AND NOT ${held} RETURNING id`,
+  ]
 }

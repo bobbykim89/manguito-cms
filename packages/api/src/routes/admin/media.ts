@@ -8,6 +8,7 @@ import { parsePagination } from '../query-params.js'
 import { requireUuidParam } from '../../middleware/uuid-param.js'
 import { bodyNotAnObject, readJsonObject } from '../../json-body.js'
 import { isForeignKeyViolation } from '../../references-in-use.js'
+import { MEDIA_IN_USE_MESSAGE } from '../../repositories/media.js'
 
 // ─── Accepted MIME types ──────────────────────────────────────────────────────
 
@@ -467,7 +468,7 @@ export function registerAdminMediaRoutes(
             ok: false,
             error: {
               code: 'MEDIA_IN_USE',
-              message: 'Cannot delete media that is referenced by content items',
+              message: MEDIA_IN_USE_MESSAGE,
             },
           },
           409
@@ -475,13 +476,13 @@ export function registerAdminMediaRoutes(
 
       if (item.reference_count > 0) return inUse()
 
-      // The row goes first. A save that adds this media after the check above
-      // makes the database refuse the delete (media foreign keys are RESTRICT,
-      // #140), and the file must still be there for the item that shows it.
+      // The row goes first, and the repository refuses it if an item holds the
+      // media by then (MEDIA_IN_USE), or a row it doesn't know does (a RESTRICT
+      // foreign key, #140). The file must still be there for whatever shows it.
       try {
         await mediaRepo.delete(id)
       } catch (err) {
-        if (isForeignKeyViolation(err)) return inUse()
+        if (isForeignKeyViolation(err) || (err as { code?: unknown }).code === 'MEDIA_IN_USE') return inUse()
         throw err
       }
 

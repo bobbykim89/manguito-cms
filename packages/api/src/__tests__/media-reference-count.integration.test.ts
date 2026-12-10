@@ -10,9 +10,12 @@ import { getTestDb, authenticatedRequest, seedRoleUsers } from '@bobbykim/mangui
 import { createTestApp } from './test-app'
 import { createCmsApp } from '../app'
 import { createLocalAdapter } from '../storage/adapters/local'
+import { createMediaRepository } from '../repositories/media'
 import { makeMediaUsageFixture } from './media-usage.fixture'
 import { mediaReferenceCount } from './media-reference-count'
-import { tableSql } from './relation-cardinality.fixture'
+import { tableSql, parseOrThrow } from './relation-cardinality.fixture'
+import { buildSchemaRegistry } from '@bobbykim/manguito-cms-core'
+import { neonHttpOver } from './neon-http'
 
 // #136 and #137: media reference counts come from the media columns when
 // media is read, so no write path can leave them wrong. Every write here goes
@@ -223,7 +226,8 @@ describe('#140: the database refuses to delete media an item still holds', () =>
     await fs.rm(dir, { recursive: true, force: true })
   })
 
-  const appWith = (registry: SchemaRegistry, storage: StorageAdapter) => createCmsApp({ storage, registry, db }).app
+  const appWith = (registry: SchemaRegistry, storage: StorageAdapter, conn: DrizzlePostgresInstance = db) =>
+    createCmsApp({ storage, registry, db: conn }).app
 
   // The in-use check reads the registry; the page table keeps the photo column
   // and its foreign key. An app whose registry lacks the photo field passes the
@@ -267,6 +271,124 @@ describe('#140: the database refuses to delete media an item still holds', () =>
     expect(await mediaRows(id)).toBe(1)
     expect(await photoOf(page.id)).toBe(id)
     expect(existsSync(file)).toBe(true)
+  })
+
+  // A card row holding `mediaId` that no item reaches: its parent is `parentId`
+  // under `parentField`. Returns the card's id.
+  async function cardHolding(mediaId: string, parentId: string, parentField: string): Promise<string> {
+    const r = await db.execute(sql.raw(
+      `INSERT INTO "${t.card}" (parent_id, parent_type, parent_field, card_image) VALUES ('${parentId}', '${t.page}', '${parentField}', '${mediaId}') RETURNING id`
+    ))
+    return (r.rows[0] as { id: string }).id
+  }
+  const cardImage = async (cardId: string) =>
+    ((await db.execute(sql.raw(`SELECT card_image FROM "${t.card}" WHERE id = '${cardId}'`))).rows[0] as { card_image: string | null }).card_image
+
+  async function deletesMediaOnlyAnOrphanedCardHolds(conn: DrizzlePostgresInstance) {
+    const { id, file } = await mediaWithFile()
+    const card = await cardHolding(id, crypto.randomUUID(), 'cards')
+    expect(await count(id)).toBe(0)
+    const res = await authenticatedRequest(appWith(fx.registry, createLocalAdapter({ upload_dir: dir }), conn), 'admin', 'DELETE', `/admin/api/media/${id}`)
+    expect(res.status).toBe(200)
+    expect(await mediaRows(id)).toBe(0)
+    expect(existsSync(file)).toBe(false)
+    expect(await cardImage(card)).toBeNull()
+  }
+
+  it('deletes media only a card under a deleted item holds, and clears it there, on node-postgres', async () => {
+    // MUTATION: delete the media row on its own. The card's RESTRICT foreign
+    // key refuses it, and media the Orphaned tab lists answers 409 forever.
+    await deletesMediaOnlyAnOrphanedCardHolds(db)
+  })
+
+  it('deletes media only a card under a deleted item holds, and clears it there, on Neon HTTP', async () => {
+    // MUTATION: as above, through db.batch.
+    await deletesMediaOnlyAnOrphanedCardHolds(neonHttpOver(db))
+  })
+
+  it('deletes media only a card under a paragraph field its type no longer declares holds', async () => {
+    // MUTATION: as above.
+    const { id } = await mediaWithFile()
+    const page = await create({})
+    const card = await cardHolding(id, page.id, 'retired_cards')
+    expect(await count(id)).toBe(0)
+    const res = await deleteMedia(id)
+    expect(res.status).toBe(200)
+    expect(await mediaRows(id)).toBe(0)
+    expect(await cardImage(card)).toBeNull()
+  })
+
+  it('keeps media a card an item reaches holds, and leaves the card alone', async () => {
+    // MUTATION: clear every row holding the media. The page's card loses its
+    // image and the media is deleted although the page shows it.
+    const { id } = await mediaWithFile()
+    const page = await create({ cards: [{ card_image: id }] })
+    await cardHolding(id, crypto.randomUUID(), 'cards')
+    const res = await deleteMedia(id)
+    expect(res.status).toBe(409)
+    expect(await mediaRows(id)).toBe(1)
+    const cards = (await db.execute(sql.raw(`SELECT card_image FROM "${t.card}" WHERE parent_id = '${page.id}'`))).rows
+    expect(cards).toEqual([{ card_image: id }])
+  })
+
+  it('deletes media only an unreachable row holds in a required media column, with that row', async () => {
+    // MUTATION: only clear nullable columns. The required column can't be
+    // cleared, its RESTRICT key refuses the delete, and the media is stuck.
+    const badge = parseOrThrow(
+      { name: 'paragraph--mrcreq_badge', label: 'Badge', type: 'paragraph-type', fields: [{ name: 'badge_image', label: 'Badge image', type: 'image', required: true }] },
+      'paragraph-type'
+    )
+    const owner = parseOrThrow(
+      {
+        name: 'content--mrcreq_owner', label: 'Owner', type: 'content-type', default_base_path: fx.basePath, only_one: false,
+        fields: [{ tab: { name: 'main', label: 'Main', fields: [{ name: 'badges', label: 'Badges', type: 'paragraph', ref: 'paragraph--mrcreq_badge', rel: 'one-to-many', required: false }] } }],
+      },
+      'content-type'
+    )
+    const registry = buildSchemaRegistry([badge, owner], { base_paths: [] }, fx.registry.roles)
+    const ownerType = registry.content_types['content--mrcreq_owner']!
+    const badgeType = registry.paragraph_types['paragraph--mrcreq_badge']!
+    const [ownerTable, badgeTable] = [ownerType.db.table_name, badgeType.db.table_name]
+    await db.execute(sql.raw(`DROP TABLE IF EXISTS "${badgeTable}", "${ownerTable}" CASCADE`))
+    await db.execute(sql.raw(tableSql(ownerTable, ownerType.system_fields, ownerType.fields)))
+    await db.execute(sql.raw(tableSql(badgeTable, badgeType.system_fields, badgeType.fields)))
+    try {
+      const { id } = await mediaWithFile()
+      await db.execute(sql.raw(
+        `INSERT INTO "${badgeTable}" (parent_id, parent_type, parent_field, badge_image) VALUES ('${crypto.randomUUID()}', '${ownerTable}', 'badges', '${id}')`
+      ))
+      const res = await authenticatedRequest(appWith(registry, createLocalAdapter({ upload_dir: dir })), 'admin', 'DELETE', `/admin/api/media/${id}`)
+      expect(res.status).toBe(200)
+      expect(await mediaRows(id)).toBe(0)
+      expect((await db.execute(sql.raw(`SELECT 1 FROM "${badgeTable}" WHERE badge_image = '${id}'`))).rows).toEqual([])
+    } finally {
+      await db.execute(sql.raw(`DROP TABLE IF EXISTS "${badgeTable}", "${ownerTable}" CASCADE`))
+    }
+  })
+
+  async function repositoryRefusesMediaAnItemHolds(conn: DrizzlePostgresInstance) {
+    // The route checks first; the repository's delete must refuse on its own
+    // too, for a save that adds the media after that check.
+    const { id } = await mediaWithFile()
+    const page = await create({ cards: [{ card_image: id }] })
+    const orphan = await cardHolding(id, crypto.randomUUID(), 'cards')
+    await expect(createMediaRepository(conn, fx.registry).delete(id)).rejects.toMatchObject({ code: 'MEDIA_IN_USE' })
+    expect(await mediaRows(id)).toBe(1)
+    expect((await db.execute(sql.raw(`SELECT card_image FROM "${t.card}" WHERE parent_id = '${page.id}'`))).rows).toEqual([{ card_image: id }])
+    // Nothing is released while an item holds the media.
+    expect(await cardImage(orphan)).toBe(id)
+  }
+
+  it('the repository refuses to delete media an item holds, on node-postgres', async () => {
+    // MUTATION: drop "AND NOT held" from the release or the delete. The
+    // orphaned card is cleared, or the page's card refuses through its key
+    // (23503) rather than MEDIA_IN_USE.
+    await repositoryRefusesMediaAnItemHolds(db)
+  })
+
+  it('the repository refuses to delete media an item holds, on Neon HTTP', async () => {
+    // MUTATION: as above, through db.batch.
+    await repositoryRefusesMediaAnItemHolds(neonHttpOver(db))
   })
 
   it('deletes unused media and its file', async () => {

@@ -2,7 +2,8 @@ import crypto from 'node:crypto'
 import { sql } from 'drizzle-orm'
 import type { DrizzlePostgresInstance } from '@bobbykim/manguito-cms-db'
 import { NOW } from '../db-now.js'
-import { createMediaReferenceCounter } from '../media-usage.js'
+import { createMediaReferenceCounter, deleteMediaStatements } from '../media-usage.js'
+import { runInOneTransaction } from '../relations.js'
 import type {
   SchemaRegistry,
   MediaRepository,
@@ -11,6 +12,10 @@ import type {
   MediaFindManyOptions,
   PaginatedResult,
 } from '@bobbykim/manguito-cms-core'
+
+// The message for a delete refused because an item holds the media, from the
+// repository and from the route's own check alike.
+export const MEDIA_IN_USE_MESSAGE = 'Cannot delete media that is referenced by content items'
 
 // reference_count is derived from the media columns on every read
 // (media-usage.ts, docs/adr/api/0014); the stored column is never returned.
@@ -104,8 +109,17 @@ export function createMediaRepository(db: DrizzlePostgresInstance, registry: Sch
       return (await withCounts([result.rows[0] as MediaItem]))[0]!
     },
 
+    // Deletes the media unless an item holds it, releasing it from rows no
+    // item reaches (deleteMediaStatements). Media an item holds is refused
+    // with MEDIA_IN_USE; a row the registry doesn't know refuses it through
+    // its foreign key (23503).
     async delete(id: string): Promise<void> {
-      await db.execute(sql`DELETE FROM ${TABLE} WHERE id = ${id}`)
+      const results = await runInOneTransaction(db, deleteMediaStatements(registry, id))
+      const existed = results[0]!.length > 0
+      const deleted = results[results.length - 1]!.length > 0
+      if (existed && !deleted) {
+        throw Object.assign(new Error(MEDIA_IN_USE_MESSAGE), { code: 'MEDIA_IN_USE' })
+      }
     },
   }
 }
