@@ -240,8 +240,8 @@ describe('many-to-many links keep their order and store each id once', () => {
       const { body } = await create({})
       const postId = body.data!.id
       await Promise.all([
-        persistJunctionField(conn, postId, junction, saveA),
-        persistJunctionField(conn, postId, junction, saveB),
+        persistJunctionField(conn, postId, fx.tables.post, junction, saveA),
+        persistJunctionField(conn, postId, fx.tables.post, junction, saveB),
       ])
       expect([saveA, saveB]).toContainEqual((await editRead(postId))['tags'])
     }
@@ -285,7 +285,7 @@ describe('many-to-many links keep their order and store each id once', () => {
         `INSERT INTO "${junction.table_name}" ("${junction.left_column}", "${junction.right_column}", "order") VALUES ($1, $2, 0)`,
         [postId, tagA]
       )
-      const save = persistJunctionField(db, postId, junction, [tagA])
+      const save = persistJunctionField(db, postId, fx.tables.post, junction, [tagA])
       save.catch(() => {})
       await waitForInsertBlockedOn(pool, junction.table_name)
       await other.query('COMMIT')
@@ -295,6 +295,31 @@ describe('many-to-many links keep their order and store each id once', () => {
       other.release()
     }
     expect((await editRead(postId))['tags']).toEqual([tagA])
+  })
+
+  // #145: a link save that passed the route's existence check before the item
+  // was deleted. It must report the item gone, whether it inserts links (which
+  // then fail their foreign key) or only clears them.
+  async function linkSaveAfterItemDeleted(conn: DrizzlePostgresInstance) {
+    const post = fx.registry.content_types[fx.names.post]!
+    const junction = post.fields.find((f) => f.name === 'tags')!.db_column!.junction!
+    const postId = (await create({})).body.data!.id
+    expect(await persistJunctionField(conn, postId, fx.tables.post, junction, [tagA])).toBe(true)
+    await db.execute(sql.raw(`DELETE FROM "${fx.tables.post}" WHERE id = '${postId}'`))
+    expect(await persistJunctionField(conn, postId, fx.tables.post, junction, [tagB])).toBe(false)
+    expect(await persistJunctionField(conn, postId, fx.tables.post, junction, [])).toBe(false)
+    expect(await countRows(db, fx.tables.tags, `left_id = '${postId}'`)).toBe(0)
+  }
+
+  it('a link save for an item deleted before it ran reports the item gone, on node-postgres (#145)', async () => {
+    // MUTATION: let the foreign-key failure propagate, or report the save done
+    // without checking the item. The update then answers 500 or 200.
+    await linkSaveAfterItemDeleted(db)
+  })
+
+  it('a link save for an item deleted before it ran reports the item gone, on Neon HTTP (#145)', async () => {
+    // MUTATION: as above, through db.batch.
+    await linkSaveAfterItemDeleted(neonHttpOver(db))
   })
 })
 
@@ -855,23 +880,53 @@ describe('a save that fails after its paragraphs committed', () => {
     expect(await countRows(db, fx.tables.card, `heading = '${slug}'`)).toBe(0)
   }
 
-  it('a PATCH whose item is deleted while it saves answers 404 and stores nothing (#145)', async () => {
+  it('a PATCH whose item is deleted while its paragraphs save answers 404 and stores nothing (#145)', async () => {
     // MUTATION: ignore that the item was gone when its cards were saved. The
     // PATCH then answers 200 for a save that kept nothing.
     const postId = (await create({})).body.data!.id
-    await holdingInserts(fx.tables.card, 'pass', async (gate) => {
-      const patch = authenticatedRequest(app, 'admin', 'PATCH', `${POSTS()}/${postId}`, {
-        body: { title: 'edited', cards: [{ heading: 'late', card_tag: tagA }] },
-      })
+    await patchWhileItemDeleted(`${POSTS()}/${postId}`, fx.tables.post, postId, fx.tables.card, {
+      title: 'edited',
+      cards: [{ heading: 'late', card_tag: tagA }],
+    })
+    expect(await countRows(db, fx.tables.card, `parent_id = '${postId}'`)).toBe(0)
+  })
+
+  it('a PATCH whose item is deleted while its links save answers 404 (#145)', async () => {
+    // MUTATION: let the link insert's foreign-key failure propagate (500).
+    const postId = (await create({})).body.data!.id
+    await patchWhileItemDeleted(`${POSTS()}/${postId}`, fx.tables.post, postId, fx.tables.tags, { tags: [tagA] })
+  })
+
+  it('a taxonomy PATCH whose term is deleted while its paragraph saves answers 404 (#145)', async () => {
+    // MUTATION: drop the taxonomy update's check of persistRelationFields.
+    const tagId = await insertTag(db, fx, `held-${++slugN}`)
+    await patchWhileItemDeleted(`/admin/api/taxonomy/${fx.names.tag}/${tagId}`, fx.tables.tag, tagId, fx.tables.link, {
+      tag_link: { url: 'late' },
+    })
+    expect(await countRows(db, fx.tables.link, `parent_id = '${tagId}'`)).toBe(0)
+  })
+
+  it('a taxonomy PATCH whose term is deleted while its links save answers 404 (#145)', async () => {
+    // MUTATION: as above, for its many-to-many field.
+    const tagId = await insertTag(db, fx, `held-${++slugN}`)
+    await patchWhileItemDeleted(`/admin/api/taxonomy/${fx.names.tag}/${tagId}`, fx.tables.tag, tagId, fx.tables.relatedTags, {
+      related_tags: [tagA],
+    })
+  })
+
+  // Sends a PATCH, holds it on its insert into `heldTable`, deletes the item
+  // meanwhile, then lets the PATCH finish: it must answer 404 NOT_FOUND.
+  async function patchWhileItemDeleted(path: string, itemTable: string, itemId: string, heldTable: string, body: Record<string, unknown>) {
+    await holdingInserts(heldTable, 'pass', async (gate) => {
+      const patch = authenticatedRequest(app, 'admin', 'PATCH', path, { body })
       await gate.waiting()
-      await db.execute(sql.raw(`DELETE FROM "${fx.tables.post}" WHERE id = '${postId}'`))
+      await db.execute(sql.raw(`DELETE FROM "${itemTable}" WHERE id = '${itemId}'`))
       gate.release()
       const res = await patch
       expect(res.status).toBe(404)
       expect(((await res.json()) as { error: { code: string } }).error.code).toBe('NOT_FOUND')
     })
-    expect(await countRows(db, fx.tables.card, `parent_id = '${postId}'`)).toBe(0)
-  })
+  }
 
   // Pauses every insert into `table` on an advisory lock this test holds. After
   // gate.release() each insert fails or goes ahead. gate.waiting() resolves once

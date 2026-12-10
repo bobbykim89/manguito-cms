@@ -4,6 +4,7 @@ import type { ParsedField, ParsedParagraphType, SchemaRegistry } from '@bobbykim
 import { relationCardinality, type Cardinality } from '@bobbykim/manguito-cms-core'
 import type { DrizzlePostgresInstance } from '@bobbykim/manguito-cms-db'
 import { NOW } from './db-now.js'
+import { hasSqlState } from './sql-state.js'
 import { paragraphTypeOf } from './relation-input.js'
 import type { MediaReferenceCounter } from './media-usage.js'
 
@@ -276,17 +277,32 @@ function paragraphFieldLock(parentId: string, fieldName: string): SQL {
 // snapshot would be taken before the lock wait.
 // ON CONFLICT DO NOTHING stays as a backstop for a writer that doesn't take the
 // lock, such as an older instance during a deploy.
+//
+// Returns whether the item (`ownerTable`'s row) still existed at the end of the
+// save, as persistParagraphField does (#145). An item deleted before the save
+// ran fails the insert's foreign key; that is reported as gone too.
 export async function persistJunctionField(
   db: DrizzlePostgresInstance,
   itemId: string,
+  ownerTable: string,
   junction: JunctionTable,
   relatedIds: string[]
-): Promise<void> {
-  await runInOneTransaction(db, [
-    itemLock(`${junction.table_name}:${itemId.toLowerCase()}`),
-    sql`DELETE FROM ${sql.raw(quoteIdent(junction.table_name))} WHERE ${sql.raw(quoteIdent(junction.left_column))} = ${itemId}`,
-    ...junctionInsertStatements(junction, itemId, relatedIds),
-  ])
+): Promise<boolean> {
+  const present = sql`SELECT EXISTS (SELECT 1 FROM ${sql.raw(quoteIdent(ownerTable))} WHERE id = ${itemId}) AS present`
+  try {
+    const results = await runInOneTransaction(db, [
+      itemLock(`${junction.table_name}:${itemId.toLowerCase()}`),
+      sql`DELETE FROM ${sql.raw(quoteIdent(junction.table_name))} WHERE ${sql.raw(quoteIdent(junction.left_column))} = ${itemId}`,
+      ...junctionInsertStatements(junction, itemId, relatedIds),
+      present,
+    ])
+    return results[results.length - 1]![0]!['present'] === true
+  } catch (err) {
+    // The other side of the foreign key, a linked item deleted meanwhile, is
+    // still an error.
+    if (hasSqlState(err, '23503') && (await db.execute(present)).rows[0]!['present'] !== true) return false
+    throw err
+  }
 }
 
 type JunctionTable = { table_name: string; left_column: string; right_column: string; order_column: boolean }

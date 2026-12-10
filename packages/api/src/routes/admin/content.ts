@@ -168,9 +168,9 @@ function relationWrites(registry: SchemaRegistry, fields: ParsedField[], body: R
 // here: they are derived from what is stored whenever media is read
 // (media-usage.ts, docs/adr/api/0014).
 //
-// Returns false when the item was deleted while its paragraphs were being
-// saved: the save kept nothing, and the route answers 404 (#145). The fields
-// after it are skipped, since there is no item to save them for.
+// Returns false when the item was deleted while its fields were being saved:
+// the save kept nothing, and the route answers 404 (#145). The fields after it
+// are skipped, since there is no item to save them for.
 async function persistRelationFields(
   db: DrizzlePostgresInstance | undefined,
   registry: SchemaRegistry,
@@ -184,7 +184,7 @@ async function persistRelationFields(
     if (w.kind === 'paragraph') {
       if (!(await persistParagraphField(db, itemId, ownerTable, w.fieldName, w.pType, w.items, registry))) return false
     } else {
-      await persistJunctionField(db, itemId, w.junction, w.relatedIds)
+      if (!(await persistJunctionField(db, itemId, ownerTable, w.junction, w.relatedIds))) return false
     }
   }
   return true
