@@ -400,6 +400,32 @@ describe('overlapping paragraph writes', () => {
     expect((await storedCards(postId)).map((c) => c.heading)).toEqual(['old'])
   })
 
+  // #133: a save that passed its existence check before the item was deleted
+  // reaches persistParagraphField after the delete and its paragraph cleanup
+  // committed, so the lock no longer orders them. Calling the save on an item
+  // whose row is gone is that interleaving.
+  async function saveAfterItemDeleted(conn: DrizzlePostgresInstance) {
+    const { body } = await create({})
+    const postId = body.data!.id
+    await db.execute(sql.raw(`DELETE FROM "${fx.tables.post}" WHERE id = '${postId}'`))
+    await saveCards(conn, postId, [{ heading: 'late', card_tag: tagA, card_image: media.a, card_link: { url: 'late' } }])
+    expect(await countRows(db, fx.tables.card, `parent_id = '${postId}'`)).toBe(0)
+    expect(await nestedLinks(postId)).toBe(0)
+    expect(await countRows(db, fx.tables.link, `url = 'late' AND parent_field = 'card_link'`)).toBe(0)
+  }
+
+  it('a save for an item deleted before it ran stores no paragraph rows, on node-postgres (#133)', async () => {
+    // MUTATION: insert the rows without checking, in the same transaction,
+    // that the item still exists. The card and its nested link are left
+    // pointing at a deleted item, and nothing ever removes them.
+    await saveAfterItemDeleted(db)
+  })
+
+  it('a save for an item deleted before it ran stores no paragraph rows, on Neon HTTP (#133)', async () => {
+    // MUTATION: as above, through db.batch.
+    await saveAfterItemDeleted(neonHttpOver(db))
+  })
+
   it('a save that commits while the field is being deleted leaves no nested rows behind', async () => {
     // MUTATION: leave deleteParagraphField unlocked. The save then commits
     // between the delete's two statements, the second deletes the save's new
@@ -782,18 +808,21 @@ describe('a save that fails after its paragraphs committed', () => {
       (r) => (r as { card_image: string | null }).card_image
     )
 
-  it('a create counts the media of the cards it stored', async () => {
-    // MUTATION: count from the request or from a stored counter the failed
-    // save never updated. The card and its image are stored, so the count is 1.
+  it('a create that fails partway stores nothing, so the retry succeeds (#138)', async () => {
+    // MUTATION: leave the item row and its saved cards in place when a later
+    // field fails. The retry then fails on the slug the first attempt holds.
     const slug = `partial-create-${++slugN}`
-    const res = await withTagLinksFailing(() =>
-      authenticatedRequest(app, 'admin', 'POST', POSTS(), {
-        body: { slug, title: 'T', owner: tagA, cards: [{ heading: 'c', card_tag: tagA, card_image: media.next }], tags: [tagA] },
-      })
-    )
+    const heading = `card-of-${slug}`
+    const body = { slug, title: 'T', owner: tagA, cards: [{ heading, card_tag: tagA, card_image: media.next }], tags: [tagA] }
+    const res = await withTagLinksFailing(() => authenticatedRequest(app, 'admin', 'POST', POSTS(), { body }))
     expect(res.status).toBe(500)
-    const post = (await db.execute(sql.raw(`SELECT id FROM "${fx.tables.post}" WHERE slug = '${slug}'`))).rows[0] as { id: string }
-    expect(await cardImages(post.id)).toEqual([media.next])
+    expect(await countRows(db, fx.tables.post, `slug = '${slug}'`)).toBe(0)
+    expect(await countRows(db, fx.tables.card, `heading = '${heading}'`)).toBe(0)
+    expect(await refCount(media.next)).toBe(0)
+
+    const retry = await authenticatedRequest(app, 'admin', 'POST', POSTS(), { body })
+    expect(retry.status).toBe(201)
+    expect(await countRows(db, fx.tables.post, `slug = '${slug}'`)).toBe(1)
     expect(await refCount(media.next)).toBe(1)
   })
 

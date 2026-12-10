@@ -130,8 +130,11 @@ describe('system timestamps on a server outside UTC (#104)', () => {
 
   // MUTATION: bind new Date() for paragraph rows → 7 hours off.
   it('stores paragraph row created_at and updated_at on the column defaults\' clock', async () => {
+    // A real parent row and its table, as the routes pass: the save removes
+    // its rows again when the parent no longer exists (#133).
     const parentId = crypto.randomUUID()
-    await persistParagraphField(db, parentId, 'content--clock', 'sections', PARAGRAPH, [{}])
+    await db.execute(sql.raw(`INSERT INTO "${CONTENT_TABLE}" (id, slug, title) VALUES ('${parentId}', 'clock-parent', 'Clock parent')`))
+    await persistParagraphField(db, parentId, CONTENT_TABLE, 'sections', PARAGRAPH, [{}])
 
     const result = await db.execute(sql.raw(`SELECT id FROM "${PARAGRAPH_TABLE}" WHERE parent_id = '${parentId}'`))
     const rowId = (result.rows[0] as { id: string }).id

@@ -94,6 +94,14 @@ export async function ownParagraphRowIds(
 // one transaction under the field's lock, like persistJunctionField (#90). A
 // second save of the same field waits for the first to commit, then replaces
 // its rows, so the item never keeps rows from both (#131).
+//
+// The lock only orders saves that overlap. A save that passed the route's
+// existence check before the item was deleted can run after the delete and
+// its paragraph cleanup have committed (#133). So the transaction ends by
+// deleting the rows it just inserted when the item (`parentType`'s row) no
+// longer exists. That is one more statement rather than a branch, because a
+// Neon HTTP batch cannot branch. A delete that commits after this check
+// removes the rows itself: its cleanup takes this field's lock and waits.
 export async function persistParagraphField(
   db: DrizzlePostgresInstance,
   itemId: string,
@@ -107,10 +115,13 @@ export async function persistParagraphField(
   const rowsByTable = new Map<string, Array<Record<string, unknown>>>()
   collectParagraphRows(itemId, parentType, fieldName, pType, items, registry, rowsByTable)
   const inserts = [...rowsByTable].flatMap(([table, rows]) => insertRowsStatements(table, rows))
+  const parentGone = sql`parent_id = ${itemId} AND NOT EXISTS (SELECT 1 FROM ${sql.raw(quoteIdent(parentType))} WHERE id = ${itemId})`
+  const removeIfParentGone = inserts.length > 0 ? paragraphDeleteStatements(pType, parentGone, fieldName, registry) : []
   await runInOneTransaction(db, [
     paragraphFieldLock(itemId, fieldName),
     ...deletes,
     ...inserts,
+    ...removeIfParentGone,
   ])
 }
 
