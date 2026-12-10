@@ -19,6 +19,7 @@ import { checkFieldValues, emptyValuesToNull } from '../../field-values.js'
 import {
   persistParagraphField,
   deleteParagraphField,
+  deleteItemIfUnchanged,
   persistJunctionField,
   junctionOrderBy,
   oneOrMany,
@@ -167,16 +168,15 @@ async function persistRelationFields(
 }
 
 // The create routes' persistRelationFields. When a field fails, the item the
-// route just stored is removed with what was saved for it (paragraph rows
-// first, since they may refer back to it; its links go by cascade), and the
-// error propagates. The client is told the create failed, so nothing it can't
-// see is left behind, and a retry doesn't collide with the first attempt's
-// slug (#138). A failed cleanup is logged: the save's own error is the one to
-// report.
+// route just stored is removed with what was saved for it, and the error
+// propagates. The client is told the create failed, so nothing it can't see is
+// left behind, and a retry doesn't collide with the first attempt's slug
+// (#138). The item stays if another request has written to it since the create
+// (deleteItemIfUnchanged): that request was told its save worked. A failed
+// cleanup is logged: the save's own error is the one to report.
 async function createRelationFields(
   db: DrizzlePostgresInstance | undefined,
   registry: SchemaRegistry,
-  repo: { delete(id: string): Promise<void> },
   fields: ParsedField[],
   body: Record<string, unknown>,
   itemId: string,
@@ -185,9 +185,13 @@ async function createRelationFields(
   try {
     await persistRelationFields(db, registry, fields, body, itemId, ownerTable)
   } catch (err) {
+    // persistRelationFields writes nothing without a db, so it failed with one.
     try {
-      if (db) await deleteOwnParagraphs(db, registry, fields, itemId)
-      await repo.delete(itemId)
+      const paragraphFields = fields.flatMap((f) => {
+        const pType = paragraphTypeOf(f, registry)
+        return pType ? [{ fieldName: f.name, pType }] : []
+      })
+      await deleteItemIfUnchanged(db!, ownerTable, itemId, paragraphFields, registry)
     } catch (cleanupErr) {
       console.error('[content] removing a create that failed partway:', cleanupErr)
     }
@@ -674,7 +678,7 @@ export function registerAdminContentRoutes(
         const item = await repo.create(columnData as Parameters<typeof repo.create>[0])
         const itemId = (item as Record<string, unknown>)['id'] as string
 
-        await createRelationFields(db, registry, repo, contentType.fields, body, itemId, contentType.db.table_name)
+        await createRelationFields(db, registry, contentType.fields, body, itemId, contentType.db.table_name)
 
         // Outbound boundary: rows are storage-keyed; responses speak labels.
         const data = projectRow(item as Record<string, unknown>, typeName, projectors)
@@ -1016,7 +1020,7 @@ export function registerAdminContentRoutes(
         const item = await repo.create(taxColumnData as Parameters<typeof repo.create>[0])
         const taxItemId = (item as Record<string, unknown>)['id'] as string
 
-        await createRelationFields(db, registry, repo, taxonomyType.fields, body, taxItemId, taxonomyType.db.table_name)
+        await createRelationFields(db, registry, taxonomyType.fields, body, taxItemId, taxonomyType.db.table_name)
 
         // Outbound boundary: rows are storage-keyed; responses speak labels.
         const data = projectRow(item as Record<string, unknown>, typeName, projectors)
