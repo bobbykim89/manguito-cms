@@ -19,6 +19,7 @@ import { checkFieldValues, emptyValuesToNull } from '../../field-values.js'
 import {
   persistParagraphField,
   deleteParagraphField,
+  deleteItemIfUnchanged,
   persistJunctionField,
   junctionOrderBy,
   oneOrMany,
@@ -139,9 +140,10 @@ async function valuesForPublishCheck(
 // untouched, and on a create there is nothing stored for it yet.
 //
 // Each field commits on its own, so when a later field fails, the item row and
-// the earlier fields stay stored. Media reference counts need no bookkeeping
-// here: they are derived from what is stored whenever media is read
-// (media-usage.ts, docs/adr/api/0014).
+// the earlier fields stay stored. An update keeps them; a create removes them
+// (createRelationFields). Media reference counts need no bookkeeping here:
+// they are derived from what is stored whenever media is read (media-usage.ts,
+// docs/adr/api/0014).
 async function persistRelationFields(
   db: DrizzlePostgresInstance | undefined,
   registry: SchemaRegistry,
@@ -162,6 +164,38 @@ async function persistRelationFields(
       const relatedIds = Array.isArray(value) ? value.filter((v): v is string => typeof v === 'string') : []
       await persistJunctionField(db, itemId, f.db_column.junction, relatedIds)
     }
+  }
+}
+
+// The create routes' persistRelationFields. When a field fails, the item the
+// route just stored is removed with what was saved for it, and the error
+// propagates. The client is told the create failed, so nothing it can't see is
+// left behind, and a retry doesn't collide with the first attempt's slug
+// (#138). The item stays if another request has written to it since the create
+// (deleteItemIfUnchanged): that request was told its save worked. A failed
+// cleanup is logged: the save's own error is the one to report.
+async function createRelationFields(
+  db: DrizzlePostgresInstance | undefined,
+  registry: SchemaRegistry,
+  fields: ParsedField[],
+  body: Record<string, unknown>,
+  itemId: string,
+  ownerTable: string
+): Promise<void> {
+  try {
+    await persistRelationFields(db, registry, fields, body, itemId, ownerTable)
+  } catch (err) {
+    // persistRelationFields writes nothing without a db, so it failed with one.
+    try {
+      const paragraphFields = fields.flatMap((f) => {
+        const pType = paragraphTypeOf(f, registry)
+        return pType ? [{ fieldName: f.name, pType }] : []
+      })
+      await deleteItemIfUnchanged(db!, ownerTable, itemId, paragraphFields, registry)
+    } catch (cleanupErr) {
+      console.error('[content] removing a create that failed partway:', cleanupErr)
+    }
+    throw err
   }
 }
 
@@ -644,7 +678,7 @@ export function registerAdminContentRoutes(
         const item = await repo.create(columnData as Parameters<typeof repo.create>[0])
         const itemId = (item as Record<string, unknown>)['id'] as string
 
-        await persistRelationFields(db, registry, contentType.fields, body, itemId, contentType.db.table_name)
+        await createRelationFields(db, registry, contentType.fields, body, itemId, contentType.db.table_name)
 
         // Outbound boundary: rows are storage-keyed; responses speak labels.
         const data = projectRow(item as Record<string, unknown>, typeName, projectors)
@@ -986,7 +1020,7 @@ export function registerAdminContentRoutes(
         const item = await repo.create(taxColumnData as Parameters<typeof repo.create>[0])
         const taxItemId = (item as Record<string, unknown>)['id'] as string
 
-        await persistRelationFields(db, registry, taxonomyType.fields, body, taxItemId, taxonomyType.db.table_name)
+        await createRelationFields(db, registry, taxonomyType.fields, body, taxItemId, taxonomyType.db.table_name)
 
         // Outbound boundary: rows are storage-keyed; responses speak labels.
         const data = projectRow(item as Record<string, unknown>, typeName, projectors)

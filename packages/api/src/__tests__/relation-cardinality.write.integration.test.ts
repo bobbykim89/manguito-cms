@@ -6,7 +6,7 @@ import { createTestApp } from './test-app'
 import { mediaReferenceCount } from './media-reference-count'
 import type { DrizzlePostgresInstance } from '@bobbykim/manguito-cms-db'
 import { neonHttpOver, type PgPool } from './neon-http'
-import { persistJunctionField, persistParagraphField, deleteParagraphField } from '../relations'
+import { persistJunctionField, persistParagraphField, deleteParagraphField, deleteItemIfUnchanged } from '../relations'
 import {
   makeCardinalityFixture,
   createFixtureTables,
@@ -400,6 +400,53 @@ describe('overlapping paragraph writes', () => {
     expect((await storedCards(postId)).map((c) => c.heading)).toEqual(['old'])
   })
 
+  // #133: a save that passed its existence check before the item was deleted
+  // reaches persistParagraphField after the delete and its paragraph cleanup
+  // committed, so the lock no longer orders them. Calling the save on an item
+  // whose row is gone is that interleaving.
+  async function saveAfterItemDeleted(conn: DrizzlePostgresInstance) {
+    const { body } = await create({})
+    const postId = body.data!.id
+    await db.execute(sql.raw(`DELETE FROM "${fx.tables.post}" WHERE id = '${postId}'`))
+    await saveCards(conn, postId, [{ heading: 'late', card_tag: tagA, card_image: media.a, card_link: { url: 'late' } }])
+    expect(await countRows(db, fx.tables.card, `parent_id = '${postId}'`)).toBe(0)
+    expect(await nestedLinks(postId)).toBe(0)
+    expect(await countRows(db, fx.tables.link, `url = 'late' AND parent_field = 'card_link'`)).toBe(0)
+  }
+
+  it('a save for an item deleted before it ran stores no paragraph rows, on node-postgres (#133)', async () => {
+    // MUTATION: insert the rows without checking, in the same transaction,
+    // that the item still exists. The card and its nested link are left
+    // pointing at a deleted item, and nothing ever removes them.
+    await saveAfterItemDeleted(db)
+  })
+
+  it('a save for an item deleted before it ran stores no paragraph rows, on Neon HTTP (#133)', async () => {
+    // MUTATION: as above, through db.batch.
+    await saveAfterItemDeleted(neonHttpOver(db))
+  })
+
+  it('deleteItemIfUnchanged removes an untouched item and keeps an edited one, on Neon HTTP', async () => {
+    // MUTATION: drop the updated_at = created_at condition. The edited item
+    // and its card are removed too.
+    const neon = neonHttpOver(db)
+    const fields = [{ fieldName: 'cards', pType: cardType() }]
+    const cards = [{ heading: 'h', card_tag: tagA, card_link: { url: 'undo' } }]
+
+    const untouched = (await create({ cards })).body.data!.id
+    expect(await deleteItemIfUnchanged(neon, fx.tables.post, untouched, fields, fx.registry)).toBe(true)
+    expect(await countRows(db, fx.tables.post, `id = '${untouched}'`)).toBe(0)
+    expect(await countRows(db, fx.tables.card, `parent_id = '${untouched}'`)).toBe(0)
+    expect(await nestedLinks(untouched)).toBe(0)
+
+    const edited = (await create({ cards })).body.data!.id
+    expect((await patch(edited, { title: 'edited' })).status).toBe(200)
+    expect(await deleteItemIfUnchanged(neon, fx.tables.post, edited, fields, fx.registry)).toBe(false)
+    expect(await countRows(db, fx.tables.post, `id = '${edited}'`)).toBe(1)
+    expect(await countRows(db, fx.tables.card, `parent_id = '${edited}'`)).toBe(1)
+    expect(await nestedLinks(edited)).toBe(1)
+  })
+
   it('a save that commits while the field is being deleted leaves no nested rows behind', async () => {
     // MUTATION: leave deleteParagraphField unlocked. The save then commits
     // between the delete's two statements, the second deletes the save's new
@@ -782,19 +829,78 @@ describe('a save that fails after its paragraphs committed', () => {
       (r) => (r as { card_image: string | null }).card_image
     )
 
-  it('a create counts the media of the cards it stored', async () => {
-    // MUTATION: count from the request or from a stored counter the failed
-    // save never updated. The card and its image are stored, so the count is 1.
+  it('a create that fails partway stores nothing, so the retry succeeds (#138)', async () => {
+    // MUTATION: leave the item row and its saved cards in place when a later
+    // field fails. The retry then fails on the slug the first attempt holds.
     const slug = `partial-create-${++slugN}`
-    const res = await withTagLinksFailing(() =>
-      authenticatedRequest(app, 'admin', 'POST', POSTS(), {
-        body: { slug, title: 'T', owner: tagA, cards: [{ heading: 'c', card_tag: tagA, card_image: media.next }], tags: [tagA] },
-      })
-    )
+    const heading = `card-of-${slug}`
+    const body = { slug, title: 'T', owner: tagA, cards: [{ heading, card_tag: tagA, card_image: media.next }], tags: [tagA] }
+    const res = await withTagLinksFailing(() => authenticatedRequest(app, 'admin', 'POST', POSTS(), { body }))
     expect(res.status).toBe(500)
-    const post = (await db.execute(sql.raw(`SELECT id FROM "${fx.tables.post}" WHERE slug = '${slug}'`))).rows[0] as { id: string }
-    expect(await cardImages(post.id)).toEqual([media.next])
+    expect(await countRows(db, fx.tables.post, `slug = '${slug}'`)).toBe(0)
+    expect(await countRows(db, fx.tables.card, `heading = '${heading}'`)).toBe(0)
+    expect(await refCount(media.next)).toBe(0)
+
+    const retry = await authenticatedRequest(app, 'admin', 'POST', POSTS(), { body })
+    expect(retry.status).toBe(201)
+    expect(await countRows(db, fx.tables.post, `slug = '${slug}'`)).toBe(1)
     expect(await refCount(media.next)).toBe(1)
+  })
+
+  it('a create that fails partway keeps a save another request made to the item meanwhile', async () => {
+    // MUTATION: remove the item whatever happened to it after the create. The
+    // PATCH below was told it saved, and its row and card would be gone.
+    const slug = `partial-create-${++slugN}`
+    const waitFn = 'rcwrite_wait_then_fail'
+    const gate = 'rcwrite-partial-gate'
+    await db.execute(sql.raw(
+      `CREATE OR REPLACE FUNCTION ${waitFn}() RETURNS trigger AS $$ BEGIN PERFORM pg_advisory_xact_lock(hashtextextended('${gate}', 0)); RAISE EXCEPTION 'forced failure'; END $$ LANGUAGE plpgsql`
+    ))
+    await db.execute(sql.raw(`CREATE TRIGGER ${waitFn} BEFORE INSERT ON "${fx.tables.tags}" FOR EACH ROW EXECUTE FUNCTION ${waitFn}()`))
+    let release!: () => void
+    const released = new Promise<void>((r) => (release = r))
+    let locked!: () => void
+    const isLocked = new Promise<void>((r) => (locked = r))
+    // Holds the gate, so the create's tags insert waits there until released.
+    const holder = db.transaction(async (tx) => {
+      await tx.execute(sql`SELECT pg_advisory_xact_lock(hashtextextended(${gate}, 0))`)
+      locked()
+      await released
+    })
+    try {
+      await isLocked
+      const post = authenticatedRequest(app, 'admin', 'POST', POSTS(), {
+        body: { slug, title: 'T', owner: tagA, cards: [{ heading: 'first', card_tag: tagA }], tags: [tagA] },
+      })
+      // Wait until the create has stored its row and cards and is stuck on tags.
+      let postId: string | undefined
+      for (let i = 0; i < 100 && !postId; i++) {
+        const r = await db.execute(sql.raw(`SELECT id FROM "${fx.tables.post}" WHERE slug = '${slug}'`))
+        const id = (r.rows[0] as { id: string } | undefined)?.id
+        if (id && (await cardImages(id)).length > 0) postId = id
+        else await new Promise((r) => setTimeout(r, 50))
+      }
+      expect(postId).toBeDefined()
+
+      const patch = await authenticatedRequest(app, 'admin', 'PATCH', `${POSTS()}/${postId}`, {
+        body: { title: 'edited', cards: [{ heading: 'second', card_tag: tagA, card_image: media.next }] },
+      })
+      expect(patch.status).toBe(200)
+
+      release()
+      await holder
+      expect((await post).status).toBe(500)
+
+      const rows = (await db.execute(sql.raw(`SELECT title FROM "${fx.tables.post}" WHERE id = '${postId}'`))).rows
+      expect(rows).toEqual([{ title: 'edited' }])
+      expect(await cardImages(postId!)).toEqual([media.next])
+      expect(await refCount(media.next)).toBe(1)
+    } finally {
+      release()
+      await holder.catch(() => {})
+      await db.execute(sql.raw(`DROP TRIGGER IF EXISTS ${waitFn} ON "${fx.tables.tags}"`))
+      await db.execute(sql.raw(`DROP FUNCTION IF EXISTS ${waitFn}()`))
+    }
   })
 
   it('an update counts the cards it stored, and releases the ones it replaced', async () => {

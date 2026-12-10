@@ -546,15 +546,15 @@ describe('a taxonomy write whose paragraphs fail after its row is written', () =
   const blockImages = async (node: string) =>
     (await db.execute(sql.raw(`SELECT image FROM "${ownTables.block}" WHERE parent_id = '${node}'`))).rows.map((r) => (r as { image: string }).image)
 
-  it('a create counts the top-level media of the row it stored', async () => {
-    // MUTATION: count from a stored counter the failed save never updated.
-    // The node is stored holding the photo, so the count is 1.
+  it('a taxonomy create that fails partway stores nothing (#138)', async () => {
+    // MUTATION: leave the node row in place when its blocks fail. It then
+    // shows in the list without its blocks, holding the photo.
     const photo = await insertMedia()
     const target = await insertNode(null)
     const status = await withBlocksFailing('POST', nodeUrl(), { name: 'partial-create', photo, blocks: [{ back: target }] })
     expect(status).toBe(500)
-    expect(await countRows(db, ownTables.node, `name = 'partial-create' AND photo = '${photo}'`)).toBe(1)
-    expect(await mediaCount(photo)).toBe(1)
+    expect(await countRows(db, ownTables.node, `name = 'partial-create'`)).toBe(0)
+    expect(await mediaCount(photo)).toBe(0)
   })
 
   it('an update counts the photo it stored, and keeps counting one the failed field\'s block still holds', async () => {

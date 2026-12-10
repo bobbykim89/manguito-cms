@@ -94,6 +94,17 @@ export async function ownParagraphRowIds(
 // one transaction under the field's lock, like persistJunctionField (#90). A
 // second save of the same field waits for the first to commit, then replaces
 // its rows, so the item never keeps rows from both (#131).
+//
+// The lock only orders saves that overlap. A save that passed the route's
+// existence check before the item was deleted can run after the delete and
+// its paragraph cleanup have committed (#133). So the transaction ends by
+// deleting the rows it just inserted when the item (`parentType`'s row) no
+// longer exists. That is one more statement rather than a branch, because a
+// Neon HTTP batch cannot branch. A delete that removes the row before its
+// paragraphs, and commits after this check, removes the rows itself: its
+// cleanup takes this field's lock and waits. A delete that removes the
+// paragraphs first (an item one of whose own paragraphs refers back to it) can
+// still lose this race, and leave the rows saved between its two steps.
 export async function persistParagraphField(
   db: DrizzlePostgresInstance,
   itemId: string,
@@ -107,10 +118,13 @@ export async function persistParagraphField(
   const rowsByTable = new Map<string, Array<Record<string, unknown>>>()
   collectParagraphRows(itemId, parentType, fieldName, pType, items, registry, rowsByTable)
   const inserts = [...rowsByTable].flatMap(([table, rows]) => insertRowsStatements(table, rows))
+  const parentGone = sql`parent_id = ${itemId} AND NOT EXISTS (SELECT 1 FROM ${sql.raw(quoteIdent(parentType))} WHERE id = ${itemId})`
+  const removeIfParentGone = inserts.length > 0 ? paragraphDeleteStatements(pType, parentGone, fieldName, registry) : []
   await runInOneTransaction(db, [
     paragraphFieldLock(itemId, fieldName),
     ...deletes,
     ...inserts,
+    ...removeIfParentGone,
   ])
 }
 
@@ -130,6 +144,32 @@ export async function deleteParagraphField(
     paragraphFieldLock(itemId, fieldName),
     ...deletes,
   ])
+}
+
+// Removes an item and its rows in `paragraphFields`, but only while nothing has
+// written to the item since it was created: every update sets updated_at, and a
+// create stores it equal to created_at. A failed create uses it to undo itself
+// without removing a save another request made to the item in the meantime.
+//
+// One transaction, which first locks the row: an update arriving meanwhile
+// waits, then finds the row gone. Paragraph rows go before the row, since one
+// may refer back to it. Returns whether the item was removed.
+export async function deleteItemIfUnchanged(
+  db: DrizzlePostgresInstance,
+  table: string,
+  itemId: string,
+  paragraphFields: Array<{ fieldName: string; pType: ParsedParagraphType }>,
+  registry?: SchemaRegistry
+): Promise<boolean> {
+  const tbl = sql.raw(quoteIdent(table))
+  const unchanged = sql`id = ${itemId} AND updated_at = created_at`
+  const ofUnchangedItem = sql`parent_id = ${itemId} AND EXISTS (SELECT 1 FROM ${tbl} WHERE ${unchanged})`
+  const results = await runInOneTransaction(db, [
+    sql`SELECT 1 FROM ${tbl} WHERE id = ${itemId} FOR UPDATE`,
+    ...paragraphFields.flatMap((f) => paragraphDeleteStatements(f.pType, ofUnchangedItem, f.fieldName, registry)),
+    sql`DELETE FROM ${tbl} WHERE ${unchanged} RETURNING id`,
+  ])
+  return results[results.length - 1]!.length > 0
 }
 
 // DELETEs for one paragraph field's rows under the parents `parentFilter`
