@@ -115,7 +115,7 @@ export async function persistParagraphField(
   items: unknown[],
   registry?: SchemaRegistry
 ): Promise<MediaDelta> {
-  const deletes = paragraphStatements('delete', pType, sql`parent_id = ${itemId}`, fieldName, registry)
+  const deletes = paragraphDeleteStatements(pType, sql`parent_id = ${itemId}`, fieldName, registry)
   const rowsByTable = new Map<string, Array<Record<string, unknown>>>()
   const added: string[] = []
   collectParagraphRows(itemId, parentType, fieldName, pType, items, registry, rowsByTable, added)
@@ -140,7 +140,7 @@ export async function deleteParagraphField(
   pType: ParsedParagraphType,
   registry?: SchemaRegistry
 ): Promise<MediaDelta> {
-  const deletes = paragraphStatements('delete', pType, sql`parent_id = ${itemId}`, fieldName, registry)
+  const deletes = paragraphDeleteStatements(pType, sql`parent_id = ${itemId}`, fieldName, registry)
   const results = await runInOneTransaction(db, [
     paragraphFieldLock(itemId, fieldName),
     ...deletes,
@@ -148,28 +148,10 @@ export async function deleteParagraphField(
   return { added: [], removed: stringValues(results.slice(1)) }
 }
 
-// The media ids one paragraph field's stored rows hold, nested rows included.
-// A save whose transaction failed leaves the item holding exactly these, so
-// the caller can keep their counts as they were.
-export async function paragraphFieldMediaIds(
-  db: DrizzlePostgresInstance,
-  itemId: string,
-  fieldName: string,
-  pType: ParsedParagraphType,
-  registry?: SchemaRegistry
-): Promise<string[]> {
-  const selects = paragraphStatements('select', pType, sql`parent_id = ${itemId}`, fieldName, registry)
-  if (selects.length === 0) return []
-  return stringValues(await runInOneTransaction(db, selects))
-}
-
-// Statements over one paragraph field's rows under the parents `parentFilter`
-// selects, each giving the media columns of the rows it covers.
-// - 'delete': DELETEs, nested rows first, while their parent rows still exist
-//   to find them by. Each returns the media of the rows it removed.
-// - 'select': SELECTs of those media columns, only for the types that have any.
-function paragraphStatements(
-  mode: 'delete' | 'select',
+// DELETEs for one paragraph field's rows under the parents `parentFilter`
+// selects: nested rows first, while their parent rows still exist to find them
+// by. Each returns the media columns of the rows it removed.
+function paragraphDeleteStatements(
   pType: ParsedParagraphType,
   parentFilter: SQL,
   fieldName: string,
@@ -180,18 +162,15 @@ function paragraphStatements(
   const statements: SQL[] = []
   for (const n of nestedParagraphFields(pType, registry)) {
     statements.push(
-      ...paragraphStatements(mode, n.nType, sql`parent_id IN (SELECT id FROM ${tbl} WHERE ${own})`, n.fieldName, registry)
+      ...paragraphDeleteStatements(n.nType, sql`parent_id IN (SELECT id FROM ${tbl} WHERE ${own})`, n.fieldName, registry)
     )
   }
   const mediaColumns = paragraphMediaFields(pType).map((f) => sql.raw(quoteIdent(f.db_column!.column_name)))
-  const columns = sql.join(mediaColumns, sql`, `)
-  if (mode === 'select') {
-    if (mediaColumns.length > 0) statements.push(sql`SELECT ${columns} FROM ${tbl} WHERE ${own}`)
-  } else {
-    statements.push(
-      mediaColumns.length > 0 ? sql`DELETE FROM ${tbl} WHERE ${own} RETURNING ${columns}` : sql`DELETE FROM ${tbl} WHERE ${own}`
-    )
-  }
+  statements.push(
+    mediaColumns.length > 0
+      ? sql`DELETE FROM ${tbl} WHERE ${own} RETURNING ${sql.join(mediaColumns, sql`, `)}`
+      : sql`DELETE FROM ${tbl} WHERE ${own}`
+  )
   return statements
 }
 
@@ -262,7 +241,7 @@ function insertRowsStatements(table: string, rows: Array<Record<string, unknown>
 }
 
 // Every non-empty string in the rows: the media ids a DELETE ... RETURNING of
-// media columns gave back, or a SELECT of them.
+// media columns gave back.
 function stringValues(results: Array<Array<Record<string, unknown>>>): string[] {
   return results.flatMap((rows) =>
     rows.flatMap((row) => Object.values(row).filter((v): v is string => typeof v === 'string' && v !== ''))

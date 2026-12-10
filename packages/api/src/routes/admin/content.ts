@@ -26,7 +26,6 @@ import { checkFieldValues, emptyValuesToNull } from '../../field-values.js'
 import {
   persistParagraphField,
   deleteParagraphField,
-  paragraphFieldMediaIds,
   persistJunctionField,
   junctionOrderBy,
   oneOrMany,
@@ -152,11 +151,12 @@ async function valuesForPublishCheck(
 // id moved between fields cancels out (counts are per item, media-references.ts).
 //
 // Each field commits on its own, so when a later field fails, the item row and
-// the earlier fields stay stored, and their changes are applied before the
-// error propagates. A failed paragraph field's transaction rolled back, so the
-// item still holds the media its old rows hold: those ids are left out of both
-// sides. If they can't be read, no removals are applied, so counts can only end
-// up too high, never too low for media still in use.
+// the earlier fields stay stored. Their additions are applied before the error
+// propagates, so media an item now shows are counted. Their removals are not:
+// the failed field's old rows, and the fields after it that never ran, may
+// still hold a removed id, and reading them would race other saves. Counts on
+// a failed save can so end up too high, never too low for media still in use
+// (the same trade-off as deleteItemCascade).
 async function persistRelationFields(
   db: DrizzlePostgresInstance | undefined,
   registry: SchemaRegistry,
@@ -168,8 +168,6 @@ async function persistRelationFields(
   topLevel: MediaDelta
 ): Promise<void> {
   const committed: MediaDelta[] = [topLevel]
-  // The media a failed paragraph field's rows still hold; null if unknown.
-  let stillHeld: string[] | null = []
   try {
     if (db) {
       for (const f of fields) {
@@ -177,12 +175,7 @@ async function persistRelationFields(
         if (f.db_column === null) {
           const pType = paragraphTypeOf(f, registry)
           if (!pType) continue
-          try {
-            committed.push(await persistParagraphField(db, itemId, ownerTable, f.name, pType, paragraphItems(f, body[f.name]), registry))
-          } catch (err) {
-            stillHeld = await paragraphFieldMediaIds(db, itemId, f.name, pType, registry).catch(() => null)
-            throw err
-          }
+          committed.push(await persistParagraphField(db, itemId, ownerTable, f.name, pType, paragraphItems(f, body[f.name]), registry))
         } else if (f.db_column.junction) {
           const value = body[f.name]
           const relatedIds = Array.isArray(value) ? value.filter((v): v is string => typeof v === 'string') : []
@@ -192,7 +185,7 @@ async function persistRelationFields(
     }
   } catch (err) {
     try {
-      await applyMediaReferenceDelta(withoutHeld(mergeMediaDeltas(...committed), stillHeld), mediaRepo)
+      await applyMediaReferenceDelta(additionsOnly(mergeMediaDeltas(...committed)), mediaRepo)
     } catch {
       // The save's own error is the one to report, not this follow-on one.
     }
@@ -201,15 +194,11 @@ async function persistRelationFields(
   await applyMediaReferenceDelta(mergeMediaDeltas(...committed), mediaRepo)
 }
 
-// A delta without the ids the item still holds, which keep their counts. With
-// `held` unknown (null), only the additions are kept.
-function withoutHeld(delta: MediaDelta, held: string[] | null): MediaDelta {
-  if (held === null) return { added: delta.added, removed: [] }
-  const keep = new Set(held)
-  return {
-    added: delta.added.filter((id) => !keep.has(id)),
-    removed: delta.removed.filter((id) => !keep.has(id)),
-  }
+// The ids a delta adds that it does not also remove. An id on both sides moved
+// between slots and was held all along, so it is not new to the item.
+function additionsOnly(delta: MediaDelta): MediaDelta {
+  const removed = new Set(delta.removed)
+  return { added: delta.added.filter((id) => !removed.has(id)), removed: [] }
 }
 
 // Removes every paragraph row an item owns, nested rows included, and returns

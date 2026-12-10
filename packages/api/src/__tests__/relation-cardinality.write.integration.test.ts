@@ -798,8 +798,8 @@ describe('references and required fields checked before writing', () => {
 })
 
 // #134: a save whose later field fails after earlier fields committed. Each
-// field is its own transaction, so the earlier fields' rows stay; their media
-// count changes must be applied too, or the counts drift from what is stored.
+// field is its own transaction, so the earlier fields' rows stay, and the media
+// they added must be counted, or an image shows while its count says unused.
 describe('a save that fails after its paragraphs committed', () => {
   const media = { old: '', next: '' }
   const failFn = 'rcwrite_fail_insert'
@@ -857,9 +857,9 @@ describe('a save that fails after its paragraphs committed', () => {
     expect(await refCount(media.next)).toBe(1)
   })
 
-  it('an update counts the cards it replaced and the ones it stored', async () => {
-    // MUTATION: as above. The old image stays counted with no card holding
-    // it, and the new one stays uncounted while a card shows it.
+  it('an update counts the cards it stored, and does not release the ones it replaced', async () => {
+    // MUTATION: apply the media changes only after every field saved (next
+    // stays 0 while a card shows it), or apply the removals on failure too.
     const { body } = await create({ cards: [{ heading: 'old', card_tag: tagA, card_image: media.old }] })
     const postId = body.data!.id
     expect(await refCount(media.old)).toBe(1)
@@ -870,7 +870,22 @@ describe('a save that fails after its paragraphs committed', () => {
     )
     expect(res.status).toBe(500)
     expect(await cardImages(postId)).toEqual([media.next])
-    expect(await refCount(media.old)).toBe(0)
     expect(await refCount(media.next)).toBe(1)
+    // Too high, never too low: the failure path applies no removals.
+    expect(await refCount(media.old)).toBe(1)
+  })
+
+  it('an update that keeps a card\'s image does not count it twice', async () => {
+    // MUTATION: on failure, apply every addition, without leaving out ids the
+    // saved cards also removed. The kept image then goes to 2.
+    const { body } = await create({ cards: [{ heading: 'old', card_tag: tagA, card_image: media.old }] })
+    const postId = body.data!.id
+    const res = await withTagLinksFailing(() =>
+      authenticatedRequest(app, 'admin', 'PATCH', `${POSTS()}/${postId}`, {
+        body: { cards: [{ heading: 'renamed', card_tag: tagA, card_image: media.old }], tags: [tagA] },
+      })
+    )
+    expect(res.status).toBe(500)
+    expect(await refCount(media.old)).toBe(1)
   })
 })

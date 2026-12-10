@@ -510,8 +510,8 @@ describe('media counts when the paragraphs go first', () => {
 })
 
 // #134: a write whose paragraph field fails after the node's row is written.
-// The row stays, so its media changes are applied; the failed field's
-// transaction rolled back, so the media its old rows hold stay counted as they were.
+// The row stays, so the media it added are counted. Removals are not applied:
+// the failed field rolled back, and its old rows may still hold them.
 describe('a taxonomy write whose paragraphs fail after its row is written', () => {
   const failFn = 'rcdel_fail_insert'
   const nodeUrl = (id = '') => `/admin/api/taxonomy/${OWN.node}${id ? `/${id}` : ''}`
@@ -557,43 +557,19 @@ describe('a taxonomy write whose paragraphs fail after its row is written', () =
     expect(await mediaCount(photo)).toBe(1)
   })
 
-  it('an update that clears the photo keeps it counted while the failed field\'s block still holds it', async () => {
-    // MUTATION: apply the top-level removal without reading the failed field's
-    // stored media. The photo drops to 0 while the block still shows it.
+  it('an update counts the photo it stored, and keeps counting one the failed field\'s block still holds', async () => {
+    // MUTATION: apply nothing on failure (newPhoto stays 0 while the node shows
+    // it), or apply the removals too (shared drops to 0 while the block that
+    // rolled back still shows it).
     const shared = await insertMedia(1)
+    const newPhoto = await insertMedia(0)
     const node = await insertNode(shared)
     await insertBlock(node, shared)
-    const status = await withBlocksFailing('PATCH', nodeUrl(node), { photo: null, blocks: [{ back: node }] })
-    expect(status).toBe(500)
-    expect(await countRows(db, ownTables.node, `id = '${node}' AND photo IS NULL`)).toBe(1)
-    expect(await blockImages(node)).toEqual([shared])
-    expect(await mediaCount(shared)).toBe(1)
-  })
-
-  it('an update that sets a photo the failed field\'s block already holds does not count it twice', async () => {
-    // MUTATION: as above. The photo's add is applied although the node already
-    // held it, and its count goes to 2.
-    const shared = await insertMedia(1)
-    const node = await insertNode(null)
-    await insertBlock(node, shared)
-    const status = await withBlocksFailing('PATCH', nodeUrl(node), { photo: shared, blocks: [{ back: node }] })
-    expect(status).toBe(500)
-    expect(await countRows(db, ownTables.node, `id = '${node}' AND photo = '${shared}'`)).toBe(1)
-    expect(await mediaCount(shared)).toBe(1)
-  })
-
-  it('an update counts the photo it replaced and the one it stored', async () => {
-    // MUTATION: apply the media changes only after every field saved. The old
-    // photo stays counted with nothing holding it, the new one uncounted.
-    const oldPhoto = await insertMedia(1)
-    const newPhoto = await insertMedia(0)
-    const blockImage = await insertMedia(1)
-    const node = await insertNode(oldPhoto)
-    await insertBlock(node, blockImage)
     const status = await withBlocksFailing('PATCH', nodeUrl(node), { photo: newPhoto, blocks: [{ back: node }] })
     expect(status).toBe(500)
-    expect(await mediaCount(oldPhoto)).toBe(0)
+    expect(await countRows(db, ownTables.node, `id = '${node}' AND photo = '${newPhoto}'`)).toBe(1)
+    expect(await blockImages(node)).toEqual([shared])
     expect(await mediaCount(newPhoto)).toBe(1)
-    expect(await mediaCount(blockImage)).toBe(1)
+    expect(await mediaCount(shared)).toBe(1)
   })
 })
