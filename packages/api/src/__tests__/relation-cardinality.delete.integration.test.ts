@@ -509,36 +509,91 @@ describe('media counts when the paragraphs go first', () => {
   })
 })
 
-// #134: the node's row, with its photo, is written before its blocks. When the
-// blocks' save fails, the row stays, so the photo it holds must be counted.
-describe('a taxonomy create whose paragraphs fail after its row is written', () => {
+// #134: a write whose paragraph field fails after the node's row is written.
+// The row stays, so its media changes are applied; the failed field's
+// transaction rolled back, so the media its old rows hold stay counted as they were.
+describe('a taxonomy write whose paragraphs fail after its row is written', () => {
   const failFn = 'rcdel_fail_insert'
+  const nodeUrl = (id = '') => `/admin/api/taxonomy/${OWN.node}${id ? `/${id}` : ''}`
+
+  beforeAll(async () => {
+    await db.execute(sql.raw(`CREATE OR REPLACE FUNCTION ${failFn}() RETURNS trigger AS $$ BEGIN RAISE EXCEPTION 'forced failure'; END $$ LANGUAGE plpgsql`))
+  })
 
   afterAll(async () => {
     await db.execute(sql.raw(`DROP TRIGGER IF EXISTS ${failFn} ON "${ownTables.block}"`))
     await db.execute(sql.raw(`DROP FUNCTION IF EXISTS ${failFn}()`))
   })
 
-  it('counts the top-level media of the row it stored', async () => {
-    // MUTATION: apply the media changes only after every field saved. The node
-    // is stored holding the photo, but the photo's count stays 0.
-    const photo = await insertMedia(0)
-    const target = (
-      await db.execute(sql`INSERT INTO ${sql.raw(`"${ownTables.node}"`)} (name, published) VALUES ('target', true) RETURNING id`)
-    ).rows[0] as { id: string }
-    await db.execute(sql.raw(`CREATE OR REPLACE FUNCTION ${failFn}() RETURNS trigger AS $$ BEGIN RAISE EXCEPTION 'forced failure'; END $$ LANGUAGE plpgsql`))
+  // Sends one request while every insert into the blocks table fails.
+  async function withBlocksFailing(method: 'POST' | 'PATCH', url: string, body: Record<string, unknown>): Promise<number> {
     await db.execute(sql.raw(`CREATE TRIGGER ${failFn} BEFORE INSERT ON "${ownTables.block}" FOR EACH ROW EXECUTE FUNCTION ${failFn}()`))
-    let status: number
     try {
-      const res = await authenticatedRequest(ownApp, 'admin', 'POST', `/admin/api/taxonomy/${OWN.node}`, {
-        body: { name: 'partial', photo, blocks: [{ back: target.id }] },
-      })
-      status = res.status
+      return (await authenticatedRequest(ownApp, 'admin', method, url, { body })).status
     } finally {
       await db.execute(sql.raw(`DROP TRIGGER IF EXISTS ${failFn} ON "${ownTables.block}"`))
     }
+  }
+
+  const insertNode = async (photo: string | null): Promise<string> =>
+    ((await db.execute(
+      sql`INSERT INTO ${sql.raw(`"${ownTables.node}"`)} (name, photo, published) VALUES ('partial', ${photo}, true) RETURNING id`
+    )).rows[0] as { id: string }).id
+  const insertBlock = (node: string, image: string): Promise<string> =>
+    insertParagraph(db, ownTables.block, {
+      parentId: node, parentType: ownTables.node, parentField: 'blocks', order: 0, values: { back: node, image },
+    })
+  const blockImages = async (node: string) =>
+    (await db.execute(sql.raw(`SELECT image FROM "${ownTables.block}" WHERE parent_id = '${node}'`))).rows.map((r) => (r as { image: string }).image)
+
+  it('a create counts the top-level media of the row it stored', async () => {
+    // MUTATION: apply the media changes only after every field saved. The node
+    // is stored holding the photo, but the photo's count stays 0.
+    const photo = await insertMedia(0)
+    const target = await insertNode(null)
+    const status = await withBlocksFailing('POST', nodeUrl(), { name: 'partial-create', photo, blocks: [{ back: target }] })
     expect(status).toBe(500)
-    expect(await countRows(db, ownTables.node, `name = 'partial' AND photo = '${photo}'`)).toBe(1)
+    expect(await countRows(db, ownTables.node, `name = 'partial-create' AND photo = '${photo}'`)).toBe(1)
     expect(await mediaCount(photo)).toBe(1)
+  })
+
+  it('an update that clears the photo keeps it counted while the failed field\'s block still holds it', async () => {
+    // MUTATION: apply the top-level removal without reading the failed field's
+    // stored media. The photo drops to 0 while the block still shows it.
+    const shared = await insertMedia(1)
+    const node = await insertNode(shared)
+    await insertBlock(node, shared)
+    const status = await withBlocksFailing('PATCH', nodeUrl(node), { photo: null, blocks: [{ back: node }] })
+    expect(status).toBe(500)
+    expect(await countRows(db, ownTables.node, `id = '${node}' AND photo IS NULL`)).toBe(1)
+    expect(await blockImages(node)).toEqual([shared])
+    expect(await mediaCount(shared)).toBe(1)
+  })
+
+  it('an update that sets a photo the failed field\'s block already holds does not count it twice', async () => {
+    // MUTATION: as above. The photo's add is applied although the node already
+    // held it, and its count goes to 2.
+    const shared = await insertMedia(1)
+    const node = await insertNode(null)
+    await insertBlock(node, shared)
+    const status = await withBlocksFailing('PATCH', nodeUrl(node), { photo: shared, blocks: [{ back: node }] })
+    expect(status).toBe(500)
+    expect(await countRows(db, ownTables.node, `id = '${node}' AND photo = '${shared}'`)).toBe(1)
+    expect(await mediaCount(shared)).toBe(1)
+  })
+
+  it('an update counts the photo it replaced and the one it stored', async () => {
+    // MUTATION: apply the media changes only after every field saved. The old
+    // photo stays counted with nothing holding it, the new one uncounted.
+    const oldPhoto = await insertMedia(1)
+    const newPhoto = await insertMedia(0)
+    const blockImage = await insertMedia(1)
+    const node = await insertNode(oldPhoto)
+    await insertBlock(node, blockImage)
+    const status = await withBlocksFailing('PATCH', nodeUrl(node), { photo: newPhoto, blocks: [{ back: node }] })
+    expect(status).toBe(500)
+    expect(await mediaCount(oldPhoto)).toBe(0)
+    expect(await mediaCount(newPhoto)).toBe(1)
+    expect(await mediaCount(blockImage)).toBe(1)
   })
 })

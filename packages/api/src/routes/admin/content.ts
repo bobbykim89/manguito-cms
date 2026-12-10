@@ -26,6 +26,7 @@ import { checkFieldValues, emptyValuesToNull } from '../../field-values.js'
 import {
   persistParagraphField,
   deleteParagraphField,
+  paragraphFieldMediaIds,
   persistJunctionField,
   junctionOrderBy,
   oneOrMany,
@@ -147,10 +148,15 @@ async function valuesForPublishCheck(
 //
 // Then reconciles media reference counts for everything the write committed:
 // `topLevel`, the change from the item row the caller already wrote, and each
-// paragraph field saved. Each field commits on its own, so when a later field
-// fails, the earlier ones stay stored and their counts are applied before the
-// error propagates. The changes are merged and applied once, so a media id
-// moved between fields cancels out (counts are per item, media-references.ts).
+// paragraph field saved. The changes are merged and applied once, so a media
+// id moved between fields cancels out (counts are per item, media-references.ts).
+//
+// Each field commits on its own, so when a later field fails, the item row and
+// the earlier fields stay stored, and their changes are applied before the
+// error propagates. A failed paragraph field's transaction rolled back, so the
+// item still holds the media its old rows hold: those ids are left out of both
+// sides. If they can't be read, no removals are applied, so counts can only end
+// up too high, never too low for media still in use.
 async function persistRelationFields(
   db: DrizzlePostgresInstance | undefined,
   registry: SchemaRegistry,
@@ -162,22 +168,47 @@ async function persistRelationFields(
   topLevel: MediaDelta
 ): Promise<void> {
   const committed: MediaDelta[] = [topLevel]
+  // The media a failed paragraph field's rows still hold; null if unknown.
+  let stillHeld: string[] | null = []
   try {
-    if (!db) return
-    for (const f of fields) {
-      if (!Object.hasOwn(body, f.name)) continue
-      if (f.db_column === null) {
-        const pType = paragraphTypeOf(f, registry)
-        if (!pType) continue
-        committed.push(await persistParagraphField(db, itemId, ownerTable, f.name, pType, paragraphItems(f, body[f.name]), registry))
-      } else if (f.db_column.junction) {
-        const value = body[f.name]
-        const relatedIds = Array.isArray(value) ? value.filter((v): v is string => typeof v === 'string') : []
-        await persistJunctionField(db, itemId, f.db_column.junction, relatedIds)
+    if (db) {
+      for (const f of fields) {
+        if (!Object.hasOwn(body, f.name)) continue
+        if (f.db_column === null) {
+          const pType = paragraphTypeOf(f, registry)
+          if (!pType) continue
+          try {
+            committed.push(await persistParagraphField(db, itemId, ownerTable, f.name, pType, paragraphItems(f, body[f.name]), registry))
+          } catch (err) {
+            stillHeld = await paragraphFieldMediaIds(db, itemId, f.name, pType, registry).catch(() => null)
+            throw err
+          }
+        } else if (f.db_column.junction) {
+          const value = body[f.name]
+          const relatedIds = Array.isArray(value) ? value.filter((v): v is string => typeof v === 'string') : []
+          await persistJunctionField(db, itemId, f.db_column.junction, relatedIds)
+        }
       }
     }
-  } finally {
-    await applyMediaReferenceDelta(mergeMediaDeltas(...committed), mediaRepo)
+  } catch (err) {
+    try {
+      await applyMediaReferenceDelta(withoutHeld(mergeMediaDeltas(...committed), stillHeld), mediaRepo)
+    } catch {
+      // The save's own error is the one to report, not this follow-on one.
+    }
+    throw err
+  }
+  await applyMediaReferenceDelta(mergeMediaDeltas(...committed), mediaRepo)
+}
+
+// A delta without the ids the item still holds, which keep their counts. With
+// `held` unknown (null), only the additions are kept.
+function withoutHeld(delta: MediaDelta, held: string[] | null): MediaDelta {
+  if (held === null) return { added: delta.added, removed: [] }
+  const keep = new Set(held)
+  return {
+    added: delta.added.filter((id) => !keep.has(id)),
+    removed: delta.removed.filter((id) => !keep.has(id)),
   }
 }
 
