@@ -54,6 +54,9 @@ jobs:
       - uses: actions/setup-node@v7
         with:
           node-version: 24
+          # The runner's cached 24.x can trail the latest security release;
+          # resolve the newest 24.x instead.
+          check-latest: true
           cache: pnpm
       - name: Install
         run: pnpm install --frozen-lockfile
