@@ -82,7 +82,8 @@ That's over Lambda's 250MB unzipped package limit.
 `dist/handler.js` imports `@bobbykim/manguito-cms-api` and
 `@bobbykim/manguito-cms-db` directly rather than bundling them — same root
 cause as Fargate needing a real `node_modules`. But `pnpm deploy --prod` under
-`force-legacy-deploy=true` (required for pnpm 10, see fargate.md issue 5)
+`force-legacy-deploy=true` (required for pnpm 10, see fargate.md issue 5; now
+`forceLegacyDeploy: true` in `pnpm-workspace.yaml`)
 doesn't fully exclude devDependencies: `typescript`, `vitest`, `esbuild`
 (three platform variants), `vite`, `drizzle-kit`, `jsdom`, and `msw` all ended
 up in the bundle.
@@ -96,14 +97,14 @@ and `pruned` stages Fargate uses, but with a Lambda-compatible base image that
 carries the AWS Lambda Runtime Interface Client:
 
 ```dockerfile
-FROM node:22-alpine AS fargate
+FROM node:24-alpine AS fargate
 WORKDIR /app
 COPY --from=pruned /app .
 COPY --from=builder /repo/apps/sandbox/dist ./dist
 EXPOSE 3000
 CMD ["node", "dist/server.js"]
 
-FROM public.ecr.aws/lambda/nodejs:22 AS lambda
+FROM public.ecr.aws/lambda/nodejs:24 AS lambda
 WORKDIR /var/task
 COPY --from=pruned /app .
 COPY --from=builder /repo/apps/sandbox/dist ./dist

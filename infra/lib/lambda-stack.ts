@@ -21,7 +21,7 @@ export type LambdaStackProps = cdk.StackProps & {
  * `pnpm deploy --prod` output was tried first but came out to ~298MB, over
  * Lambda's 250MB unzipped limit, since this pnpm version doesn't fully
  * exclude devDependencies under force-legacy-deploy. The `public.ecr.aws/
- * lambda/nodejs:22` base image used by the `lambda` Docker target carries
+ * lambda/nodejs:24` base image used by the `lambda` Docker target carries
  * the Lambda Runtime Interface Client needed to run as a Lambda function.
  *
  * No VPC: the CMS talks to Neon (HTTP-reachable Postgres) and S3 (the AWS

@@ -19,7 +19,7 @@
     "dotenv": "^16.4.5"
   },
   "devDependencies": {
-    "@types/node": "^22.10.0",
+    "@types/node": "^24.19.5",
     "aws-cdk": "^2.1125.0",
     "ts-node": "^10.9.2",
     "typescript": "~5.8.3"

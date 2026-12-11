@@ -13,8 +13,8 @@ AWS account/region.
   `infra/lib/iam-worker-stack.ts` for the exact statements required)
 - `infra/.env` populated — copy `infra/.env.example` and fill in values
 - Docker running locally (image is built and pushed during `cdk deploy`)
-- pnpm 10.x installed (`corepack enable` + `packageManager` field in root
-  `package.json` pins the exact version)
+- pnpm installed with `corepack enable`; the `packageManager` field in the root
+  `package.json` pins the exact version (currently `pnpm@12.29.0`)
 
 ---
 
@@ -159,6 +159,11 @@ Two changes to the monorepo root:
    dangerously-allow-all-builds=true
    ```
 
+> **Since pnpm 11:** `.npmrc` holds only auth and registry settings. Both
+> settings this guide put there now live in `pnpm-workspace.yaml` as
+> `dangerouslyAllowAllBuilds: true` and `forceLegacyDeploy: true`, and the
+> root `package.json` pins `pnpm@12.29.0`.
+
 ---
 
 ### 4. `sh: manguito: not found` during sandbox build
@@ -218,6 +223,9 @@ Add to `.npmrc`:
 ```
 force-legacy-deploy=true
 ```
+
+> **Since pnpm 11:** pnpm no longer reads this setting from `.npmrc`. It lives
+> in `pnpm-workspace.yaml` as `forceLegacyDeploy: true`.
 
 This restores the pre-v10 behaviour where `pnpm deploy` copies workspace
 packages from the store, which is correct for producing a self-contained
@@ -352,8 +360,8 @@ will not work with the admin panel login.
 
 | File | Change |
 |------|--------|
-| `package.json` | Added `"packageManager": "pnpm@10.32.1"` |
-| `.npmrc` | Created — `dangerously-allow-all-builds=true`, `force-legacy-deploy=true` |
+| `package.json` | Added `"packageManager": "pnpm@10.32.1"` (now `pnpm@12.29.0`) |
+| `.npmrc` | Created — `dangerously-allow-all-builds=true`, `force-legacy-deploy=true` (since pnpm 11: `pnpm-workspace.yaml`, as `dangerouslyAllowAllBuilds` and `forceLegacyDeploy`) |
 | `Dockerfile` | Explicit per-package build order + second `pnpm install` to fix bin symlinks |
 | `infra/package.json` | Added `--require-approval never` to deploy scripts |
 | `infra/lib/fargate-stack.ts` | Health check path `/api/openapi.json`; CloudFront distribution added |

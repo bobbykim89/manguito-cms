@@ -42,7 +42,7 @@ Each step is explained below.
 
 ## Prerequisites
 
-- **Node** ≥ 22 and **pnpm** (the version in `packageManager`, currently `pnpm@10.32.1`).
+- **Node** ≥ 24 and **pnpm** (the version in `packageManager`, currently `pnpm@12.29.0`).
 - **GitHub CLI** (`gh`), authenticated, to open the release pull request and check CI. The GitHub web UI works too.
 - **npm auth** with publish rights to the `@bobbykim` scope:
   - `npm login`, or set `NPM_TOKEN` (an automation token) in your environment.

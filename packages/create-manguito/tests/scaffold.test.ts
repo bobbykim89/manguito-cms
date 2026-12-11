@@ -95,6 +95,17 @@ describe('scaffold', () => {
     expect(pkg.devDependencies?.['@types/node']).toBeDefined()
   })
 
+  it('requires Node 24 or later, with matching Node types', async () => {
+    // MUTATION: leave the template at Node 22. A scaffolded project then
+    // installs on a Node line the packages no longer support.
+    await scaffold('engines-test', { prompt: makePrompt('engines-test'), targetDir: tempDir })
+    const pkg = JSON.parse(
+      readFileSync(join(tempDir, 'engines-test', 'package.json'), 'utf8')
+    ) as { engines?: Record<string, string>; devDependencies?: Record<string, string> }
+    expect(pkg.engines?.['node']).toBe('>=24.0.0')
+    expect(pkg.devDependencies?.['@types/node']).toBe('^24.0.0')
+  })
+
   it('leaves no unrendered {{placeholders}} in scaffold output', async () => {
     await scaffold('ph-test', { prompt: makePrompt('ph-test', 'Cloudinary'), targetDir: tempDir })
     const projectDir = join(tempDir, 'ph-test')

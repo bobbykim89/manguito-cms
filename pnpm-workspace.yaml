@@ -1,3 +1,7 @@
 packages:
   - 'packages/*'
   - 'apps/*'
+
+# pnpm 11+ reads only auth and registry settings from .npmrc; the rest live here.
+dangerouslyAllowAllBuilds: true
+forceLegacyDeploy: true
