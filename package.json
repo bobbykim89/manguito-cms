@@ -34,17 +34,17 @@
     "@bobbykim/manguito-cms-core": "workspace:*",
     "@bobbykim/manguito-cms-db": "workspace:*",
     "@bobbykim/manguito-cms-test-utils": "workspace:*",
-    "@changesets/cli": "latest",
+    "@changesets/cli": "^2.31.0",
     "@eslint/js": "^10.0.1",
-    "dotenv-cli": "latest",
+    "dotenv-cli": "^11.0.0",
     "drizzle-kit": "^0.31.10",
     "drizzle-orm": "^0.45.2",
     "eslint": "^10.6.0",
     "eslint-plugin-vue": "^10.11.1",
-    "turbo": "latest",
+    "turbo": "^2.10.4",
     "typescript": "^6.0.3",
     "typescript-eslint": "^8.63.0",
-    "vitest": "latest",
+    "vitest": "^4.1.10",
     "vue-eslint-parser": "^10.4.1"
   }
 }

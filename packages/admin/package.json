@@ -54,7 +54,7 @@
     "@testing-library/vue": "^8.1.0",
     "@types/jsdom": "^28.0.3",
     "@vue/test-utils": "^2.4.11",
-    "dotenv-cli": "latest",
+    "dotenv-cli": "^11.0.0",
     "jsdom": "^29.1.1",
     "msw": "^2.15.0",
     "tsup": "^8.5.1",
