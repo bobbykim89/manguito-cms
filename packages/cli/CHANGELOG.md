@@ -1,5 +1,54 @@
 # @bobbykim/manguito-cms-cli
 
+## 0.13.0
+
+### Minor Changes
+
+- d79d135: Require Node.js 24 or later. Every package's `engines.node` is now `>=24.0.0`, and projects that `npm create @bobbykim/manguito` scaffolds require Node 24 too, with `@types/node` `^24.0.0`. Node 22 leaves long-term support in April 2027.
+
+  **Breaking:** on Node 22, npm warns that the packages don't support your Node version, and it refuses to install them if you set `engine-strict`. Upgrade to Node 24 first, ideally to 24.24.0 or later, which carries the December 9, 2026 security fixes. In an existing scaffolded project, also raise `engines.node` and `@types/node` in your `package.json`.
+
+### Patch Changes
+
+- 38d2727: Creating or editing a user through the API now refuses a malformed email with `422 VALIDATION_ERROR`, as `manguito createsuperuser` and `manguito dev` already did. A user whose stored email predates the check can still be edited while their email is sent back unchanged. Core exports `isValidEmail`, the one format check the API and the CLI now share.
+- 9183ca9: `manguito createsuperuser`, the first-run admin prompt in `manguito dev`, and `manguito users promote` / `demote` now trim and lowercase the email, as the API does. A superuser created as `Admin@Example.com` used to be stored as typed: they couldn't log in, and the API's duplicate-email check didn't catch them. Core exports `normalizeEmail`, the one rule the API and the CLI now share.
+
+  Login, the CLI's user lookups and `createsuperuser`'s duplicate check now match stored emails case-insensitively, so a superuser an older CLI stored as typed can log in and is still found. The first-run admin prompt in `manguito dev` now checks the email's format and refuses one another user already has, as `createsuperuser` does, instead of crashing on the database's unique constraint.
+
+- 89fe5ec: The api serves real OpenAPI documents. `GET /api/openapi.json` describes every public route, and `GET /admin/api/openapi.json` describes the admin routes the signed-in user's role may call, with request bodies and response schemas built from the schema registry. Each document is built on its first request and cached for the life of the app. **Breaking:** the `@bobbykim/manguito-cms-api/codegen` export (`generateRoutes`, `generateContentSchema`, `fieldToZodSchema`) is removed; the served documents replace it.
+
+  `manguito build` and `manguito dev` no longer generate `routes.ts`, which nothing used. Existing projects can delete their leftover `.manguito/routes.ts` and `dist/generated/routes.ts`; the CLI doesn't remove them.
+
+- Updated dependencies [ce83d0f]
+- Updated dependencies [6cf4ac7]
+- Updated dependencies [d39f217]
+- Updated dependencies [9f868df]
+- Updated dependencies [e95bdb7]
+- Updated dependencies [e2c1254]
+- Updated dependencies [105c361]
+- Updated dependencies [6a96664]
+- Updated dependencies [38d2727]
+- Updated dependencies [d3083c8]
+- Updated dependencies [38d2727]
+- Updated dependencies [b809880]
+- Updated dependencies [e7d013a]
+- Updated dependencies [d79d135]
+- Updated dependencies [9183ca9]
+- Updated dependencies [57242ac]
+- Updated dependencies [38d2727]
+- Updated dependencies [99e21bc]
+- Updated dependencies [57242ac]
+- Updated dependencies [89fe5ec]
+- Updated dependencies [8ff1225]
+- Updated dependencies [40a1706]
+- Updated dependencies [37d2a7f]
+- Updated dependencies [39da529]
+- Updated dependencies [7e0b483]
+  - @bobbykim/manguito-cms-api@0.10.0
+  - @bobbykim/manguito-cms-core@0.12.0
+  - @bobbykim/manguito-cms-db@0.4.0
+  - @bobbykim/manguito-cms-admin@0.7.0
+
 ## 0.12.3
 
 ### Patch Changes

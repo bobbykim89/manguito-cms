@@ -1,5 +1,31 @@
 # @bobbykim/manguito-cms-db
 
+## 0.4.0
+
+### Minor Changes
+
+- 105c361: **Breaking:** the generated `media` table no longer has a `reference_count` column. The API has derived each media item's reference count from the media columns since the count stopped being stored, so nothing read or wrote the column, and its value had gone stale. After upgrading, run `manguito migrate`: the migration drops the column, and the migration check asks you to confirm the `DROP COLUMN media.reference_count`. `manguito dev` asks once too: on a database that already has media, `drizzle-kit push` asks before dropping a column that holds data. Queries or tools of your own that read the column directly need the API's `reference_count` field instead. Rolling the API back to a version that read the stored column now fails loudly instead of treating in-use media as unused.
+- d79d135: Require Node.js 24 or later. Every package's `engines.node` is now `>=24.0.0`, and projects that `npm create @bobbykim/manguito` scaffolds require Node 24 too, with `@types/node` `^24.0.0`. Node 22 leaves long-term support in April 2027.
+
+  **Breaking:** on Node 22, npm warns that the packages don't support your Node version, and it refuses to install them if you set `engine-strict`. Upgrade to Node 24 first, ideally to 24.24.0 or later, which carries the December 9, 2026 security fixes. In an existing scaffolded project, also raise `engines.node` and `@types/node` in your `package.json`.
+
+- 7e0b483: `created_at` and `updated_at` are now stamped in UTC whatever the database's time zone. The API's writes, the generated column defaults and the seeder use `timezone('utc', now())` instead of `now()`, which stamped the database session's local time into these `timestamp` columns, so a database set to a local zone stored its wall clock while the admin read the text as UTC. A UTC database time zone is no longer required. The generated defaults change on every table, so run `manguito migrate` after upgrading; the migration only sets new column defaults. Rows written before the upgrade are not converted.
+
+### Patch Changes
+
+- 9f868df: Media reference counts are now worked out from the content that holds each media file whenever media is read, instead of being stored and adjusted on every save. They no longer go wrong when a save leaves some fields untouched, overlaps another save of the same item, or fails partway, so an image an item still shows can no longer read as unused and be deleted. Counts left wrong by earlier versions correct themselves. Media embedded in public content responses carry the same count. The `reference_count` column stays in the database but is no longer read or written. `MediaRepository` no longer has `incrementReferenceCount` or `decrementReferenceCount`.
+
+  Run `manguito migrate` before starting a version whose schema adds a type or a media field: the count reads every table and column that holds media, so until the migration runs, media reads and public reads that embed media fail.
+
+- Updated dependencies [9f868df]
+- Updated dependencies [e2c1254]
+- Updated dependencies [6a96664]
+- Updated dependencies [38d2727]
+- Updated dependencies [e7d013a]
+- Updated dependencies [d79d135]
+- Updated dependencies [9183ca9]
+  - @bobbykim/manguito-cms-core@0.12.0
+
 ## 0.3.2
 
 ### Patch Changes
