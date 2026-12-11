@@ -317,7 +317,6 @@ beforeAll(async () => {
       alt TEXT,
       file_size INTEGER NOT NULL DEFAULT 0,
       width INTEGER, height INTEGER, duration INTEGER,
-      reference_count INTEGER NOT NULL DEFAULT 0,
       created_at TIMESTAMP NOT NULL DEFAULT NOW(),
       updated_at TIMESTAMP NOT NULL DEFAULT NOW()
     )`))

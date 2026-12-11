@@ -15,7 +15,6 @@ export const media = s.pgTable('media', {
   width: s.integer('width'),
   height: s.integer('height'),
   duration: s.integer('duration'),
-  reference_count: s.integer('reference_count').notNull().default(0),
   created_at: s.timestamp('created_at').default(sql\`timezone('utc'::text, now())\`).notNull(),
   updated_at: s.timestamp('updated_at').default(sql\`timezone('utc'::text, now())\`).notNull(),
 })

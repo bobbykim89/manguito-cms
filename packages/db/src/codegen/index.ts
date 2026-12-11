@@ -19,9 +19,9 @@ function generateFileHeader(): string {
 
 // ─── System Tables ────────────────────────────────────────────────────────────
 
-// media.reference_count is unused since ADR api/0014: the api derives
-// reference counts when media is read. The column stays so upgrading needs no
-// destructive migration.
+// The media table has no reference_count column: the api derives reference
+// counts when media is read (ADR api/0014), and projects upgrading from a
+// version that had the column drop it on their next migration (#142).
 const SYSTEM_TABLES_SECTION = `// ─── System Tables ──────────────────────────────────────────────────────────
 export const media = s.pgTable('media', {
   id: s.uuid('id').primaryKey().defaultRandom(),
@@ -33,7 +33,6 @@ export const media = s.pgTable('media', {
   width: s.integer('width'),
   height: s.integer('height'),
   duration: s.integer('duration'),
-  reference_count: s.integer('reference_count').notNull().default(0),
   created_at: s.timestamp('created_at').default(sql\`timezone('utc'::text, now())\`).notNull(),
   updated_at: s.timestamp('updated_at').default(sql\`timezone('utc'::text, now())\`).notNull(),
 })

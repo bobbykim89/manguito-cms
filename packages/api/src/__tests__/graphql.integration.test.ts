@@ -212,7 +212,6 @@ beforeAll(async () => {
       type varchar(50) NOT NULL, url text NOT NULL, mime_type varchar(255) NOT NULL,
       alt text, file_size integer NOT NULL DEFAULT 0,
       width integer, height integer, duration integer,
-      reference_count integer NOT NULL DEFAULT 0,
       created_at timestamp NOT NULL DEFAULT now(), updated_at timestamp NOT NULL DEFAULT now()
     )`))
   await db.execute(sql.raw(`INSERT INTO media (id, type, url, mime_type, alt, file_size) VALUES ('11111111-1111-4111-8111-111111111111', 'image', 'https://cdn.example/hero.png', 'image/png', 'Hero alt', 1234) ON CONFLICT (id) DO NOTHING`))
