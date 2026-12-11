@@ -86,8 +86,8 @@
   "devDependencies": {
     "@bobbykim/manguito-cms-test-utils": "workspace:*",
     "@types/bcryptjs": "^2.4.6",
-    "@types/node": "^25.9.5",
-    "dotenv-cli": "latest",
+    "@types/node": "^24.0.0",
+    "dotenv-cli": "^11.0.0",
     "tsup": "^8.5.1",
     "typescript": "^6.0.3",
     "vitest": "^4.1.10"

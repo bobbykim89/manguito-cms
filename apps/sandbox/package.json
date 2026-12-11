@@ -25,8 +25,8 @@
   },
   "devDependencies": {
     "@bobbykim/manguito-cms-test-fixtures": "workspace:*",
-    "@types/node": "^25.9.5",
-    "dotenv-cli": "latest",
+    "@types/node": "^24.0.0",
+    "dotenv-cli": "^11.0.0",
     "drizzle-kit": "^0.31.10",
     "drizzle-orm": "^0.45.2",
     "typescript": "^6.0.3",

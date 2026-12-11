@@ -16,6 +16,6 @@
   },
   "devDependencies": {
     "@bobbykim/manguito-cms-core": "workspace:*",
-    "@types/node": "^25.9.5"
+    "@types/node": "^24.0.0"
   }
 }

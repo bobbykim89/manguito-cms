@@ -5,3 +5,8 @@ packages:
 # pnpm 11+ reads only auth and registry settings from .npmrc; the rest live here.
 dangerouslyAllowAllBuilds: true
 forceLegacyDeploy: true
+
+# Packages that don't declare @types/node (the root, admin) would otherwise get
+# the newest release as a tool's peer. Keep every importer on the Node 24 types.
+overrides:
+  '@types/node': ^24.0.0

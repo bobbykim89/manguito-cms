@@ -46,9 +46,9 @@
   },
   "devDependencies": {
     "@bobbykim/manguito-cms-test-fixtures": "workspace:*",
-    "@types/node": "^25.9.5",
+    "@types/node": "^24.0.0",
     "@types/pg": "^8.20.0",
-    "dotenv-cli": "latest",
+    "dotenv-cli": "^11.0.0",
     "tsup": "^8.5.1",
     "typescript": "^6.0.3",
     "vitest": "^4.1.10"
