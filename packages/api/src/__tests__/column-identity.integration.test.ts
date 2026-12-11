@@ -46,7 +46,7 @@ const BLOG_TYPE: ParsedContentType = {
   ],
   ui: { tabs: [] },
   db: { table_name: BLOG, junction_tables: [] },
-  api: { default_base_path: TYPE, http_methods: ['GET'], item_path: `/api/${TYPE}/:slug` },
+  api: { default_base_path: TYPE, http_methods: ['GET'] },
 }
 
 const ROLES: ParsedRole[] = ['admin', 'manager', 'editor', 'writer', 'viewer'].map((name, i) => ({

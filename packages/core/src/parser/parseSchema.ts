@@ -60,16 +60,11 @@ export type TaxonomyDbMeta = {
 
 export type HttpMethod = 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE'
 
+// The api builds the paths it serves from its route builders (paths.ts), so
+// the parsed schema carries no collection or item paths (#101).
 export type ContentApiMeta = {
   default_base_path: string
   http_methods: HttpMethod[]
-  collection_path?: string // only_one: false only
-  item_path: string
-}
-
-export type TaxonomyApiMeta = {
-  collection_path: string
-  item_path: string
 }
 
 export type ParsedContentType = ParsedSchemaBase & {
@@ -95,7 +90,6 @@ export type ParsedTaxonomyType = ParsedSchemaBase & {
   system_fields: SystemField[]
   fields: ParsedField[]
   db: TaxonomyDbMeta
-  api: TaxonomyApiMeta
 }
 
 export type ParsedEnumType = ParsedSchemaBase & {
@@ -145,17 +139,6 @@ const TAXONOMY_SYSTEM_FIELDS: SystemField[] = [
 
 // machineNameToTableName lives with the field type registry (the reference builder
 // needs it too) and is imported above.
-
-// "blog_post" → "blog-post"
-function nameSegmentToKebab(segment: string): string {
-  return segment.replace(/_/g, '-')
-}
-
-// "content--blog_post" → "blog_post"
-function getNameSegment(machineName: string): string {
-  const idx = machineName.indexOf('--')
-  return idx === -1 ? machineName : machineName.slice(idx + 2)
-}
 
 // Zod path array → "fields[0].name"
 // Zod v4 types issue.path as PropertyKey[] — symbols can't appear in practice.
@@ -494,20 +477,10 @@ function parseContentType(raw: unknown, sourceFile: string): ParseResult {
 
   // ── ContentApiMeta ─────────────────────────────────────────────────────────
 
-  const nameKebab = nameSegmentToKebab(getNameSegment(v.name))
-
-  const api: ContentApiMeta = v.only_one
-    ? {
-        default_base_path: v.default_base_path,
-        http_methods: ['GET', 'PUT', 'PATCH'],
-        item_path: `/api/${v.default_base_path}/${nameKebab}`,
-      }
-    : {
-        default_base_path: v.default_base_path,
-        http_methods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE'],
-        collection_path: `/api/${nameKebab}`,
-        item_path: `/api/${nameKebab}/:slug`,
-      }
+  const api: ContentApiMeta = {
+    default_base_path: v.default_base_path,
+    http_methods: v.only_one ? ['GET', 'PUT', 'PATCH'] : ['GET', 'POST', 'PUT', 'PATCH', 'DELETE'],
+  }
 
   const schema: ParsedContentType = {
     schema_type: 'content-type',
@@ -573,10 +546,6 @@ function parseTaxonomyType(raw: unknown, sourceFile: string): ParseResult {
   const { fields, errors } = buildFields(v.fields, sourceFile, tableName)
   if (errors.length > 0) return { ok: false, errors }
 
-  // Taxonomy API paths always live under /api/taxonomy/<name-in-kebab>
-  const nameKebab = nameSegmentToKebab(getNameSegment(v.name))
-  const basePath = `/api/taxonomy/${nameKebab}`
-
   const schema: ParsedTaxonomyType = {
     schema_type: 'taxonomy-type',
     name: v.name,
@@ -585,10 +554,6 @@ function parseTaxonomyType(raw: unknown, sourceFile: string): ParseResult {
     system_fields: TAXONOMY_SYSTEM_FIELDS,
     fields,
     db: { table_name: tableName, junction_tables: collectJunctionTables(fields) },
-    api: {
-      collection_path: basePath,
-      item_path: `${basePath}/:id`,
-    },
   }
 
   return { ok: true, schema }

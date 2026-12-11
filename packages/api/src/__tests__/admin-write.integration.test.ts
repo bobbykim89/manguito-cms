@@ -141,7 +141,7 @@ const SETTINGS_TYPE: ParsedContentType = {
   ],
   ui: { tabs: [] } as never,
   db: { table_name: SETTINGS_TABLE, junction_tables: [] },
-  api: { default_base_path: 'wr-settings', http_methods: ['GET', 'PUT', 'PATCH'], item_path: '/api/wr-settings' },
+  api: { default_base_path: 'wr-settings', http_methods: ['GET', 'PUT', 'PATCH'] },
 }
 
 const PAGE_TYPE: ParsedContentType = {
@@ -181,8 +181,6 @@ const PAGE_TYPE: ParsedContentType = {
   api: {
     default_base_path: 'wr-page',
     http_methods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE'],
-    collection_path: '/api/wr-page',
-    item_path: '/api/wr-page/:slug',
   },
 }
 

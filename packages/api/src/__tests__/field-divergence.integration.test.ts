@@ -102,7 +102,6 @@ const CATEGORY_TAXONOMY_TYPE: ParsedTaxonomyType = {
   ],
   fields: [divergentTextField],
   db: { table_name: CATEGORY_TABLE, junction_tables: [] },
-  api: { collection_path: '/api/taxonomy/category', item_path: '/api/taxonomy/category/:id' },
 }
 
 // The registry entry: label `title` over column `blog_title` (divergentTextField)
@@ -130,7 +129,6 @@ const DIVERGENT_TYPE: ParsedContentType = {
   api: {
     default_base_path: BASE_PATH,
     http_methods: ['GET', 'POST', 'PATCH', 'DELETE'],
-    item_path: `/api/${BASE_PATH}/:slug`,
   },
 }
 

@@ -74,8 +74,6 @@ const MINIMAL_REGISTRY: SchemaRegistry = {
       api: {
         default_base_path: 'test',
         http_methods: ['GET'],
-        collection_path: '/test',
-        item_path: '/test/:id',
       },
     },
   },

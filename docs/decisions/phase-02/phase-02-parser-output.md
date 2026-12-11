@@ -116,7 +116,7 @@ type ParsedTaxonomyType = ParsedSchemaBase & {
   system_fields: SystemField[]
   fields: ParsedField[]
   db: TaxonomyDbMeta
-  api: TaxonomyApiMeta
+  api: TaxonomyApiMeta   // removed in #101, see TaxonomyApiMeta below
 }
 ```
 
@@ -357,6 +357,8 @@ type HttpMethod = "GET" | "POST" | "PUT" | "PATCH" | "DELETE"
 
 Paths are resolved at parse time from `default_base_path` and the content type machine name. Since `base_path` is runtime-editable, these are default paths only — the actual runtime path is resolved from the DB at request time.
 
+> **Superseded (#101):** core no longer emits `collection_path` or `item_path`. They never matched the routes the api serves, and nothing read them. The api builds its paths with the route builders in `packages/api/src/paths.ts`.
+
 ---
 
 ## TaxonomyApiMeta
@@ -367,6 +369,8 @@ type TaxonomyApiMeta = {
   item_path: string               // "/api/taxonomy/daily-post/:id"
 }
 ```
+
+> **Superseded (#101):** with its two paths gone, `TaxonomyApiMeta` was removed and a parsed taxonomy has no `api` key.
 
 ---
 

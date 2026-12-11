@@ -55,8 +55,6 @@ function registryWithEnum(values: string[]): SchemaRegistry {
         api: {
           default_base_path: 'content',
           http_methods: ['GET'],
-          collection_path: '/content/eq_post',
-          item_path: '/content/eq_post/:slug',
         },
       },
     },

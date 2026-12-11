@@ -126,8 +126,6 @@ function makeRegistry(roles: ParsedRoles, routes: ParsedRoutes): SchemaRegistry 
         api: {
           default_base_path: 'blog',
           http_methods: ['GET'],
-          collection_path: '/blog',
-          item_path: '/blog/:slug',
         },
       },
     },

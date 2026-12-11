@@ -88,7 +88,7 @@ reads. This design replaces the file instead.
   today. The handlers and their validation are untouched here.
 - **Fixing core's `api.collection_path` / `api.item_path`.** After this change
   only codegen reads them, and codegen goes away. Whether core drops or corrects
-  them is a separate cleanup (see §10).
+  them is a separate cleanup (see §10). Resolved in #101: core dropped them.
 
 **Anti-goal:** a document that lies. A documented path the app doesn't serve, a
 response shape that isn't what the route returns, or an admin route the viewer's
@@ -438,7 +438,7 @@ Each test should be written to fail against today's stub first.
 - **Follow-up issues** (filed, not done here):
   - Core's `api.collection_path` / `api.item_path` describe paths the app
     doesn't serve, and nothing reads them once codegen is gone. Decide whether
-    to drop or correct them.
+    to drop or correct them. Resolved in #101: core dropped them.
   - The admin list's `include` refused every valid relation with 400
     `INVALID_INCLUDE_FIELD` when the page had rows. Resolved in #102: lists
     refuse any non-empty `include` and name the item route.

@@ -13,7 +13,6 @@ const TAXO: ParsedTaxonomyType = {
     { name: 'computed_one', label: 'Computed One', field_type: 'programmatic', required: false, nullable: true, order: 1, validation: { required: false }, db_column: null, ui_component: { component: 'computed-display' } },
   ],
   db: { table_name: 'taxonomy_tag', junction_tables: [] },
-  api: { collection_path: '/api/taxonomy/tag', item_path: '/api/taxonomy/tag/:id' },
 }
 
 describe('form codegen for programmatic fields', () => {

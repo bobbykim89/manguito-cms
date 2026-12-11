@@ -37,7 +37,7 @@ function registryWith(fields: ParsedField[]): SchemaRegistry {
         schema_type: 'content-type', name: 'prev_test', label: 'Preview Test', source_file: 'prev_test.json',
         only_one: false, default_base_path: 'test', system_fields: SYSTEM_FIELDS, fields, ui: { tabs: [] },
         db: { table_name: 'content_prev_test', junction_tables: [] },
-        api: { default_base_path: 'test', http_methods: ['GET'], collection_path: '/test', item_path: '/test/:id' },
+        api: { default_base_path: 'test', http_methods: ['GET'] },
       },
     },
     paragraph_types: {}, taxonomy_types: {}, enum_types: {}, all_schemas: [],

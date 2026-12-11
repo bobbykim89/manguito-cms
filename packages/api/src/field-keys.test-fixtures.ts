@@ -200,6 +200,5 @@ export const divergentTargetType: ParsedContentType = {
   api: {
     default_base_path: 'category',
     http_methods: ['GET'],
-    item_path: '/api/category/:slug',
   },
 }

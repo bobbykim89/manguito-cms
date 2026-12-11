@@ -116,8 +116,6 @@ const articleSchema: ParsedContentType = {
   api: {
     default_base_path: 'blog',
     http_methods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE'],
-    collection_path: '/api/article',
-    item_path: '/api/article/:slug',
   },
 }
 
@@ -142,10 +140,6 @@ const categorySchema: ParsedTaxonomyType = {
     },
   ],
   db: { table_name: 'taxonomy_category', junction_tables: [] },
-  api: {
-    collection_path: '/api/taxonomy/category',
-    item_path: '/api/taxonomy/category/:id',
-  },
 }
 
 const pullQuoteSchema: ParsedParagraphType = {
