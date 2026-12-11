@@ -53,8 +53,6 @@ function makeContentType(only_one: boolean): ParsedContentType {
     api: {
       default_base_path: 'blog',
       http_methods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE'],
-      collection_path: '/api/blog-post',
-      item_path: '/api/blog-post/:slug',
     },
   }
 }

@@ -58,7 +58,6 @@ const CONTENT_TYPE: ParsedContentType = {
   api: {
     default_base_path: 'blog',
     http_methods: ['GET'],
-    item_path: '/api/blog/:slug',
   },
 }
 
@@ -70,7 +69,6 @@ const TAXONOMY_TYPE: ParsedTaxonomyType = {
   system_fields: [],
   fields: FIELDS,
   db: { table_name: 'taxonomy_category', junction_tables: [] },
-  api: { collection_path: '/api/category', item_path: '/api/category/:slug' },
 }
 
 const PARAGRAPH_TYPE: ParsedParagraphType = {

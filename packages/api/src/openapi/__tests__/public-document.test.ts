@@ -46,9 +46,10 @@ describe('buildPublicDocument', () => {
   })
 
   it('lists every public route under the prefix, in {param} form', () => {
-    // MUTATION: take the collection paths from core's `api.collection_path`
-    // (the old bug) instead of the app's path builders. The post's paths
-    // then differ from what the app registers.
+    // MUTATION: build the post's collection path from its type name, as
+    // core's removed `api.collection_path` did, instead of the app's path
+    // builders. The post's paths then differ from what the
+    // app registers.
     expect(Object.keys(doc.paths).sort()).toEqual(
       [
         '/api/content',

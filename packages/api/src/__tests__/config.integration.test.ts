@@ -57,7 +57,6 @@ const ARTICLE_TYPE: ParsedContentType = {
   api: {
     default_base_path: 'articles',
     http_methods: ['GET', 'POST', 'PATCH', 'DELETE'],
-    item_path: '/admin/api/articles/:id',
   },
 }
 

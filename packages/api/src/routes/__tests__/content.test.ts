@@ -53,7 +53,6 @@ const BLOG_TYPE: ParsedContentType = {
   api: {
     default_base_path: 'blog-post',
     http_methods: ['GET', 'POST', 'PATCH', 'DELETE'],
-    item_path: '/api/blog-post/:slug',
   },
 }
 
@@ -185,7 +184,6 @@ const DIVERGENT_TYPE: ParsedContentType = {
   api: {
     default_base_path: 'divergent-post',
     http_methods: ['GET', 'POST', 'PATCH', 'DELETE'],
-    item_path: '/api/divergent-post/:slug',
   },
 }
 
@@ -269,7 +267,6 @@ describe('public reads with a divergent field label', () => {
       api: {
         default_base_path: 'divergent-ref-post',
         http_methods: ['GET', 'POST', 'PATCH', 'DELETE'],
-        item_path: '/api/divergent-ref-post/:slug',
       },
     }
     const refRegistry: SchemaRegistry = {
@@ -323,7 +320,6 @@ const DIVERGENT_POST_WITH_CARDS_TYPE: ParsedContentType = {
   api: {
     default_base_path: 'divergent-post',
     http_methods: ['GET', 'POST', 'PATCH', 'DELETE'],
-    item_path: '/api/divergent-post/:slug',
   },
 }
 

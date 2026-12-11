@@ -72,7 +72,6 @@ const BLOG_TYPE: ParsedContentType = {
   api: {
     default_base_path: BASE_PATH,
     http_methods: ['GET', 'POST', 'PATCH', 'DELETE'],
-    item_path: `/api/${BASE_PATH}/:slug`,
   },
 }
 

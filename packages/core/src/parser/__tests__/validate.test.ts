@@ -451,7 +451,7 @@ describe('validateCrossReferences — INVALID_REF_TARGET', () => {
       fields: [],
       ui: { tabs: [] },
       db: { table_name: 'content_blog_post', junction_tables: [] },
-      api: { default_base_path: 'blog', http_methods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE'], collection_path: '/api/blog-post', item_path: '/api/blog-post/:slug' },
+      api: { default_base_path: 'blog', http_methods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE'] },
     }
 
     // A paragraph type that has a paragraph field pointing at content--blog_post
@@ -512,7 +512,7 @@ describe('validateCrossReferences — INVALID_REF_TARGET', () => {
       fields: [fieldWithBadTarget],
       ui: { tabs: [] },
       db: { table_name: 'content_blog_post', junction_tables: [] },
-      api: { default_base_path: 'blog', http_methods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE'], collection_path: '/api/blog-post', item_path: '/api/blog-post/:slug' },
+      api: { default_base_path: 'blog', http_methods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE'] },
     }
 
     const registry: SchemaRegistry = {

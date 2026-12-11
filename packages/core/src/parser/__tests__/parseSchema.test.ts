@@ -169,18 +169,21 @@ describe('parseSchema — content-type', () => {
     expect(schema.db.table_name).toBe('content_blog_post')
   })
 
-  it('sets api paths and http methods for only_one: false', () => {
+  // The api serves paths built by its route builders (paths.ts), so the parsed
+  // schema carries no collection or item paths of its own (#101).
+  it('sets the api base path and http methods, with no paths, for only_one: false', () => {
     const result = parseSchema(MINIMAL_CONTENT, 'content-type')
     expect(result.ok).toBe(true)
     if (!result.ok) return
 
     const schema = result.schema as ParsedContentType
-    expect(schema.api.collection_path).toBe('/api/blog-post')
-    expect(schema.api.item_path).toBe('/api/blog-post/:slug')
-    expect(schema.api.http_methods).toEqual(['GET', 'POST', 'PUT', 'PATCH', 'DELETE'])
+    expect(schema.api).toEqual({
+      default_base_path: 'blog',
+      http_methods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE'],
+    })
   })
 
-  it('sets api paths and http methods for only_one: true', () => {
+  it('sets the api base path and http methods, with no paths, for only_one: true', () => {
     const raw: unknown = {
       ...MINIMAL_CONTENT as object,
       name: 'content--cost_calculator',
@@ -192,9 +195,10 @@ describe('parseSchema — content-type', () => {
     if (!result.ok) return
 
     const schema = result.schema as ParsedContentType
-    expect(schema.api.collection_path).toBeUndefined()
-    expect(schema.api.item_path).toBe('/api/tuition/cost-calculator')
-    expect(schema.api.http_methods).toEqual(['GET', 'PUT', 'PATCH'])
+    expect(schema.api).toEqual({
+      default_base_path: 'tuition',
+      http_methods: ['GET', 'PUT', 'PATCH'],
+    })
   })
 
   it('emits a junction table for many-to-many reference fields', () => {
@@ -421,14 +425,14 @@ describe('parseSchema — taxonomy-type', () => {
     expect(sysNames).toEqual(['id', 'published', 'created_at', 'updated_at'])
   })
 
-  it('derives correct taxonomy api paths', () => {
+  // A taxonomy's api meta held only its paths, so the parsed taxonomy has no
+  // api key at all (#101).
+  it('emits no api meta for a taxonomy', () => {
     const result = parseSchema(MINIMAL_TAXONOMY, 'taxonomy-type')
     expect(result.ok).toBe(true)
     if (!result.ok) return
 
-    const schema = result.schema as ParsedTaxonomyType
-    expect(schema.api.collection_path).toBe('/api/taxonomy/daily-post')
-    expect(schema.api.item_path).toBe('/api/taxonomy/daily-post/:id')
+    expect(result.schema).not.toHaveProperty('api')
   })
 
   it('lists a junction table for each many-to-many reference field (#55)', () => {

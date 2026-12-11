@@ -95,8 +95,6 @@ const contentTypeFixture: ParsedContentType = {
   api: {
     default_base_path: 'content',
     http_methods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE'],
-    collection_path: '/api/article',
-    item_path: '/api/article/:slug',
   },
 }
 
@@ -153,10 +151,6 @@ const taxonomyTypeFixture: ParsedTaxonomyType = {
     },
   ],
   db: { table_name: 'taxonomy_tag', junction_tables: [] },
-  api: {
-    collection_path: '/api/taxonomy/tag',
-    item_path: '/api/taxonomy/tag/:id',
-  },
 }
 
 // A tombstone with a name and column that are deliberately distinct from

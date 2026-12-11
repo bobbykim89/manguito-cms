@@ -20,7 +20,6 @@ const TAXO: ParsedTaxonomyType = {
     { name: 'computed_one', label: LABEL, field_type: 'programmatic', required: false, nullable: true, order: 2, validation: { required: false }, db_column: null, ui_component: { component: 'computed-display' } },
   ],
   db: { table_name: 'taxonomy_tag', junction_tables: [] },
-  api: { collection_path: '/api/taxonomy/tag', item_path: '/api/taxonomy/tag/:id' },
 }
 
 type TemplateNode = { type: number; children?: TemplateNode[]; props?: Array<{ type: number; arg?: { content: string }; exp?: { content: string } }> }

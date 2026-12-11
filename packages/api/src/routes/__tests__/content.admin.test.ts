@@ -65,7 +65,6 @@ const BLOG_TYPE: ParsedContentType = {
   api: {
     default_base_path: 'blog-post',
     http_methods: ['GET', 'POST', 'PATCH', 'DELETE'],
-    item_path: '/api/blog-post/:slug',
   },
 }
 
@@ -80,7 +79,6 @@ const DIVERGENT_TYPE: ParsedContentType = {
   api: {
     default_base_path: 'divergent-post',
     http_methods: ['GET', 'POST', 'PATCH', 'DELETE'],
-    item_path: '/api/divergent-post/:slug',
   },
 }
 
@@ -116,7 +114,6 @@ const MEDIA_TYPE: ParsedContentType = {
   api: {
     default_base_path: 'page-with-image',
     http_methods: ['GET', 'POST', 'PATCH', 'DELETE'],
-    item_path: '/api/page-with-image/:slug',
   },
 }
 
@@ -139,7 +136,6 @@ const SINGLETON_TYPE: ParsedContentType = {
   api: {
     default_base_path: 'home-page',
     http_methods: ['GET', 'POST', 'PATCH', 'DELETE'],
-    item_path: '/api/home-page',
   },
 }
 
@@ -168,10 +164,6 @@ const CATEGORY_TYPE: ParsedTaxonomyType = {
     },
   ],
   db: { table_name: 'taxonomy_category', junction_tables: [] },
-  api: {
-    collection_path: '/api/taxonomy/category',
-    item_path: '/api/taxonomy/category/:id',
-  },
 }
 
 function makeEmptyPage(): PaginatedResult<unknown> {
@@ -654,7 +646,6 @@ const DIVERGENT_POST_WITH_CARDS_TYPE: ParsedContentType = {
   api: {
     default_base_path: 'divergent-post',
     http_methods: ['GET', 'POST', 'PATCH', 'DELETE'],
-    item_path: '/api/divergent-post/:slug',
   },
 }
 

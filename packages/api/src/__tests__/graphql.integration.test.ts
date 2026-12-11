@@ -38,7 +38,7 @@ const AUTHOR: ParsedContentType = {
   ],
   ui: { tabs: [] },
   db: { table_name: AUTHOR_TABLE, junction_tables: [] },
-  api: { default_base_path: 'gqlauthor', http_methods: ['GET'], item_path: '/gqlauthor/:slug' },
+  api: { default_base_path: 'gqlauthor', http_methods: ['GET'] },
 }
 
 const POST: ParsedContentType = {
@@ -80,7 +80,7 @@ const POST: ParsedContentType = {
   ],
   ui: { tabs: [] },
   db: { table_name: TABLE, junction_tables: [] },
-  api: { default_base_path: 'gqlpost', http_methods: ['GET'], item_path: '/gqlpost/:slug' },
+  api: { default_base_path: 'gqlpost', http_methods: ['GET'] },
 }
 
 // content--gqlpost's `blog_title` field NAME equals its column. That used to
@@ -497,7 +497,6 @@ describe('graphql schema-init failure', () => {
     ],
     fields: [],
     db: { table_name: TABLE, junction_tables: [] },
-    api: { collection_path: '/dup', item_path: '/dup/:slug' },
   }
 
   const collidingRegistry: SchemaRegistry = {

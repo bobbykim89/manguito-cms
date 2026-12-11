@@ -66,7 +66,7 @@ const BLOG: ParsedContentType = {
   ],
   ui: { tabs: [] },
   db: { table_name: 'content_blog_post', junction_tables: [] },
-  api: { default_base_path: 'blog', http_methods: ['GET'], collection_path: '/api/blog', item_path: '/api/blog/:slug' },
+  api: { default_base_path: 'blog', http_methods: ['GET'] },
 }
 
 const REGISTRY: SchemaRegistry = {

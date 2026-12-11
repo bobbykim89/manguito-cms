@@ -54,8 +54,6 @@ function makeBareContentType(
     api: {
       default_base_path: 'blog',
       http_methods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE'],
-      collection_path: '/api/blog-post',
-      item_path: '/api/blog-post/:slug',
     },
   }
 }

@@ -41,8 +41,6 @@ const userContentType: ParsedContentType = {
   api: {
     default_base_path: 'users',
     http_methods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE'],
-    collection_path: '/api/user',
-    item_path: '/api/user/:slug',
   },
 }
 

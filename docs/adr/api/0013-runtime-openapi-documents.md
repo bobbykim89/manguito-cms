@@ -12,7 +12,7 @@ The app serves two OpenAPI 3.0.3 documents: the public one at `{prefix}/openapi.
 
 **Gates are read from `app.routes`.** `requirePermission(p)` and `requireHierarchy()` tag the middleware they return. `routeGates` (`route-gates.ts`) reads those tags from the `RouterRoute` entries Hono records for each registered route. The document never writes a permission down itself, so it cannot disagree with what the route enforces. A route the document's table names but the app doesn't register is a programmer error and throws.
 
-**Paths come from the route builders.** The public document uses `createPublicPaths` and `createVersionedPaths`, and the admin document uses `createAdminPaths`, the same builders the routes register with. Core's `api.collection_path` and `api.item_path` are not read.
+**Paths come from the route builders.** The public document uses `createPublicPaths` and `createVersionedPaths`, and the admin document uses `createAdminPaths`, the same builders the routes register with. Core's parsed schema used to carry `api.collection_path` and `api.item_path`, which matched none of these routes; nothing read them, and core dropped them (#101).
 
 **`routes.ts` and `./codegen` are removed.** `manguito build` and `manguito dev` no longer write `.manguito/routes.ts` or `dist/generated/routes.ts`. That file's paths matched none the app served, and nothing read it. The api package's `./codegen` subpath export (`generateRoutes`, `generateContentSchema`, the string-building `fieldToZodSchema`) is gone. Its field rules live on in `field-schemas.ts`, which returns Zod schemas instead of source text.
 

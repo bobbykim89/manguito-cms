@@ -64,7 +64,6 @@ const BLOG_TYPE: ParsedContentType = {
   api: {
     default_base_path: 'gqlver-blog',
     http_methods: ['GET'],
-    item_path: '/api/gqlver-blog/:slug',
   },
 }
 

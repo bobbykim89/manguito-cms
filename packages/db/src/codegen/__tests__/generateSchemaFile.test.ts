@@ -99,8 +99,6 @@ function makeContentType(
     api: {
       default_base_path: 'content',
       http_methods: ['GET'],
-      collection_path: `/content/${name}`,
-      item_path: `/content/${name}/:slug`,
     },
   }
 }
@@ -129,7 +127,6 @@ function makeTaxonomyType(name: string): ParsedTaxonomyType {
     system_fields: TAXONOMY_SYSTEM_FIELDS,
     fields: [],
     db: { table_name: `taxonomy_${name}`, junction_tables: [] },
-    api: { collection_path: `/taxonomy/${name}`, item_path: `/taxonomy/${name}/:id` },
   }
 }
 
