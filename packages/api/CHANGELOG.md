@@ -1,5 +1,72 @@
 # @bobbykim/manguito-cms-api
 
+## 0.10.0
+
+### Minor Changes
+
+- d79d135: Require Node.js 24 or later. Every package's `engines.node` is now `>=24.0.0`, and projects that `npm create @bobbykim/manguito` scaffolds require Node 24 too, with `@types/node` `^24.0.0`. Node 22 leaves long-term support in April 2027.
+
+  **Breaking:** on Node 22, npm warns that the packages don't support your Node version, and it refuses to install them if you set `engine-strict`. Upgrade to Node 24 first, ideally to 24.24.0 or later, which carries the December 9, 2026 security fixes. In an existing scaffolded project, also raise `engines.node` and `@types/node` in your `package.json`.
+
+- 89fe5ec: The api serves real OpenAPI documents. `GET /api/openapi.json` describes every public route, and `GET /admin/api/openapi.json` describes the admin routes the signed-in user's role may call, with request bodies and response schemas built from the schema registry. Each document is built on its first request and cached for the life of the app. **Breaking:** the `@bobbykim/manguito-cms-api/codegen` export (`generateRoutes`, `generateContentSchema`, `fieldToZodSchema`) is removed; the served documents replace it.
+
+  `manguito build` and `manguito dev` no longer generate `routes.ts`, which nothing used. Existing projects can delete their leftover `.manguito/routes.ts` and `dist/generated/routes.ts`; the CLI doesn't remove them.
+
+### Patch Changes
+
+- ce83d0f: Admin content and taxonomy lists now refuse a non-empty `include` with a message that says where the relations are: "Admin lists return stored rows and don't expand relations. Get the item from /admin/api/content/{type}/{id} for its paragraphs and references." Before, a list that had rows refused every relation name as "not a valid relation field", while an empty list accepted it. The error code is still `INVALID_INCLUDE_FIELD`.
+
+  A list row stays the item's stored row: paragraph and many-to-many fields are left out, and media and one-to-one references stay ids. That is now recorded as intended in the api glossary.
+
+- 6cf4ac7: Two overlapping saves of one item's many-to-many field no longer leave links from both saves. Each save now replaces the links in one transaction and holds a lock on that item's links while it does, so the item ends with the list from whichever save finished last. On Neon's HTTP driver the save goes as one batch, which Neon runs as a single transaction.
+- d39f217: Two overlapping saves of one item's paragraph field no longer leave paragraphs from both saves, or release the old paragraphs' media twice. Each save now replaces the field's paragraphs, nested ones included, in one transaction and holds a lock on that field while it does. The media it reports as removed are the ones its own delete removed. Deleting an item's paragraphs takes the same lock, so a save that overlaps the delete can't leave nested paragraphs without their parent. If a paragraph insert fails, the field keeps its old paragraphs instead of losing them.
+- 9f868df: Media reference counts are now worked out from the content that holds each media file whenever media is read, instead of being stored and adjusted on every save. They no longer go wrong when a save leaves some fields untouched, overlaps another save of the same item, or fails partway, so an image an item still shows can no longer read as unused and be deleted. Counts left wrong by earlier versions correct themselves. Media embedded in public content responses carry the same count. The `reference_count` column stays in the database but is no longer read or written. `MediaRepository` no longer has `incrementReferenceCount` or `decrementReferenceCount`.
+
+  Run `manguito migrate` before starting a version whose schema adds a type or a media field: the count reads every table and column that holds media, so until the migration runs, media reads and public reads that embed media fail.
+
+- 6a96664: Creating a user with an email another user already has, or changing a user's email to one, now answers `409 EMAIL_CONFLICT` instead of `500 INTERNAL_ERROR`. The API lowercases emails before storing them, so an email that differs only in letter case from one the API stored conflicts too. Core's `ErrorCode` gains `EMAIL_CONFLICT`, and the admin OpenAPI document lists it on `POST /admin/api/users` and `PATCH /admin/api/users/{id}`.
+- 38d2727: Creating or editing a user through the API now refuses a malformed email with `422 VALIDATION_ERROR`, as `manguito createsuperuser` and `manguito dev` already did. A user whose stored email predates the check can still be edited while their email is sent back unchanged. Core exports `isValidEmail`, the one format check the API and the CLI now share.
+- d3083c8: An `:id` that is not a UUID in its hyphenated form (`8-4-4-4-12` hex digits, any letter case) now gets the route's own `404 NOT_FOUND` on every `:id` route of the public and admin APIs, before any database query runs. It used to fail inside the database and come back as `500 INTERNAL_ERROR`. A GraphQL taxonomy lookup by such an id now returns `null` instead of an error.
+- 38d2727: Admin routes no longer answer 500 to a JSON body that isn't an object. A body of `null` on the user, login and media routes, or malformed JSON on the content and taxonomy writes, now gets `422 VALIDATION_ERROR` (login and change-password keep their `401 INVALID_CREDENTIALS`). A taxonomy `POST` with a body of `null` no longer creates an empty term, and a user `PATCH` whose body isn't a JSON object is refused instead of saving nothing.
+- b809880: Count the media a save stored even when it fails partway. Each paragraph field and many-to-many field is saved in its own transaction. When a later field failed, the item row and the fields already saved stayed stored, but none of their media count changes were applied, so an image an item showed could stay counted as unused. The media those stored parts added are now counted before the error is returned. Their removals are still skipped on a failed save, so a failed save never lowers a count, though it can leave one too high.
+- e7d013a: **Breaking:** every media field's foreign key (`image`, `video`, `file`) is now `ON DELETE RESTRICT`; it was `SET NULL`. Run `manguito migrate` to apply it. The database now refuses to delete media that content still holds. Before, a save that added an image just after the media delete route's in-use check lost the image when the delete went through, and a required media field turned the same race into a 500. `DELETE /admin/api/media/:id` answers 409 `MEDIA_IN_USE` in that case too. Media held only by paragraph rows no item reaches (their item is gone, or their field was removed from the type) is still deleted: the delete clears it from those rows, as `SET NULL` did, or removes a row whose required media column holds it. The route now removes the media row before its file in storage, so a refused delete keeps the file. If storage then fails to remove the file, the delete still succeeds and the leftover file is logged; the route no longer answers 502 `STORAGE_ERROR`.
+- 9183ca9: `manguito createsuperuser`, the first-run admin prompt in `manguito dev`, and `manguito users promote` / `demote` now trim and lowercase the email, as the API does. A superuser created as `Admin@Example.com` used to be stored as typed: they couldn't log in, and the API's duplicate-email check didn't catch them. Core exports `normalizeEmail`, the one rule the API and the CLI now share.
+
+  Login, the CLI's user lookups and `createsuperuser`'s duplicate check now match stored emails case-insensitively, so a superuser an older CLI stored as typed can log in and is still found. The first-run admin prompt in `manguito dev` now checks the email's format and refuses one another user already has, as `createsuperuser` does, instead of crashing on the database's unique constraint.
+
+- 99e21bc: A content or taxonomy create now stores the item, its paragraphs and its many-to-many links in one transaction. Before, each field was saved on its own after the item. When a later field failed, the item and the fields saved before it stayed stored while the request returned 500, so a retry failed on the slug the first attempt held, or created a duplicate. And while the fields were being saved, an item created as published could already be read without them. Now nothing is readable until the whole create has committed, and a create that fails stores nothing. Updates still save each field on its own, and keep what they saved when a later field fails.
+
+  An update that overlaps the item's deletion now answers 404. Before, it answered 200 even though nothing was kept, or 500 when a many-to-many link failed its foreign key, and could leave paragraph rows for the deleted item. If the item is gone by the time a paragraph field is saved, the save removes the rows it just inserted, in the same transaction.
+
+- 57242ac: Editing a user no longer logs them out unless their role actually changes. The admin panel sends the user's current role with every save, so fixing a user's email used to revoke all their sessions.
+- 8ff1225: The admin panel now reads `created_at` and `updated_at` as UTC. The API serves them as Postgres timestamp text with no zone, and `new Date(text)` read that as the browser's local time, so a browser outside UTC showed them shifted by its offset. The user list, content and taxonomy lists, and media detail page are fixed.
+
+  The OpenAPI documents and GraphQL's `DateTime` description now say these timestamps are UTC. GraphQL's description no longer claims ISO 8601 for values it serves as Postgres text. Date field values keep their plain description, since they hold whatever the client stored. No response format changes.
+
+  These timestamps are stamped in UTC whatever the database's time zone (see the change to the timestamp defaults in this release). Rows a database set to a local zone wrote before the upgrade keep that zone's time, and the admin shows them shifted by its offset.
+
+- 40a1706: Fix two gaps in editing a user through `PATCH /admin/api/users/:id`.
+
+  - **The role check now covers the user's current role.** When a request gave the user a new role, the hierarchy check compared the acting user only with that new role. A manager could demote an admin, and an admin could demote themselves by writing their own id in upper case. Now the acting user must outrank both the user's current role and the role the request gives them. An admin can therefore no longer change another admin's role, which is the documented rule; editing an admin without changing the role was already refused.
+  - **An empty email is refused.** An email that is empty, whitespace or not a string now gets `422 VALIDATION_ERROR` instead of being saved as `''`. The admin OpenAPI document lists the 422.
+
+- 39da529: `created_at` and `updated_at` written by the content and media repositories and by paragraph rows now use the database's `now()`, the same clock as the columns' defaults. Before, they were sent as a JS `Date`, which node-postgres sends as the server's local time, and the `timestamp` column dropped the offset. A server outside UTC therefore stored its own wall clock, hours away from rows the database stamped itself.
+
+  Servers running in UTC, such as AWS Lambda, are not affected. On a server outside UTC, rows written before this release keep its local time. Until those values are corrected, sorting by `created_at` or `updated_at` interleaves them with newer rows, and the first edit of an older row can move its `updated_at` backwards.
+
+- 7e0b483: `created_at` and `updated_at` are now stamped in UTC whatever the database's time zone. The API's writes, the generated column defaults and the seeder use `timezone('utc', now())` instead of `now()`, which stamped the database session's local time into these `timestamp` columns, so a database set to a local zone stored its wall clock while the admin read the text as UTC. A UTC database time zone is no longer required. The generated defaults change on every table, so run `manguito migrate` after upgrading; the migration only sets new column defaults. Rows written before the upgrade are not converted.
+- Updated dependencies [9f868df]
+- Updated dependencies [e2c1254]
+- Updated dependencies [105c361]
+- Updated dependencies [6a96664]
+- Updated dependencies [38d2727]
+- Updated dependencies [e7d013a]
+- Updated dependencies [d79d135]
+- Updated dependencies [9183ca9]
+- Updated dependencies [7e0b483]
+  - @bobbykim/manguito-cms-core@0.12.0
+  - @bobbykim/manguito-cms-db@0.4.0
+
 ## 0.9.6
 
 ### Patch Changes

@@ -1,5 +1,31 @@
 # @bobbykim/manguito-cms-core
 
+## 0.12.0
+
+### Minor Changes
+
+- 9f868df: Media reference counts are now worked out from the content that holds each media file whenever media is read, instead of being stored and adjusted on every save. They no longer go wrong when a save leaves some fields untouched, overlaps another save of the same item, or fails partway, so an image an item still shows can no longer read as unused and be deleted. Counts left wrong by earlier versions correct themselves. Media embedded in public content responses carry the same count. The `reference_count` column stays in the database but is no longer read or written. `MediaRepository` no longer has `incrementReferenceCount` or `decrementReferenceCount`.
+
+  Run `manguito migrate` before starting a version whose schema adds a type or a media field: the count reads every table and column that holds media, so until the migration runs, media reads and public reads that embed media fail.
+
+- e2c1254: Drop `api.collection_path` and `api.item_path` from the parsed schema (#101). The paths they held matched none of the routes the api serves, and nothing read them. A parsed taxonomy no longer has an `api` key, and the `TaxonomyApiMeta` type is gone; a content type's `api` keeps `default_base_path` and `http_methods`.
+
+  **Breaking:** code that read either field from a parsed schema or the schema registry gets `undefined`. Build paths from the api's routes instead: a content type is served at `<prefix>/<default_base_path>`, with `/:slug` for each item of a collection, and a taxonomy at `<prefix>/taxonomy/<machine name>` (for example `/api/taxonomy/taxonomy--tag`), with `/:id` for each term.
+
+- 38d2727: Creating or editing a user through the API now refuses a malformed email with `422 VALIDATION_ERROR`, as `manguito createsuperuser` and `manguito dev` already did. A user whose stored email predates the check can still be edited while their email is sent back unchanged. Core exports `isValidEmail`, the one format check the API and the CLI now share.
+- e7d013a: **Breaking:** every media field's foreign key (`image`, `video`, `file`) is now `ON DELETE RESTRICT`; it was `SET NULL`. Run `manguito migrate` to apply it. The database now refuses to delete media that content still holds. Before, a save that added an image just after the media delete route's in-use check lost the image when the delete went through, and a required media field turned the same race into a 500. `DELETE /admin/api/media/:id` answers 409 `MEDIA_IN_USE` in that case too. Media held only by paragraph rows no item reaches (their item is gone, or their field was removed from the type) is still deleted: the delete clears it from those rows, as `SET NULL` did, or removes a row whose required media column holds it. The route now removes the media row before its file in storage, so a refused delete keeps the file. If storage then fails to remove the file, the delete still succeeds and the leftover file is logged; the route no longer answers 502 `STORAGE_ERROR`.
+- d79d135: Require Node.js 24 or later. Every package's `engines.node` is now `>=24.0.0`, and projects that `npm create @bobbykim/manguito` scaffolds require Node 24 too, with `@types/node` `^24.0.0`. Node 22 leaves long-term support in April 2027.
+
+  **Breaking:** on Node 22, npm warns that the packages don't support your Node version, and it refuses to install them if you set `engine-strict`. Upgrade to Node 24 first, ideally to 24.24.0 or later, which carries the December 9, 2026 security fixes. In an existing scaffolded project, also raise `engines.node` and `@types/node` in your `package.json`.
+
+- 9183ca9: `manguito createsuperuser`, the first-run admin prompt in `manguito dev`, and `manguito users promote` / `demote` now trim and lowercase the email, as the API does. A superuser created as `Admin@Example.com` used to be stored as typed: they couldn't log in, and the API's duplicate-email check didn't catch them. Core exports `normalizeEmail`, the one rule the API and the CLI now share.
+
+  Login, the CLI's user lookups and `createsuperuser`'s duplicate check now match stored emails case-insensitively, so a superuser an older CLI stored as typed can log in and is still found. The first-run admin prompt in `manguito dev` now checks the email's format and refuses one another user already has, as `createsuperuser` does, instead of crashing on the database's unique constraint.
+
+### Patch Changes
+
+- 6a96664: Creating a user with an email another user already has, or changing a user's email to one, now answers `409 EMAIL_CONFLICT` instead of `500 INTERNAL_ERROR`. The API lowercases emails before storing them, so an email that differs only in letter case from one the API stored conflicts too. Core's `ErrorCode` gains `EMAIL_CONFLICT`, and the admin OpenAPI document lists it on `POST /admin/api/users` and `PATCH /admin/api/users/{id}`.
+
 ## 0.11.2
 
 ### Patch Changes

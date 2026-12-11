@@ -1,5 +1,42 @@
 # @bobbykim/manguito-cms-admin
 
+## 0.7.0
+
+### Minor Changes
+
+- d79d135: Require Node.js 24 or later. Every package's `engines.node` is now `>=24.0.0`, and projects that `npm create @bobbykim/manguito` scaffolds require Node 24 too, with `@types/node` `^24.0.0`. Node 22 leaves long-term support in April 2027.
+
+  **Breaking:** on Node 22, npm warns that the packages don't support your Node version, and it refuses to install them if you set `engine-strict`. Upgrade to Node 24 first, ideally to 24.24.0 or later, which carries the December 9, 2026 security fixes. In an existing scaffolded project, also raise `engines.node` and `@types/node` in your `package.json`.
+
+### Patch Changes
+
+- e95bdb7: The user and media detail pages now always load their item from the server, instead of showing the copy the list loaded. A user or media item deleted since the list loaded now shows not-found and is dropped from the list, instead of an edit form whose actions all fail. A user whose role changed elsewhere is shown with their current role.
+
+  Both pages also reload when only the id in the URL changes. A load, save, password reset or delete that answers after the page has moved to another id no longer changes that page: it updates the list and reports in a toast. A password reset that finishes after you left never shows its temporary password, and the toast says to reset again.
+
+- 57242ac: The user page in the admin panel is now read-only for any user whose role doesn't rank below yours, not only for your own account. Save, Reset password and Delete always failed with 403 there; the page now says who can change the account instead. For a user whose role was removed from roles.json, the page offers only moving them to a known role, the one change the API accepts.
+- 38d2727: Your own user page in the admin panel is now read-only. Saving it always failed with 403, because the API lets only a higher-ranked user edit an account; the page now says so instead of offering a Save button.
+- 8ff1225: The admin panel now reads `created_at` and `updated_at` as UTC. The API serves them as Postgres timestamp text with no zone, and `new Date(text)` read that as the browser's local time, so a browser outside UTC showed them shifted by its offset. The user list, content and taxonomy lists, and media detail page are fixed.
+
+  The OpenAPI documents and GraphQL's `DateTime` description now say these timestamps are UTC. GraphQL's description no longer claims ISO 8601 for values it serves as Postgres text. Date field values keep their plain description, since they hold whatever the client stored. No response format changes.
+
+  These timestamps are stamped in UTC whatever the database's time zone (see the change to the timestamp defaults in this release). Rows a database set to a local zone wrote before the upgrade keep that zone's time, and the admin shows them shifted by its offset.
+
+- 37d2a7f: A user page that can't load its user (for example, a deleted user opened by URL, or an unreachable server) now shows the error and a link back to the user list, instead of an empty edit form whose Save, Reset password and Delete all fail.
+
+  The admin API client no longer rejects when the server is unreachable or answers with something other than the `{ ok }` envelope. It returns `NETWORK_ERROR` or `BAD_RESPONSE` instead, so pages show the error rather than hanging on a spinner or a "Saving…" button. Only a 401 from the refresh route logs the user out now; an unreachable server or a 5xx keeps the session.
+
+  Logging out when the request fails now keeps you logged in and says so, instead of showing the login page while the session cookies stay valid. Bulk media delete removes only the items the server deleted, keeps the rest selected, and reports how many failed.
+
+- Updated dependencies [9f868df]
+- Updated dependencies [e2c1254]
+- Updated dependencies [6a96664]
+- Updated dependencies [38d2727]
+- Updated dependencies [e7d013a]
+- Updated dependencies [d79d135]
+- Updated dependencies [9183ca9]
+  - @bobbykim/manguito-cms-core@0.12.0
+
 ## 0.6.5
 
 ### Patch Changes
