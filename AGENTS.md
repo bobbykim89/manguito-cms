@@ -38,7 +38,7 @@ Phase 10 — Deployment — Lambda, Neon (publishing to npm stays manual — REL
 ## Stack
 
 Monorepo: pnpm workspace + Turborepo + Changesets
-Language: TypeScript strict mode, Node 22+
+Language: TypeScript strict mode, Node 24+
 Build: tsup (packages), Vite (admin only)
 Test: Vitest throughout
 API: Hono + @hono/zod-openapi

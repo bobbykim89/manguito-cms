@@ -80,7 +80,7 @@ createServer(async (req, res) => {
     const honoReq = new Request(\`http://localhost:\${port}\${url}\`, {
       method: req.method,
       headers,
-      // @ts-expect-error -- Node 22 supports body as readable stream with duplex
+      // @ts-expect-error -- Node supports body as readable stream with duplex
       body,
       ...(body ? { duplex: 'half' } : {}),
     })
