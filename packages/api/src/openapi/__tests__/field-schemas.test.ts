@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto'
 import { describe, it, expect } from 'vitest'
 import { OpenAPIHono, createRoute, type z } from '@hono/zod-openapi'
-import { buildSchemaRegistry } from '@bobbykim/manguito-cms-core'
+import { buildSchemaRegistry, z as coreZ } from '@bobbykim/manguito-cms-core'
 import type { ParsedContentType, ParsedTaxonomyType, SchemaRegistry } from '@bobbykim/manguito-cms-core'
 import { makeCardinalityFixture, parseOrThrow } from '../../__tests__/relation-cardinality.fixture'
 import {
@@ -249,6 +249,37 @@ describe('programmatic fields (Review Focus 4)', () => {
     expect(accepts(typeResponseSchema(type, registry, 'admin-item'), { ...row, reading_time: 4 })).toBe(false)
     expect(Object.keys(typeResponseSchema(type, registry, 'admin-row').shape)).not.toContain('reading_time')
     expect(Object.keys(writeBodySchema(type, registry, 'create').shape)).not.toContain('reading_time')
+  })
+})
+
+describe('programmatic returns in the public document', () => {
+  const { registry, type } = onlyTypeRegistry('content--oafs_ret', [
+    { name: 'typed', label: 'Typed', type: 'programmatic' },
+    { name: 'untyped', label: 'Untyped', type: 'programmatic' },
+  ])
+  const returns = coreZ.object({ id: coreZ.string(), author: coreZ.object({ name: coreZ.string() }) })
+  const programmaticReturns = new Map([[`${type.name}::typed`, returns]])
+  const doc = buildPublicDocument({
+    registry, prefix: '/api', name: 'Test CMS', rateLimited: false, programmaticReturns,
+  })
+  const props = (doc.components?.schemas?.[`${type.name}.public-item`] as { properties: Record<string, { type?: string; properties?: Record<string, { properties: Record<string, { type?: string }> }> }> }).properties
+
+  it('renders the declared returns schema for the field', () => {
+    // MUTATION: keep z.unknown() for every programmatic field.
+    expect(props['typed']!.properties!['author']!.properties['name']!.type).toBe('string')
+  })
+
+  it('leaves a programmatic field without returns untyped', () => {
+    // MUTATION: apply one field's returns to every programmatic field.
+    expect(props['untyped']!.type).toBeUndefined()
+    expect(props['untyped']!.properties).toBeUndefined()
+  })
+
+  it('accepts null for a typed field, as a failed resolver serves it', () => {
+    const schema = typeResponseSchema(type, registry, 'public-item', programmaticReturns)
+    expect(accepts(schema, { ...contentSys(), typed: null })).toBe(true)
+    expect(accepts(schema, { ...contentSys(), typed: { id: 'a', author: { name: 'n' } } })).toBe(true)
+    expect(accepts(schema, { ...contentSys(), typed: { id: 'a' } })).toBe(false)
   })
 })
 

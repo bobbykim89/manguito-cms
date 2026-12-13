@@ -67,7 +67,7 @@ const slugParams = z.object({ slug: z.string() })
 // ─── Document ─────────────────────────────────────────────────────────────────
 
 export function buildPublicDocument(input: DocumentInput): OpenApiDocument {
-  const { registry, prefix, rateLimited } = input
+  const { registry, prefix, rateLimited, programmaticReturns } = input
   const paths = createVersionedPaths(prefix, null)
   const fixed = createPublicPaths(prefix)
   const api = new OpenAPIHono()
@@ -84,7 +84,7 @@ export function buildPublicDocument(input: DocumentInput): OpenApiDocument {
 
   for (const type of Object.values(registry.content_types) as ParsedContentType[]) {
     const base = type.default_base_path
-    const item = itemEnvelope(typeResponseSchema(type, registry, 'public-item'))
+    const item = itemEnvelope(typeResponseSchema(type, registry, 'public-item', programmaticReturns))
     if (type.only_one) {
       get(paths.collection(base), type.label, `Get the ${type.label}`, {
         responses: responses(item, { 404: ['NOT_FOUND'] }),
@@ -94,7 +94,7 @@ export function buildPublicDocument(input: DocumentInput): OpenApiDocument {
     get(paths.collection(base), type.label, `List published ${type.label}`, {
       request: { query: contentListQuery(type) },
       responses: responses(
-        listEnvelope(typeResponseSchema(type, registry, 'public-list')),
+        listEnvelope(typeResponseSchema(type, registry, 'public-list', programmaticReturns)),
         { 400: ['INVALID_PAGINATION', 'INVALID_SORT_FIELD', 'INVALID_FILTER_FIELD', 'INVALID_INCLUDE_FIELD'] },
         rateLimited
       ),
@@ -109,14 +109,14 @@ export function buildPublicDocument(input: DocumentInput): OpenApiDocument {
     get(paths.taxonomyCollection(type.name), type.label, `List published ${type.label}`, {
       request: { query: z.object(pagination) },
       responses: responses(
-        listEnvelope(typeResponseSchema(type, registry, 'public-list')),
+        listEnvelope(typeResponseSchema(type, registry, 'public-list', programmaticReturns)),
         { 400: ['INVALID_PAGINATION'] },
         rateLimited
       ),
     })
     get(paths.taxonomyItem(type.name), type.label, `Get a published ${type.label} by id`, {
       request: { params: idParams },
-      responses: responses(itemEnvelope(typeResponseSchema(type, registry, 'public-item')), { 404: ['NOT_FOUND'] }),
+      responses: responses(itemEnvelope(typeResponseSchema(type, registry, 'public-item', programmaticReturns)), { 404: ['NOT_FOUND'] }),
     })
   }
 

@@ -22,6 +22,8 @@ export type DocumentInput = {
   name: string
   /** Whether list routes carry the rate limiter, so may answer 429. */
   rateLimited: boolean
+  /** Declared `returns` schemas of programmatic fields, keyed by resolverKey(schema, field). */
+  programmaticReturns?: ReadonlyMap<string, z.ZodType>
 }
 
 // Hono's ':param' segments in OpenAPI's '{param}' form. Every documented path

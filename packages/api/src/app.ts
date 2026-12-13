@@ -307,6 +307,9 @@ export function createCmsApp(options: CreateCmsAppOptions): ManguitoCmsAPIAdapte
           prefix,
           name: cmsName,
           rateLimited: listRateLimit !== undefined,
+          programmaticReturns: new Map(
+            [...resolverMap].flatMap(([key, def]) => (def.returns ? [[key, def.returns] as const] : []))
+          ),
           routes: app.routes,
         })
       )

@@ -46,6 +46,7 @@ import {
   isRealDate,
   patternOf,
 } from '../field-values.js'
+import { resolverKey } from '../programmatic/resolve.js'
 import { paragraphTypeOf } from '../relation-input.js'
 import { VALID_MEDIA_TYPES } from '../routes/media.js'
 
@@ -56,6 +57,8 @@ export type ResponseShape = 'public-list' | 'public-item' | 'admin-row' | 'admin
 type DocType = ParsedContentType | ParsedTaxonomyType
 type Surface = 'public' | 'row' | 'admin-item' | 'body'
 type Shape = Record<string, z.ZodType>
+// The type that owns a field, so a programmatic field finds its declared `returns`.
+type Owner = { typeName: string; returns?: ReadonlyMap<string, z.ZodType> | undefined }
 
 // ─── Names ────────────────────────────────────────────────────────────────────
 
@@ -211,11 +214,20 @@ function referenceFieldSchema(field: ParsedField, registry: SchemaRegistry, surf
 
 // A field's value schema on a surface, or undefined when the surface leaves
 // the field out.
-function fieldSchema(field: ParsedField, registry: SchemaRegistry, surface: Surface): z.ZodType | undefined {
+function fieldSchema(
+  field: ParsedField,
+  registry: SchemaRegistry,
+  surface: Surface,
+  owner?: Owner
+): z.ZodType | undefined {
   switch (field.field_type) {
-    case 'programmatic':
-      // Resolved for the requested type only, never for an included row.
-      return surface === 'public' ? z.unknown() : undefined
+    case 'programmatic': {
+      // Resolved for the requested type only, never for an included row. A
+      // declared `returns` types the value; a resolver that fails serves null.
+      if (surface !== 'public') return undefined
+      const returns = owner && owner.returns?.get(resolverKey(owner.typeName, field.name))
+      return returns ? returns.nullable() : z.unknown()
+    }
     case 'image':
     case 'video':
     case 'file':
@@ -243,11 +255,16 @@ function acceptsNull(field: ParsedField): boolean {
 // Live fields only: a removed field is neither served nor accepted. A field
 // that is not required may be left out; a programmatic field always may be
 // (a list can leave it out with on_list: false).
-function fieldEntries(fields: readonly ParsedField[], registry: SchemaRegistry, surface: Surface): Shape {
+function fieldEntries(
+  fields: readonly ParsedField[],
+  registry: SchemaRegistry,
+  surface: Surface,
+  owner?: Owner
+): Shape {
   const entries: Shape = {}
   for (const field of fields) {
     if (field.removed === true) continue
-    const schema = fieldSchema(field, registry, surface)
+    const schema = fieldSchema(field, registry, surface, owner)
     if (schema === undefined) continue
     if (field.field_type === 'programmatic') {
       entries[field.name] = schema.optional()
@@ -281,9 +298,17 @@ function systemEntries(type: DocType | ParsedParagraphType): Shape {
 
 // ─── Named object schemas ─────────────────────────────────────────────────────
 
-function typeSchema(type: DocType, registry: SchemaRegistry, shape: ResponseShape | 'included') {
+function typeSchema(
+  type: DocType,
+  registry: SchemaRegistry,
+  shape: ResponseShape | 'included',
+  returns?: ReadonlyMap<string, z.ZodType>
+) {
   return z
-    .strictObject({ ...systemEntries(type), ...fieldEntries(type.fields, registry, SURFACE[shape]) })
+    .strictObject({
+      ...systemEntries(type),
+      ...fieldEntries(type.fields, registry, SURFACE[shape], { typeName: type.name, returns }),
+    })
     .openapi(componentName(type.name, shape))
 }
 
@@ -298,8 +323,13 @@ function paragraphSchema(pType: ParsedParagraphType, registry: SchemaRegistry, s
 
 // ─── Public API ───────────────────────────────────────────────────────────────
 
-export function typeResponseSchema(type: DocType, registry: SchemaRegistry, shape: ResponseShape) {
-  return typeSchema(type, registry, shape)
+export function typeResponseSchema(
+  type: DocType,
+  registry: SchemaRegistry,
+  shape: ResponseShape,
+  programmaticReturns?: ReadonlyMap<string, z.ZodType>
+) {
+  return typeSchema(type, registry, shape, programmaticReturns)
 }
 
 // A request body: the writable fields (no system or programmatic field), plus
