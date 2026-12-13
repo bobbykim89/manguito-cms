@@ -88,7 +88,7 @@ async function runOne(
   const fallback = def.fallback ?? null
   try {
     const resolve = def.resolve
-    if (!resolve) throw new Error('no resolver defined')
+    if (!resolve) throw new Error('no resolver defined') // unreachable: batch-only fields take the batch path
     const result = await withTimeout(
       Promise.resolve(resolve(buildContext(row))),
       def.timeout ?? DEFAULT_TIMEOUT_MS,
@@ -136,22 +136,126 @@ export function createProgrammaticResolver(
   // Per-process cache. Key = schema::field::itemId.
   const cache = new Map<string, { value: unknown; expires: number }>()
 
-  async function resolveField(
-    def: ProgrammaticFieldDefinition,
-    row: Record<string, unknown>,
-  ): Promise<unknown> {
+  function definition(schema: string, field: string): ProgrammaticFieldDefinition | undefined {
+    return resolvers.get(resolverKey(schema, field))
+  }
+
+  function cacheKey(def: ProgrammaticFieldDefinition, row: Record<string, unknown>): string | null {
     const itemId = row['id'] !== undefined ? String(row['id']) : ''
-    if (def.cache && itemId) {
-      const key = `${resolverKey(def.schema, def.field)}::${itemId}`
-      const now = Date.now()
-      const hit = cache.get(key)
-      if (hit && hit.expires > now) return hit.value
-      const { value, failed } = await runOne(def, row, onError)
-      if (!failed) cache.set(key, { value, expires: now + def.cache.ttl * 1000 })
-      return value
+    if (!def.cache || !itemId) return null
+    return `${resolverKey(def.schema, def.field)}::${itemId}`
+  }
+
+  // Applies `returns` to a successfully resolved value; failure → fallback.
+  function validate(
+    def: ProgrammaticFieldDefinition,
+    value: unknown,
+  ): { value: unknown; failed: boolean } {
+    if (!def.returns) return { value, failed: false }
+    const parsed = def.returns.safeParse(value)
+    if (parsed.success) return { value: parsed.data, failed: false }
+    onError(
+      `⚠ programmatic field ${resolverKey(def.schema, def.field)} failed: returned value does not match the declared \`returns\` schema`,
+    )
+    return { value: def.fallback ?? null, failed: true }
+  }
+
+  // Resolves one field for every record; values align to `records`. Never rejects.
+  async function resolveField(
+    schema: string,
+    field: string,
+    records: readonly Record<string, unknown>[],
+    mode: 'item' | 'list',
+  ): Promise<unknown[]> {
+    const def = definition(schema, field)
+    const out: unknown[] = new Array(records.length).fill(null)
+    if (!def) return out
+    const fallback = def.fallback ?? null
+    const name = resolverKey(def.schema, def.field)
+
+    const keys = records.map((r) => cacheKey(def, r))
+    const misses: number[] = []
+    const now = Date.now()
+    for (let i = 0; i < records.length; i++) {
+      const key = keys[i]
+      const hit = key ? cache.get(key) : undefined
+      if (hit && hit.expires > now) out[i] = hit.value
+      else misses.push(i)
     }
-    const { value } = await runOne(def, row, onError)
-    return value
+    if (misses.length === 0) return out
+
+    const store = (i: number, value: unknown): void => {
+      const key = keys[i]
+      if (key && def.cache) cache.set(key, { value, expires: Date.now() + def.cache.ttl * 1000 })
+    }
+
+    const batch = def.batch
+    if (batch && (mode === 'list' || !def.resolve)) {
+      const missRecords = misses.map((i) => records[i]!)
+      let upstream: readonly unknown[]
+      try {
+        const result = await withTimeout(
+          Promise.resolve(batch.fetch(missRecords)),
+          def.timeout ?? DEFAULT_TIMEOUT_MS,
+        )
+        if (!Array.isArray(result)) throw new Error('batch fetch did not return an array')
+        upstream = result
+      } catch (err) {
+        onError(
+          `⚠ programmatic field ${name} batch fetch failed for ${misses.length} record(s): ${err instanceof Error ? err.message : String(err)}`,
+        )
+        for (const i of misses) out[i] = fallback
+        return out
+      }
+      const index = new Map<string, Record<string, unknown>>()
+      for (const entry of upstream) {
+        if (typeof entry !== 'object' || entry === null) continue
+        const k = (entry as Record<string, unknown>)[batch.match.key]
+        if (k === null || k === undefined) continue
+        const ks = String(k)
+        if (!index.has(ks)) index.set(ks, entry as Record<string, unknown>)
+      }
+      await Promise.all(
+        misses.map(async (i) => {
+          const record = records[i]!
+          const mv = record[batch.match.field]
+          const hit = mv === null || mv === undefined ? undefined : index.get(String(mv))
+          if (!hit) {
+            out[i] = fallback
+            return
+          }
+          let value: unknown = hit
+          if (batch.map) {
+            try {
+              const mapped = await batch.map(hit, buildContext(record))
+              value = mapped === undefined ? null : mapped
+            } catch (err) {
+              onError(
+                `⚠ programmatic field ${name} failed: ${err instanceof Error ? err.message : String(err)}`,
+              )
+              out[i] = fallback
+              return
+            }
+          }
+          const checked = validate(def, value)
+          out[i] = checked.value
+          if (!checked.failed) store(i, checked.value)
+        }),
+      )
+      return out
+    }
+
+    await runPool(misses, LIST_CONCURRENCY, async (i) => {
+      const ran = await runOne(def, records[i]!, onError)
+      if (ran.failed) {
+        out[i] = ran.value
+        return
+      }
+      const checked = validate(def, ran.value)
+      out[i] = checked.value
+      if (!checked.failed) store(i, checked.value)
+    })
+    return out
   }
 
   async function resolveItem(
@@ -163,7 +267,7 @@ export function createProgrammaticResolver(
     const out: Record<string, unknown> = { ...row }
     await Promise.all(
       defs.map(async (def) => {
-        out[def.field] = await resolveField(def, row)
+        out[def.field] = (await resolveField(schema, def.field, [row], 'item'))[0]
       }),
     )
     return out
@@ -174,15 +278,14 @@ export function createProgrammaticResolver(
     rows: Record<string, unknown>[],
   ): Promise<Record<string, unknown>[]> {
     const defs = (bySchema.get(schema) ?? []).filter((d) => d.on_list === true)
-    if (defs.length === 0) return rows.map((r) => ({ ...r }))
     const out = rows.map((r) => ({ ...r }))
-    const tasks: Array<{ rowIndex: number; def: ProgrammaticFieldDefinition }> = []
-    for (let i = 0; i < rows.length; i++) {
-      for (const def of defs) tasks.push({ rowIndex: i, def })
-    }
-    await runPool(tasks, LIST_CONCURRENCY, async ({ rowIndex, def }) => {
-      out[rowIndex]![def.field] = await resolveField(def, rows[rowIndex]!)
-    })
+    if (defs.length === 0) return out
+    await Promise.all(
+      defs.map(async (def) => {
+        const values = await resolveField(schema, def.field, rows, 'list')
+        for (let i = 0; i < out.length; i++) out[i]![def.field] = values[i]
+      }),
+    )
     return out
   }
 
@@ -190,7 +293,7 @@ export function createProgrammaticResolver(
     return bySchema.has(schema)
   }
 
-  return { resolveItem, resolveList, hasSchema }
+  return { resolveItem, resolveList, resolveField, definition, hasSchema }
 }
 
 export type ProgrammaticResolver = ReturnType<typeof createProgrammaticResolver>

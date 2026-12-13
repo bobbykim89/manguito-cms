@@ -1,5 +1,5 @@
 import { describe, it, expect, vi } from 'vitest'
-import { programmaticField, type ProgrammaticFieldDefinition } from '@bobbykim/manguito-cms-core'
+import { programmaticField, z, type ProgrammaticFieldDefinition } from '@bobbykim/manguito-cms-core'
 import { createProgrammaticResolver, resolverKey, validateResolverBindings, type ResolverMap } from '../resolve'
 
 function mapOf(...defs: ProgrammaticFieldDefinition[]): ResolverMap {
@@ -85,6 +85,134 @@ describe('createProgrammaticResolver', () => {
     const r = createProgrammaticResolver(mapOf(def))
     expect(r.hasSchema(SCHEMA)).toBe(true)
     expect(r.hasSchema('content--other')).toBe(false)
+  })
+})
+
+describe('resolveField', () => {
+  type Rec = Record<string, unknown>
+  const recs = (...exts: unknown[]): Rec[] => exts.map((ext, i) => ({ id: String(i + 1), ext }))
+  function batchDef(
+    fetch: (records: readonly Rec[]) => unknown,
+    extra: Record<string, unknown> = {},
+    resolve?: () => unknown,
+  ): ProgrammaticFieldDefinition {
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    const opts: any = {
+      schema: SCHEMA,
+      field: 'x',
+      fallback: 'none',
+      batch: { fetch, match: { field: 'ext', key: '_id' } },
+      ...extra,
+    }
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    return programmaticField(opts, resolve as any)
+  }
+
+  it('calls batch fetch once for a list and matches by key', async () => {
+    const fetch = vi.fn(async (_r: readonly Rec[]) => [{ _id: 'c' }, { _id: 'a' }])
+    const { resolveField } = createProgrammaticResolver(mapOf(batchDef(fetch)))
+    const rows = recs('a', 'b', 'c')
+    const out = await resolveField(SCHEMA, 'x', rows, 'list')
+    expect(out).toEqual([{ _id: 'a' }, 'none', { _id: 'c' }])
+    expect(fetch).toHaveBeenCalledTimes(1)
+    expect(fetch.mock.calls[0]![0]).toEqual(rows)
+  })
+
+  it('matches a numeric record value to a string upstream key', async () => {
+    const fetch = async () => [{ _id: '12345' }]
+    const { resolveField } = createProgrammaticResolver(mapOf(batchDef(fetch)))
+    expect(await resolveField(SCHEMA, 'x', recs(12345), 'list')).toEqual([{ _id: '12345' }])
+  })
+
+  it('uses the per-item resolver for a single item when both exist', async () => {
+    const fetch = vi.fn(async (_r: readonly Rec[]) => [{ _id: 'a' }])
+    const def = batchDef(fetch, {}, () => 'per-item')
+    const { resolveField } = createProgrammaticResolver(mapOf(def))
+    expect(await resolveField(SCHEMA, 'x', recs('a'), 'item')).toEqual(['per-item'])
+    expect(fetch).not.toHaveBeenCalled()
+  })
+
+  it('calls fetch with one record for a batch-only single item', async () => {
+    const fetch = vi.fn(async (_r: readonly Rec[]) => [{ _id: 'a' }])
+    const { resolveField } = createProgrammaticResolver(mapOf(batchDef(fetch)))
+    const rows = recs('a')
+    expect(await resolveField(SCHEMA, 'x', rows, 'item')).toEqual([{ _id: 'a' }])
+    expect(fetch).toHaveBeenCalledTimes(1)
+    expect(fetch.mock.calls[0]![0]).toEqual(rows)
+  })
+
+  it('gives every record fallback when fetch rejects, times out, or returns a non-array', async () => {
+    const cases: Array<[string, () => unknown, Record<string, unknown>]> = [
+      ['reject', async () => { throw new Error('boom') }, {}],
+      ['timeout', () => new Promise(() => {}), { timeout: 20 }],
+      ['non-array', async () => ({ data: [] }), {}],
+    ]
+    for (const [, fetch, extra] of cases) {
+      const onError = vi.fn()
+      const { resolveField } = createProgrammaticResolver(mapOf(batchDef(fetch, extra)), { onError })
+      const out = await resolveField(SCHEMA, 'x', recs('a', 'b', 'c'), 'list')
+      expect(out).toEqual(['none', 'none', 'none'])
+      expect(onError).toHaveBeenCalledTimes(1)
+      expect(onError.mock.calls[0]![0]).toContain(`${SCHEMA}::x`)
+      expect(onError.mock.calls[0]![0]).toContain('3')
+    }
+  })
+
+  it('isolates a map throw to its own record', async () => {
+    const def = batchDef(async () => [{ _id: 'a' }, { _id: 'b' }], {})
+    def.batch!.map = (u) => {
+      if (u['_id'] === 'a') throw new Error('bad')
+      return 'ok'
+    }
+    const onError = vi.fn()
+    const { resolveField } = createProgrammaticResolver(mapOf(def), { onError })
+    expect(await resolveField(SCHEMA, 'x', recs('a', 'b'), 'list')).toEqual(['none', 'ok'])
+    expect(onError).toHaveBeenCalledTimes(1)
+  })
+
+  it('returns zod parsed output and falls back on a failed parse', async () => {
+    const def = batchDef(async () => [{ _id: 'a', id: 'a', extra: 1 }, { _id: 'b', id: 1 }], {
+      returns: z.object({ id: z.string() }),
+    })
+    const onError = vi.fn()
+    const { resolveField } = createProgrammaticResolver(mapOf(def), { onError })
+    expect(await resolveField(SCHEMA, 'x', recs('a', 'b'), 'list')).toEqual([{ id: 'a' }, 'none'])
+    expect(onError).toHaveBeenCalledTimes(1)
+  })
+
+  it('serves cache hits without passing them to fetch, and never caches fallback', async () => {
+    const fetch = vi.fn(async (r: readonly Rec[]) => (r.length === 2 ? [{ _id: 'a' }] : [{ _id: 'b' }]))
+    const { resolveField } = createProgrammaticResolver(mapOf(batchDef(fetch, { cache: { ttl: 60 } })))
+    const rows = recs('a', 'b')
+    expect(await resolveField(SCHEMA, 'x', rows, 'list')).toEqual([{ _id: 'a' }, 'none'])
+    expect(await resolveField(SCHEMA, 'x', rows, 'list')).toEqual([{ _id: 'a' }, { _id: 'b' }])
+    expect(fetch).toHaveBeenCalledTimes(2)
+    expect(fetch.mock.calls[1]![0]).toEqual([rows[1]])
+  })
+
+  it('does not call fetch when every record is cached', async () => {
+    const fetch = vi.fn(async () => [{ _id: 'a' }])
+    const { resolveField } = createProgrammaticResolver(mapOf(batchDef(fetch, { cache: { ttl: 60 } })))
+    await resolveField(SCHEMA, 'x', recs('a'), 'list')
+    await resolveField(SCHEMA, 'x', recs('a'), 'list')
+    expect(fetch).toHaveBeenCalledTimes(1)
+  })
+
+  it('caps per-item list resolution at 10 in flight', async () => {
+    let cur = 0
+    let max = 0
+    const def = programmaticField({ schema: SCHEMA, field: 'x' }, async () => {
+      cur++
+      max = Math.max(max, cur)
+      await new Promise((r) => setTimeout(r, 5))
+      cur--
+      return 'v'
+    })
+    const { resolveField } = createProgrammaticResolver(mapOf(def))
+    const rows = Array.from({ length: 25 }, (_, i) => ({ id: String(i) }))
+    const out = await resolveField(SCHEMA, 'x', rows, 'list')
+    expect(out).toHaveLength(25)
+    expect(max).toBe(10)
   })
 })
 
