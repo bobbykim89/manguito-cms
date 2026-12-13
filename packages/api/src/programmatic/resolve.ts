@@ -87,8 +87,10 @@ async function runOne(
 ): Promise<{ value: unknown; failed: boolean }> {
   const fallback = def.fallback ?? null
   try {
+    const resolve = def.resolve
+    if (!resolve) throw new Error('no resolver defined')
     const result = await withTimeout(
-      Promise.resolve(def.resolve(buildContext(row))),
+      Promise.resolve(resolve(buildContext(row))),
       def.timeout ?? DEFAULT_TIMEOUT_MS,
     )
     return { value: result === undefined ? null : result, failed: false }
