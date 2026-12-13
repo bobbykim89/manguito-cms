@@ -91,6 +91,7 @@ describe('createGraphQLHandler', () => {
   const db = {} as unknown as DrizzlePostgresInstance
   const resolver = {
     hasSchema: () => false,
+    definition: () => undefined,
     resolveItem: async (_schema: string, row: Record<string, unknown>) => ({ ...row }),
     resolveList: async (_schema: string, rowsIn: Record<string, unknown>[]) =>
       rowsIn.map((r) => ({ ...r })),

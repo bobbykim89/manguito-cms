@@ -21,16 +21,19 @@ import type {
   ParsedEnumType,
 } from '@bobbykim/manguito-cms-core'
 import { relationCardinality } from '@bobbykim/manguito-cms-core'
+import type { z } from 'zod'
 import type { GraphQLContext } from './context.js'
 import type { FieldKeyMap } from '../field-keys.js'
 import type { VersionView, ViewField } from './version-view.js'
 import { DateTimeScalar } from './scalars.js'
 import { scalarOutputType } from './type-mapping.js'
+import { graphqlTypeFromReturns } from './returns-type.js'
 import {
   graphqlTypeName,
   singleQueryName,
   collectionQueryName,
   toCamelCase,
+  toPascalCase,
   isValidGraphQLName,
   buildFieldNameMap,
 } from './naming.js'
@@ -79,7 +82,10 @@ export function buildGraphQLSchema(
   // The maps a programmatic resolver's record is built with: current's, on
   // every version. Defaults to `fieldKeyMaps`, which is right when they ARE
   // current's (no view, or the current version's own endpoint).
-  programmaticKeyMaps: Record<string, FieldKeyMap> = fieldKeyMaps
+  programmaticKeyMaps: Record<string, FieldKeyMap> = fieldKeyMaps,
+  // Looks up a programmatic field's definition; a `returns` schema types the
+  // field in GraphQL, otherwise it stays JSON.
+  programmaticDefinition?: (schema: string, field: string) => { returns?: z.ZodType } | undefined
 ): GraphQLSchema {
   const objectTypes = new Map<string, GraphQLObjectType>() // machineName → type
   const enumTypes = new Map<string, GraphQLEnumType>() // enum machineName → type (only when valid)
@@ -102,7 +108,16 @@ export function buildGraphQLSchema(
   }
 
   // Output type for one field (scalar, enum, relation, media, programmatic).
-  function outputTypeForField(field: ParsedField, required: boolean): GraphQLOutputType {
+  function outputTypeForField(
+    field: ParsedField,
+    required: boolean,
+    machineName: string
+  ): GraphQLOutputType {
+    if (field.field_type === 'programmatic') {
+      const typed = programmaticOutputType(machineName, field)
+      if (typed) return typed
+    }
+
     const scalar = scalarOutputType(field.field_type)
     if (scalar) return required ? new GraphQLNonNull(scalar) : scalar
 
@@ -141,6 +156,28 @@ export function buildGraphQLSchema(
     }
 
     return GraphQLString
+  }
+
+  /**
+   * Programmatic fields: a typed `returns` becomes a generated GraphQL type
+   * named <Type><Field>, built once per field per schema; without one the
+   * field is JSON.
+   */
+  const returnsTypes = new Map<string, GraphQLOutputType>()
+  function programmaticOutputType(machineName: string, field: ParsedField): GraphQLOutputType | undefined {
+    const returns = programmaticDefinition?.(machineName, field.name)?.returns
+    if (returns === undefined) return undefined
+    const key = `${machineName}::${field.name}`
+    const memo = returnsTypes.get(key)
+    if (memo) return memo
+    const built = graphqlTypeFromReturns(
+      returns,
+      graphqlTypeName(machineName) + toPascalCase(field.name),
+      key,
+      (name) => registerOwnedName(name, key)
+    )
+    returnsTypes.set(key, built)
+    return built
   }
 
   /**
@@ -208,7 +245,7 @@ export function buildGraphQLSchema(
         for (const vf of visible) {
           const field = vf.field
           const gqlName = toCamelCase(vf.exposedAs)
-          const outType = outputTypeForField(field, vf.required)
+          const outType = outputTypeForField(field, vf.required, machineName)
           let resolve: GraphQLFieldConfig<Record<string, unknown>, GraphQLContext>['resolve']
           if (field.field_type === 'programmatic') {
             resolve = programmaticFieldResolver(machineName, field.name, mediaFieldNames, programmaticKeyMaps[machineName])
@@ -242,7 +279,9 @@ export function buildGraphQLSchema(
   // fail loud here instead of surfacing as a cryptic GraphQLSchema build error.
   const typeNameOwners = new Map<string, string>() // graphqlTypeName → machineName
   function registerTypeName(machineName: string): void {
-    const gqlName = graphqlTypeName(machineName)
+    registerOwnedName(graphqlTypeName(machineName), machineName)
+  }
+  function registerOwnedName(gqlName: string, machineName: string): void {
     const owner = typeNameOwners.get(gqlName)
     if (owner !== undefined && owner !== machineName) {
       throw new Error(

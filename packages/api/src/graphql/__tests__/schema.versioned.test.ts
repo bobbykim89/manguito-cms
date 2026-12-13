@@ -1,5 +1,6 @@
 import { describe, it, expect } from 'vitest'
 import { graphql, printSchema } from 'graphql'
+import { z } from 'zod'
 import { programmaticField } from '@bobbykim/manguito-cms-core'
 import type {
   ParsedContentType,
@@ -469,5 +470,35 @@ describe("buildGraphQLSchema — the programmatic record on an older version spe
       legacy_hero: undefined,
       blog_hero_image: undefined,
     })
+  })
+})
+
+describe('buildGraphQLSchema — typed programmatic fields across versions', () => {
+  it('builds each version with the same generated type name', () => {
+    const typedRegistry = {
+      ...registry,
+      content_types: {
+        'content--category': {
+          ...CURRENT_TYPE,
+          fields: [
+            ...CURRENT_TYPE.fields,
+            {
+              name: 'external',
+              label: 'External',
+              field_type: 'programmatic',
+              required: false,
+              db_column: null,
+              ui_component: { component: 'none' },
+            } as unknown as ParsedField,
+          ],
+        },
+      },
+    } as unknown as SchemaRegistry
+    const definition = () => ({ returns: z.object({ title: z.string() }) })
+    const build = () => buildGraphQLSchema(typedRegistry, {}, undefined, {}, definition)
+    const first = printSchema(build())
+    const second = printSchema(build())
+    expect(first).toContain('type CategoryExternal {')
+    expect(second).toBe(first)
   })
 })

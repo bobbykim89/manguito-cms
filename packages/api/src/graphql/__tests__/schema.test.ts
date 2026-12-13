@@ -3,6 +3,7 @@ import { graphql, printSchema } from 'graphql'
 import { buildGraphQLSchema } from '../schema'
 import type { GraphQLContext } from '../context'
 import type { SchemaRegistry } from '@bobbykim/manguito-cms-core'
+import { z } from 'zod'
 
 // Minimal registry: one content type "post" with a text field and a date system field.
 const registry = {
@@ -125,5 +126,69 @@ describe('buildGraphQLSchema', () => {
     expect(result.data).toEqual({
       posts: { data: [{ blogTitle: 'Hello', createdAt: '2026-07-19T00:00:00.000Z' }], meta: { total: 1, perPage: 10 } },
     })
+  })
+})
+
+describe('buildGraphQLSchema — programmatic returns', () => {
+  const programmaticRegistry = {
+    ...registry,
+    content_types: {
+      'content--blog_post': {
+        schema_type: 'content-type',
+        name: 'content--blog_post',
+        label: 'Blog post',
+        only_one: false,
+        fields: [
+          {
+            name: 'external_post',
+            label: 'External',
+            field_type: 'programmatic',
+            required: true,
+            db_column: null,
+            ui_component: { component: 'none' },
+          },
+        ],
+        system_fields: [],
+      },
+    },
+  } as unknown as SchemaRegistry
+
+  it('types the field <Type><Field>, nullable, when the definition has returns', () => {
+    const sdl = printSchema(
+      buildGraphQLSchema(programmaticRegistry, {}, undefined, {}, () => ({
+        returns: z.object({ title: z.string() }),
+      }))
+    )
+    expect(sdl).toContain('externalPost: BlogPostExternalPost\n')
+    expect(sdl).toContain('type BlogPostExternalPost {')
+    expect(sdl).toContain('title: String!')
+  })
+
+  it('keeps JSON when the definition has no returns', () => {
+    const sdl = printSchema(
+      buildGraphQLSchema(programmaticRegistry, {}, undefined, {}, () => ({}))
+    )
+    expect(sdl).toContain('externalPost: JSON!')
+    expect(sdl).not.toContain('BlogPostExternalPost')
+  })
+
+  it('throws a collision when a generated name matches an existing type', () => {
+    const colliding = {
+      ...programmaticRegistry,
+      content_types: {
+        ...programmaticRegistry.content_types,
+        'content--blog_post_external_post': {
+          schema_type: 'content-type',
+          name: 'content--blog_post_external_post',
+          label: 'Clash',
+          only_one: false,
+          fields: [],
+          system_fields: [],
+        },
+      },
+    } as unknown as SchemaRegistry
+    expect(() =>
+      buildGraphQLSchema(colliding, {}, undefined, {}, () => ({ returns: z.object({ a: z.string() }) }))
+    ).toThrow(/GraphQL type name collision: 'BlogPostExternalPost'/)
   })
 })
