@@ -132,6 +132,16 @@ describe('resolveField', () => {
     expect(fetch).not.toHaveBeenCalled()
   })
 
+  it('uses batch for a list when both resolve and batch exist', async () => {
+    const fetch = vi.fn(async (_r: readonly Rec[]) => [{ _id: 'a' }, { _id: 'b' }])
+    const resolve = vi.fn(() => 'per-item')
+    const def = batchDef(fetch, {}, resolve)
+    const { resolveField } = createProgrammaticResolver(mapOf(def))
+    expect(await resolveField(SCHEMA, 'x', recs('a', 'b'), 'list')).toEqual([{ _id: 'a' }, { _id: 'b' }])
+    expect(fetch).toHaveBeenCalledTimes(1)
+    expect(resolve).not.toHaveBeenCalled()
+  })
+
   it('calls fetch with one record for a batch-only single item', async () => {
     const fetch = vi.fn(async (_r: readonly Rec[]) => [{ _id: 'a' }])
     const { resolveField } = createProgrammaticResolver(mapOf(batchDef(fetch)))
