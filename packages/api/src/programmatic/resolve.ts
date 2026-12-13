@@ -10,6 +10,7 @@ export type ResolverMap = Map<string, ProgrammaticFieldDefinition>
 
 const DEFAULT_TIMEOUT_MS = 5000
 const LIST_CONCURRENCY = 10
+const MATCHABLE_FIELD_TYPES = new Set(['text/plain', 'integer', 'float', 'enum'])
 
 export function resolverKey(schema: string, field: string): string {
   return `${schema}::${field}`
@@ -25,10 +26,13 @@ export function validateResolverBindings(
   resolvers: ResolverMap,
 ): void {
   const declared = new Set<string>()
+  const contentTypes = Object.values(registry.content_types) as ParsedContentType[]
   const schemas: Array<ParsedContentType | ParsedTaxonomyType> = [
-    ...(Object.values(registry.content_types) as ParsedContentType[]),
+    ...contentTypes,
     ...(Object.values(registry.taxonomy_types) as ParsedTaxonomyType[]),
   ]
+  const contentNames = new Set(contentTypes.map((c) => c.name))
+  const schemaByName = new Map(schemas.map((s) => [s.name, s]))
   for (const schema of schemas) {
     for (const field of schema.fields) {
       if (field.field_type === 'programmatic') {
@@ -43,7 +47,46 @@ export function validateResolverBindings(
   const orphans: string[] = []
   for (const key of resolvers.keys()) if (!declared.has(key)) orphans.push(key)
 
-  if (missing.length === 0 && orphans.length === 0) return
+  const noResolver: string[] = []
+  const noMatch: string[] = []
+  const badMatch: string[] = []
+  const badFallback: string[] = []
+  for (const [key, def] of resolvers) {
+    const batch = def.batch
+    const hasFetch = typeof batch?.fetch === 'function'
+    if (typeof def.resolve !== 'function' && !hasFetch) noResolver.push(key)
+    if (batch !== undefined && batch !== null) {
+      const match = batch.match as { field?: unknown; key?: unknown } | undefined
+      if (typeof match?.field !== 'string' || typeof match?.key !== 'string') {
+        noMatch.push(key)
+      } else {
+        const schema = schemaByName.get(def.schema)
+        if (schema) {
+          const allowed =
+            match.field === 'id' ||
+            (match.field === 'slug' && contentNames.has(schema.name)) ||
+            schema.fields.some(
+              (f) => f.name === match.field && MATCHABLE_FIELD_TYPES.has(f.field_type),
+            )
+          if (!allowed) badMatch.push(`${key}  (match.field "${match.field}")`)
+        }
+      }
+    }
+    if (def.returns && def.fallback !== null && def.fallback !== undefined) {
+      if (!def.returns.safeParse(def.fallback).success) badFallback.push(key)
+    }
+  }
+
+  if (
+    missing.length === 0 &&
+    orphans.length === 0 &&
+    noResolver.length === 0 &&
+    noMatch.length === 0 &&
+    badMatch.length === 0 &&
+    badFallback.length === 0
+  ) {
+    return
+  }
 
   const lines: string[] = ['✗ Programmatic field resolver bindings are invalid.']
   if (missing.length > 0) {
@@ -53,6 +96,24 @@ export function validateResolverBindings(
   if (orphans.length > 0) {
     lines.push('', '  Resolver has no matching programmatic field in the schema:')
     for (const k of orphans) lines.push(`    - ${k}`)
+  }
+  if (noResolver.length > 0) {
+    lines.push('', '  Neither a resolve function nor batch.fetch is defined:')
+    for (const k of noResolver) lines.push(`    - ${k}  (pass a resolver function or a batch option)`)
+  }
+  if (noMatch.length > 0) {
+    lines.push('', '  batch.match is missing a string field or key:')
+    for (const k of noMatch) lines.push(`    - ${k}  (set batch.match: { field, key })`)
+  }
+  if (badMatch.length > 0) {
+    lines.push('', '  batch.match.field cannot be matched on:')
+    for (const k of badMatch) {
+      lines.push(`    - ${k}  (match on id, slug, or a text/plain, integer, float or enum field)`)
+    }
+  }
+  if (badFallback.length > 0) {
+    lines.push('', '  fallback does not satisfy returns:')
+    for (const k of badFallback) lines.push(`    - ${k}  (make fallback satisfy returns, or set it to null)`)
   }
   lines.push('', 'Exiting.')
   throw new Error(lines.join('\n'))
@@ -88,7 +149,7 @@ async function runOne(
   const fallback = def.fallback ?? null
   try {
     const resolve = def.resolve
-    if (!resolve) throw new Error('no resolver defined') // unreachable: batch-only fields take the batch path
+    if (!resolve) throw new Error('no resolver defined') // unreachable: guarded by startup validation (validateResolverBindings)
     const result = await withTimeout(
       Promise.resolve(resolve(buildContext(row))),
       def.timeout ?? DEFAULT_TIMEOUT_MS,

@@ -233,24 +233,94 @@ describe('validateResolverBindings', () => {
         name: 'content--blog_post',
         fields: [
           { name: 'title', field_type: 'text/plain' },
+          { name: 'ext_id', field_type: 'text/plain' },
+          { name: 'hero', field_type: 'image' },
           { name: 'summary', field_type: 'programmatic' },
+          { name: 'other', field_type: 'programmatic' },
         ],
       },
     },
-    taxonomy_types: {},
+    taxonomy_types: {
+      'taxonomy--tag': {
+        name: 'taxonomy--tag',
+        fields: [{ name: 'label', field_type: 'programmatic' }],
+      },
+    },
   } as unknown as import('@bobbykim/manguito-cms-core').SchemaRegistry
+
+  const other = programmaticField({ schema: 'content--blog_post', field: 'other' }, () => null)
+  const tag = programmaticField({ schema: 'taxonomy--tag', field: 'label' }, () => null)
+
+  // Builds a summary definition from raw options so invalid shapes can be tested.
+  function summary(extra: Record<string, unknown>): ProgrammaticFieldDefinition {
+    return {
+      __manguito_programmatic: true,
+      schema: 'content--blog_post',
+      field: 'summary',
+      ...extra,
+    } as ProgrammaticFieldDefinition
+  }
+  const batch = (match: unknown) => ({ fetch: () => [], match }) as never
+  const run = (def: ProgrammaticFieldDefinition) => () =>
+    validateResolverBindings(registry, mapOf(def, other, tag))
 
   it('passes when every programmatic field has exactly one resolver', () => {
     const def = programmaticField({ schema: 'content--blog_post', field: 'summary' }, () => null)
-    expect(() => validateResolverBindings(registry, mapOf(def))).not.toThrow()
+    expect(run(def)).not.toThrow()
   })
 
   it('throws when a programmatic field has no resolver', () => {
-    expect(() => validateResolverBindings(registry, new Map())).toThrow(/summary/)
+    expect(() => validateResolverBindings(registry, mapOf(other, tag))).toThrow(/summary/)
   })
 
   it('throws when a resolver targets a non-existent field', () => {
     const def = programmaticField({ schema: 'content--blog_post', field: 'ghost' }, () => null)
-    expect(() => validateResolverBindings(registry, mapOf(def))).toThrow(/ghost/)
+    expect(() => validateResolverBindings(registry, mapOf(summary({ resolve: () => null }), other, tag, def))).toThrow(/ghost/)
+  })
+
+  it('rejects a definition with neither resolve nor batch.fetch, and passes once a resolver is passed', () => {
+    expect(run(summary({}))).toThrow(/summary[\s\S]*pass a resolver function or a batch option/)
+    expect(run(summary({ resolve: () => null }))).not.toThrow()
+    expect(run(summary({ batch: batch({ field: 'id', key: 'id' }) }))).not.toThrow()
+  })
+
+  it('rejects batch without a string match.field and match.key, and passes once set', () => {
+    expect(run(summary({ batch: batch(undefined) }))).toThrow(/summary[\s\S]*set batch\.match: \{ field, key \}/)
+    expect(run(summary({ batch: batch({ field: 'id' }) }))).toThrow(/set batch\.match/)
+    expect(run(summary({ batch: batch({ key: 'id' }) }))).toThrow(/set batch\.match/)
+    expect(run(summary({ batch: batch({ field: 'id', key: 'id' }) }))).not.toThrow()
+  })
+
+  it('rejects a match.field that is not allowed, and passes once the suggested match is used', () => {
+    const msg = /summary[\s\S]*match on id, slug, or a text\/plain, integer, float or enum field/
+    expect(run(summary({ batch: batch({ field: 'hero', key: 'id' }) }))).toThrow(msg)
+    expect(run(summary({ batch: batch({ field: 'other', key: 'id' }) }))).toThrow(msg)
+    expect(run(summary({ batch: batch({ field: 'ghost', key: 'id' }) }))).toThrow(msg)
+    expect(run(summary({ batch: batch({ field: 'id', key: 'id' }) }))).not.toThrow()
+    expect(run(summary({ batch: batch({ field: 'ext_id', key: 'id' }) }))).not.toThrow()
+  })
+
+  it('allows slug on a content type but not on a taxonomy type', () => {
+    expect(run(summary({ batch: batch({ field: 'slug', key: 'id' }) }))).not.toThrow()
+    const taxo = {
+      __manguito_programmatic: true,
+      schema: 'taxonomy--tag',
+      field: 'label',
+      batch: batch({ field: 'slug', key: 'id' }),
+    } as ProgrammaticFieldDefinition
+    const call = (d: ProgrammaticFieldDefinition) => () =>
+      validateResolverBindings(registry, mapOf(summary({ resolve: () => null }), other, d))
+    expect(call(taxo)).toThrow(/taxonomy--tag::label[\s\S]*match on id, slug/)
+    expect(call({ ...taxo, batch: batch({ field: 'id', key: 'id' }) })).not.toThrow()
+  })
+
+  it('rejects a fallback that fails returns, and passes once fallback satisfies returns or is null', () => {
+    const returns = z.string()
+    expect(run(summary({ resolve: () => null, returns, fallback: 5 }))).toThrow(
+      /summary[\s\S]*make fallback satisfy returns, or set it to null/,
+    )
+    expect(run(summary({ resolve: () => null, returns, fallback: 'ok' }))).not.toThrow()
+    expect(run(summary({ resolve: () => null, returns, fallback: null }))).not.toThrow()
+    expect(run(summary({ resolve: () => null, returns }))).not.toThrow()
   })
 })
