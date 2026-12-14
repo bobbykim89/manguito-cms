@@ -1,5 +1,25 @@
 # @bobbykim/manguito-cms-cli
 
+## 0.14.0
+
+### Minor Changes
+
+- ab0b2fb: Typed `ctx` for programmatic resolvers. `manguito types` generates `src/manguito-env.d.ts` from your schema, and `manguito dev` writes and refreshes it as the schema changes. `manguito validate` fails when the file is stale and warns when it is missing. `manguito types` and `manguito validate` warn when `tsconfig.json` (or a tsconfig it references) does not load the file. The first generation can surface type errors in existing resolvers that were previously untyped. `dev` and `build` skip declaration files (`.d.ts`) when collecting resolvers from `programmatic.dir`, so the generated file can sit beside them.
+
+### Patch Changes
+
+- 2defd18: The programmatic resolver loader accepts batch-only definitions.
+- Updated dependencies [b9c99e1]
+- Updated dependencies [9ef259d]
+- Updated dependencies [2defd18]
+- Updated dependencies [2defd18]
+- Updated dependencies [b0ef420]
+- Updated dependencies [c0b8184]
+  - @bobbykim/manguito-cms-api@0.11.0
+  - @bobbykim/manguito-cms-core@0.13.0
+  - @bobbykim/manguito-cms-admin@0.7.1
+  - @bobbykim/manguito-cms-db@0.4.1
+
 ## 0.13.0
 
 ### Minor Changes
