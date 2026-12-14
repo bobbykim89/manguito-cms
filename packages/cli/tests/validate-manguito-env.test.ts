@@ -94,4 +94,21 @@ describe('manguito validate — manguito-env.d.ts', () => {
     expect(result.exitCode).toBe(1)
     expect(result.stderr).toContain(STALE)
   })
+
+  it('warns when tsconfig does not include src, and stops warning once "src" is added', async () => {
+    // MUTATION: remove warnIfTsconfigSkipsEnv(cwd) from runValidate.
+    await types()
+    const tsconfig = path.join(project.root, 'tsconfig.json')
+    const NO_SRC = 'tsconfig.json does not include src/manguito-env.d.ts, so its types have no effect.'
+    fs.writeFileSync(tsconfig, JSON.stringify({ include: ['manguito.config.ts'] }))
+
+    const warned = await validate()
+    expect(warned.exitCode).toBeNull()
+    expect(warned.stdout).toContain(NO_SRC)
+    expect(warned.stdout).toContain('Add "src" to the "include" array in tsconfig.json.')
+
+    fs.writeFileSync(tsconfig, JSON.stringify({ include: ['manguito.config.ts', 'src'] }))
+    const fixed = await validate()
+    expect(fixed.stdout).not.toContain(NO_SRC)
+  })
 })

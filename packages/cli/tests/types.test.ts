@@ -102,16 +102,24 @@ describe('manguito types', () => {
   })
 
   it('reads a tsconfig with comments and trailing commas', async () => {
-    // MUTATION: parse tsconfig with JSON.parse. It throws, or the warning is false.
+    // MUTATION: parse tsconfig with JSON.parse inside try/catch returning null.
+    // The commented file then reads as unreadable and the warning never appears.
+    writeTsconfig(`{
+      // a comment
+      "compilerOptions": { "strict": true, },
+      "include": ["manguito.config.ts", /* inline */ "other",],
+    }`)
+    const skipped = await run(() => runTypes({}, { cwd: project.root }))
+    expect(skipped.exitCode).toBeNull()
+    expect(skipped.stdout).toContain(NO_TSCONFIG_SRC)
+
     writeTsconfig(`{
       // a comment
       "compilerOptions": { "strict": true, },
       "include": ["src", /* inline */ "manguito.config.ts",],
     }`)
-
-    const result = await run(() => runTypes({}, { cwd: project.root }))
-
-    expect(result.exitCode).toBeNull()
-    expect(result.stdout).not.toContain(NO_TSCONFIG_SRC)
+    const included = await run(() => runTypes({}, { cwd: project.root }))
+    expect(included.exitCode).toBeNull()
+    expect(included.stdout).not.toContain(NO_TSCONFIG_SRC)
   })
 })
