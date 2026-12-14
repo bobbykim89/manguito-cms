@@ -22,7 +22,8 @@ export interface ManguitoSchemas {}
 
 // A resolved media field as a resolver reads it: the public API's media
 // object (mediaItemSchema in api's openapi/field-schemas.ts, pinned by a type
-// test there). Timestamps are ISO strings, unlike the repository's MediaItem.
+// test there). Timestamps reach a resolver as Postgres text
+// ("2026-12-14 18:26:02.434881"), not ISO strings.
 export type MediaValue = {
   id: string
   type: 'image' | 'video' | 'file'

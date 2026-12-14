@@ -121,7 +121,10 @@ field names, with media resolved (REST: `projectRow` in
 per system field (`system_fields`) and one per field that is neither
 `programmatic` nor `removed`.
 
-A field whose parsed `nullable` is true gets `| null`. Value types:
+A field gets `| null` when its database column is nullable. That is the
+column's nullability, not the parsed `nullable`: an optional boolean is
+`NOT NULL`, so it is plain `boolean`. `base_path_id` is a system field on
+content types and is in the record. Value types:
 
 | Field type | Type | Note |
 |---|---|---|
@@ -129,14 +132,15 @@ A field whose parsed `nullable` is true gets `| null`. Value types:
 | `integer` | `number` | |
 | `float` | `string` | A decimal reads back as text, `"4.5000"` (see the header of `packages/api/src/openapi/field-schemas.ts`). |
 | `boolean` | `boolean` | |
-| `date` | `string` | |
-| `enum` | union of its string literal values | From the field's allowed values. |
-| `image`, `video`, `file` | the resolved media object type | A core-exported type matching the public OpenAPI media object. |
-| `reference` | to be traced by the builder | REST gives an id, or the included row with `?include=`; GraphQL gives the stored id for a `one` reference and nothing for `many`. Type it as the union of what both surfaces hand over. If that union can't be written precisely, `unknown` is acceptable and ships as is: it is today's type, so it never lies. |
-| `paragraph` | to be traced by the builder | Same rule as `reference`. |
+| `date` | `string` | Postgres text, not an ISO string. |
+| `enum` | union of its string literal values | From the field's allowed values; `string` if none. |
+| `image`, `video`, `file` | `MediaValue \| Omit<MediaValue, 'reference_count'>` | REST media carries `reference_count`; GraphQL media objects do not. |
+| `reference` | `unknown` | REST hands over the id, or the row with `?include=`; GraphQL hands over the id, or the row when a sibling loader resolved it. |
+| `paragraph` | `unknown` | REST hands over ids, or rows with `?include=`; GraphQL has the field only if a loader ran first. |
 
 System fields map by `db_type` the same way (`uuid` and timestamps are
-`string`, `boolean` is `boolean`). Timestamps also read back as text.
+`string`, `boolean` is `boolean`). Timestamps and dates reach resolvers as
+Postgres text (for example `2026-12-14 18:26:02.434881`), not ISO strings.
 
 The builder must confirm every row by tracing what each surface puts in the
 record, not by reading this table. Where a row here is wrong, the code wins and
