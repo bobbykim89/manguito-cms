@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
-import { mkdtemp, mkdir, writeFile, rm } from 'node:fs/promises'
+import { mkdtemp, mkdir, writeFile, readFile, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
@@ -201,12 +201,22 @@ describe('runBuild', () => {
     )
   })
 
-  it('leaves declaration files out of the resolver list', async () => {
+  it('leaves declaration files out of the generated resolver registry', async () => {
     // MUTATION: drop the .d.ts skip from build's resolver filter. With
     // programmatic.dir at ./src, the generated registry then imports
     // src/manguito-env.d.ts as a resolver.
     const project = await mkdtemp(join(tmpdir(), 'build-prog-'))
+    const out = join(project, 'generated')
+    // The real generator, writing to a folder of the test's own: build's
+    // mkdirSync is mocked, so its own generated dir never exists here.
+    const actual = await vi.importActual<typeof import('../src/codegen/programmatic-registry.js')>(
+      '../src/codegen/programmatic-registry.js'
+    )
+    vi.mocked(generateProgrammaticRegistry).mockImplementationOnce((files) =>
+      actual.generateProgrammaticRegistry(files, out)
+    )
     try {
+      await mkdir(out, { recursive: true })
       await mkdir(join(project, 'src'), { recursive: true })
       await writeFile(join(project, 'src', 'reading-time.ts'), 'export default {}\n')
       await writeFile(join(project, 'src', 'manguito-env.d.ts'), 'export {}\n')
@@ -222,10 +232,10 @@ describe('runBuild', () => {
 
       await runBuild({}, { cwd: project })
 
-      expect(generateProgrammaticRegistry).toHaveBeenCalledWith(
-        [join(project, 'src', 'reading-time.ts')],
-        expect.any(String),
-      )
+      const registry = await readFile(join(out, 'programmatic-registry.ts'), 'utf8')
+      expect(registry).toMatch(/import def0 from '[^']*src\/reading-time\.js'/)
+      expect(registry).not.toContain('manguito-env')
+      expect(registry.match(/^import def/gm)).toHaveLength(1)
     } finally {
       await rm(project, { recursive: true, force: true })
     }

@@ -485,14 +485,28 @@ describe('runDev', () => {
     )
   })
 
-  it('rewrites manguito-env.d.ts on a good schema reload', async () => {
-    // MUTATION: call writeManguitoEnv only at startup. A field added while dev
-    // runs then leaves the typed ctx stale until dev restarts.
+  it('rewrites manguito-env.d.ts from the reloaded schemas on a good schema reload', async () => {
+    // MUTATION: call writeManguitoEnv only at startup, or hand the reload's
+    // write the startup registry. A field added while dev runs then leaves the
+    // typed ctx stale until dev restarts. The writer's file output is tested
+    // against real files in types.test.ts.
     vi.mocked(connectDb).mockResolvedValue(makeDb([{ rows: [{ count: 1 }] }]) as never)
     watchOneSchemaEdit()
+    const startup = { content_types: {}, paragraph_types: {}, taxonomy_types: {} }
+    const reloaded = { content_types: { 'content--added': {} }, paragraph_types: {}, taxonomy_types: {} }
+    vi.mocked(buildSchemaRegistry)
+      .mockReturnValueOnce(startup as never)
+      .mockReturnValue(reloaded as never)
+    vi.mocked(writeManguitoEnv).mockResolvedValueOnce(false).mockResolvedValueOnce(true)
 
     await runDev({}, { cwd: FAKE_CWD })
     await vi.waitFor(() => expect(writeManguitoEnv).toHaveBeenCalledTimes(2))
+
+    expect(vi.mocked(writeManguitoEnv).mock.calls[0]).toEqual([FAKE_CWD, startup])
+    expect(vi.mocked(writeManguitoEnv).mock.calls[1]).toEqual([FAKE_CWD, reloaded])
+    await vi.waitFor(() =>
+      expect(process.stdout.write).toHaveBeenCalledWith(expect.stringContaining('Updated src/manguito-env.d.ts'))
+    )
   })
 
   it('keeps manguito-env.d.ts when a reload fails its checks', async () => {
