@@ -215,7 +215,8 @@ In REST that is one `batch.fetch` per field per list response. In GraphQL it is
 one per field per nesting level of a query. In GraphQL, "single item" means the
 row a single-item root query returns (`post(slug:)`, a singleton, a taxonomy by
 id). Two aliased single-item queries in one request still use the per-item
-resolver. Rows reached through a relation count as list context, even under a
+resolver, and so does a single-item query beside a list query that selects the
+same field. Rows reached through a relation count as list context, even under a
 single item.
 
 ### Matching rules

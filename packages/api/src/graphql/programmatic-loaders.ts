@@ -39,15 +39,22 @@ export function createProgrammaticState(resolver: ProgrammaticResolver): Program
     let dl = loaders.get(key)
     if (!dl) {
       dl = new DataLoader<ProgrammaticRecord, unknown>(
-        // 'item' only when every record comes from a single-item root: two
-        // aliased roots loaded in one tick still take the per-item resolver.
-        (keys) =>
-          resolver.resolveField(
-            typeName,
-            field,
-            keys,
-            keys.every((k) => singleRoots.has(k)) ? 'item' : 'list'
-          ),
+        // Records from single-item roots resolve in 'item' mode, the rest in
+        // 'list' mode, even when both reach the loader in one tick: a list
+        // selected beside post(slug:) must not move the root onto batch.fetch.
+        async (keys) => {
+          const itemIdx: number[] = []
+          const listIdx: number[] = []
+          keys.forEach((k, i) => (singleRoots.has(k) ? itemIdx : listIdx).push(i))
+          const out: unknown[] = new Array(keys.length).fill(null)
+          const run = async (idx: number[], mode: 'item' | 'list'): Promise<void> => {
+            if (idx.length === 0) return
+            const values = await resolver.resolveField(typeName, field, idx.map((i) => keys[i]!), mode)
+            idx.forEach((i, j) => (out[i] = values[j]))
+          }
+          await Promise.all([run(itemIdx, 'item'), run(listIdx, 'list')])
+          return out
+        },
         // Records are fresh objects per parent, so a cache keyed on them never
         // hits; two rows with the same id are two keys in one batch.
         { cache: false }

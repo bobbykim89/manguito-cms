@@ -306,6 +306,19 @@ describe('GraphQL programmatic fields — item vs list mode', () => {
     // in 'list' mode and call fetch.
     expect(counts).toEqual({ resolve: 2, fetch: 0 })
   })
+
+  it('keeps a single-item root on resolve when a list selects the same field in one request', async () => {
+    const counts = { resolve: 0, fetch: 0 }
+    const app = buildApp([bothField(counts)], postRows(['1', '2']))
+
+    const body = await post(app, '{ post(slug: "s0") { readingTime } posts { data { readingTime } } }')
+
+    expect(body.errors).toBeUndefined()
+    expect(body.data.post.readingTime).toBe(5)
+    expect(body.data.posts.data).toEqual([{ readingTime: 9 }, { readingTime: 9 }])
+    // MUTATION: one mode for the whole batch → the root rides the list's fetch.
+    expect(counts).toEqual({ resolve: 1, fetch: 1 })
+  })
 })
 
 describe('GraphQL programmatic fields — on_list', () => {
