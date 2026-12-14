@@ -1,5 +1,6 @@
 import { matchableFieldNames } from '@bobbykim/manguito-cms-core'
 import type {
+  FieldType,
   ParsedContentType,
   ParsedField,
   ParsedTaxonomyType,
@@ -76,8 +77,21 @@ function systemFieldType(field: SystemField): string {
   return field.nullable ? `${base} | null` : base
 }
 
-function baseFieldType(field: ParsedField): string {
+// A field with a column in the record: programmatic fields are computed, not
+// stored, and removed fields are gone from the row.
+type StoredField = ParsedField & { field_type: Exclude<FieldType, 'programmatic'> }
+
+function isStoredField(field: ParsedField): field is StoredField {
+  return field.field_type !== 'programmatic' && field.removed !== true
+}
+
+function baseFieldType(field: StoredField): string {
   switch (field.field_type) {
+    case 'text/plain':
+    case 'text/rich':
+    case 'date':
+    case 'float':
+      return 'string'
     case 'integer':
       return 'number'
     case 'boolean':
@@ -92,15 +106,15 @@ function baseFieldType(field: ParsedField): string {
       return MEDIA_TYPE
     case 'reference':
     case 'paragraph':
-    case 'programmatic':
       return 'unknown'
-    default:
-      // text/plain, text/rich, date, float
-      return 'string'
+    default: {
+      const unhandled: never = field.field_type
+      return unhandled
+    }
   }
 }
 
-function fieldType(field: ParsedField): string {
+function fieldType(field: StoredField): string {
   const base = baseFieldType(field)
   if (base === 'unknown') return base
   return field.db_column?.nullable === true ? `${base} | null` : base
@@ -113,13 +127,12 @@ function compare(a: string, b: string): number {
 function entryLines(name: string, schema: ParsedContentType | ParsedTaxonomyType): string[] {
   const record = new Map<string, string>()
   for (const f of schema.system_fields) record.set(f.name, systemFieldType(f))
-  for (const f of schema.fields) {
-    if (f.field_type === 'programmatic' || f.removed === true) continue
-    record.set(f.name, fieldType(f))
-  }
+  for (const f of schema.fields.filter(isStoredField)) record.set(f.name, fieldType(f))
   const programmatic = schema.fields
     .filter((f) => f.field_type === 'programmatic' && f.removed !== true)
     .map((f) => f.name)
+    .sort(compare)
+  const matchable = [...matchableFieldNames(schema)].sort(compare)
 
   return [
     `    ${literal(name)}: {`,
@@ -129,7 +142,7 @@ function entryLines(name: string, schema: ParsedContentType | ParsedTaxonomyType
       .map(([key, type]) => `        ${key}: ${type}`),
     '      }',
     `      programmatic: ${union(programmatic)}`,
-    `      matchable: ${union(matchableFieldNames(schema))}`,
+    `      matchable: ${union(matchable)}`,
     '    }',
   ]
 }
@@ -137,8 +150,9 @@ function entryLines(name: string, schema: ParsedContentType | ParsedTaxonomyType
 /**
  * The text of a project's `src/manguito-env.d.ts`: one `ManguitoSchemas` entry
  * per content and taxonomy type, keyed by registry name. Pure and
- * deterministic: schemas and record keys are sorted, so the same registry
- * always yields the same bytes.
+ * deterministic: schemas, record keys and the programmatic and matchable
+ * unions are sorted, so the same registry always yields the same bytes, and
+ * reordering fields in a schema doesn't change them.
  */
 export function generateManguitoEnv(registry: SchemaRegistry): string {
   const schemas: Array<[string, ParsedContentType | ParsedTaxonomyType]> = [

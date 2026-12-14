@@ -141,7 +141,7 @@ declare module '@bobbykim/manguito-cms-core' {
         // ...
       }
       programmatic: 'blog_summary'
-      matchable: 'id' | 'slug' | 'blog_title' | 'blog_meta_title' | 'blog_meta_desc'
+      matchable: 'blog_meta_desc' | 'blog_meta_title' | 'blog_title' | 'id' | 'slug'
     }
   }
 }

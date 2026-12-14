@@ -22,7 +22,7 @@ declare module '@bobbykim/manguito-cms-core' {
         updated_at: string
       }
       programmatic: 'blog_summary'
-      matchable: 'id' | 'slug' | 'blog_title' | 'blog_meta_title' | 'blog_meta_desc'
+      matchable: 'blog_meta_desc' | 'blog_meta_title' | 'blog_title' | 'id' | 'slug'
     }
     'content--example_page': {
       record: {
@@ -65,7 +65,7 @@ declare module '@bobbykim/manguito-cms-core' {
         updated_at: string
       }
       programmatic: never
-      matchable: 'id' | 'daily_title'
+      matchable: 'daily_title' | 'id'
     }
   }
 }

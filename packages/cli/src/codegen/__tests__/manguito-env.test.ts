@@ -84,6 +84,7 @@ function postRegistry(): SchemaRegistry {
       field('lost_mood', 'enum', { ref: 'enum--gone' }),
       field('hero', 'image', { required: false }),
       field('clip', 'video'),
+      field('doc', 'file', { required: false }),
       field('author', 'reference', { target: 'taxonomy--tag', rel: 'one-to-one' }),
       field('tags', 'reference', { target: 'taxonomy--tag', rel: 'many-to-many', required: false }),
       field('blocks', 'paragraph', { ref: 'paragraph--block', rel: 'one-to-many' }),
@@ -131,6 +132,7 @@ describe('generateManguitoEnv', () => {
       'lost_mood: string',
       `hero: ${media} | null`,
       `clip: ${media}`,
+      `doc: ${media} | null`,
       // Relations differ by surface, include and GraphQL resolution order.
       'author: unknown',
       'tags: unknown',
@@ -163,7 +165,9 @@ describe('generateManguitoEnv', () => {
     const registry = postRegistry()
     const ls = lines(generateManguitoEnv(registry))
     expect(ls).toContain("      programmatic: 'calc' | 'ext'")
-    const expected = matchableFieldNames(registry.content_types['content--post']!)
+    // Sorted by code unit, like record keys, so field order in the JSON doesn't matter.
+    const expected = [...matchableFieldNames(registry.content_types['content--post']!)]
+      .sort()
       .map((n) => `'${n}'`)
       .join(' | ')
     expect(ls).toContain(`      matchable: ${expected}`)
@@ -172,7 +176,7 @@ describe('generateManguitoEnv', () => {
     vi.mocked(matchableFieldNames).mockImplementation(() => ['id', 'from_core'])
     try {
       const swapped = lines(generateManguitoEnv(registry))
-      expect(swapped).toContain("      matchable: 'id' | 'from_core'")
+      expect(swapped).toContain("      matchable: 'from_core' | 'id'")
     } finally {
       vi.mocked(matchableFieldNames).mockReset()
     }
@@ -211,6 +215,22 @@ describe('generateManguitoEnv', () => {
       .map((l) => l.trim().split(':')[0])
     expect(keysOfA).toEqual([...keysOfA].sort())
     expect(keysOfA.indexOf('alpha')).toBeLessThan(keysOfA.indexOf('zeta'))
+  })
+
+  it('does not change when schema fields are reordered', () => {
+    // MUTATION: emit the programmatic or matchable union in schema order.
+    // Moving a field in the JSON then makes the committed file stale.
+    const fields = [
+      field('zeta', 'text/plain'),
+      field('alpha', 'text/plain'),
+      field('z_calc', 'programmatic'),
+      field('a_calc', 'programmatic'),
+    ]
+    const forward = generateManguitoEnv(registryOf(contentType('content--x', fields)))
+    const reversed = generateManguitoEnv(registryOf(contentType('content--x', [...fields].reverse())))
+    expect(reversed).toBe(forward)
+    expect(lines(forward)).toContain("      programmatic: 'a_calc' | 'z_calc'")
+    expect(lines(forward)).toContain("      matchable: 'alpha' | 'id' | 'slug' | 'zeta'")
   })
 })
 
