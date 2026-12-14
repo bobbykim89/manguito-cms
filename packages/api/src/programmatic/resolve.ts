@@ -1,3 +1,5 @@
+// core's z, the instance resolver files build `returns` with.
+import { z } from '@bobbykim/manguito-cms-core'
 import type {
   ProgrammaticFieldDefinition,
   ResolverContext,
@@ -10,6 +12,9 @@ export type ResolverMap = Map<string, ProgrammaticFieldDefinition>
 
 const DEFAULT_TIMEOUT_MS = 5000
 const LIST_CONCURRENCY = 10
+// Not float: a decimal column reads back as Postgres prints it ("4.5000"), so
+// it would never equal the upstream key's "4.5".
+const MATCHABLE_FIELD_TYPES = new Set(['text/plain', 'integer', 'enum'])
 
 export function resolverKey(schema: string, field: string): string {
   return `${schema}::${field}`
@@ -25,10 +30,13 @@ export function validateResolverBindings(
   resolvers: ResolverMap,
 ): void {
   const declared = new Set<string>()
+  const contentTypes = Object.values(registry.content_types) as ParsedContentType[]
   const schemas: Array<ParsedContentType | ParsedTaxonomyType> = [
-    ...(Object.values(registry.content_types) as ParsedContentType[]),
+    ...contentTypes,
     ...(Object.values(registry.taxonomy_types) as ParsedTaxonomyType[]),
   ]
+  const contentNames = new Set(contentTypes.map((c) => c.name))
+  const schemaByName = new Map(schemas.map((s) => [s.name, s]))
   for (const schema of schemas) {
     for (const field of schema.fields) {
       if (field.field_type === 'programmatic') {
@@ -43,7 +51,60 @@ export function validateResolverBindings(
   const orphans: string[] = []
   for (const key of resolvers.keys()) if (!declared.has(key)) orphans.push(key)
 
-  if (missing.length === 0 && orphans.length === 0) return
+  const noResolver: string[] = []
+  const noFetch: string[] = []
+  const noMatch: string[] = []
+  const badMatch: string[] = []
+  const badFallback: string[] = []
+  for (const [key, def] of resolvers) {
+    const batch = def.batch
+    const hasBatch = batch !== undefined && batch !== null
+    if (hasBatch && typeof batch.fetch !== 'function') noFetch.push(key)
+    else if (!hasBatch && typeof def.resolve !== 'function') noResolver.push(key)
+    if (hasBatch) {
+      const match = batch.match as { field?: unknown; key?: unknown } | undefined
+      if (typeof match?.field !== 'string' || typeof match?.key !== 'string') {
+        noMatch.push(key)
+      } else {
+        const schema = schemaByName.get(def.schema)
+        if (schema) {
+          const allowed =
+            match.field === 'id' ||
+            (match.field === 'slug' && contentNames.has(schema.name)) ||
+            schema.fields.some(
+              (f) =>
+                f.name === match.field &&
+                f.removed !== true &&
+                MATCHABLE_FIELD_TYPES.has(f.field_type),
+            )
+          if (!allowed) badMatch.push(`${key}  (match.field "${match.field}")`)
+        }
+      }
+    }
+    if (def.returns && def.fallback !== null && def.fallback !== undefined) {
+      try {
+        if (!def.returns.safeParse(def.fallback).success) badFallback.push(key)
+      } catch (err) {
+        // An async refine cannot be checked synchronously here; the runtime
+        // check (safeParseAsync) still validates every resolved value.
+        if (!(err instanceof z.core.$ZodAsyncError)) {
+          badFallback.push(`${key}  (returns threw: ${err instanceof Error ? err.message : String(err)})`)
+        }
+      }
+    }
+  }
+
+  if (
+    missing.length === 0 &&
+    orphans.length === 0 &&
+    noResolver.length === 0 &&
+    noFetch.length === 0 &&
+    noMatch.length === 0 &&
+    badMatch.length === 0 &&
+    badFallback.length === 0
+  ) {
+    return
+  }
 
   const lines: string[] = ['✗ Programmatic field resolver bindings are invalid.']
   if (missing.length > 0) {
@@ -53,6 +114,28 @@ export function validateResolverBindings(
   if (orphans.length > 0) {
     lines.push('', '  Resolver has no matching programmatic field in the schema:')
     for (const k of orphans) lines.push(`    - ${k}`)
+  }
+  if (noResolver.length > 0) {
+    lines.push('', '  Neither a resolve function nor batch.fetch is defined:')
+    for (const k of noResolver) lines.push(`    - ${k}  (pass a resolver function or a batch option)`)
+  }
+  if (noFetch.length > 0) {
+    lines.push('', '  batch is set but batch.fetch is not a function:')
+    for (const k of noFetch) lines.push(`    - ${k}  (set batch.fetch to a function, or remove batch)`)
+  }
+  if (noMatch.length > 0) {
+    lines.push('', '  batch.match is missing a string field or key:')
+    for (const k of noMatch) lines.push(`    - ${k}  (set batch.match: { field, key })`)
+  }
+  if (badMatch.length > 0) {
+    lines.push('', '  batch.match.field cannot be matched on:')
+    for (const k of badMatch) {
+      lines.push(`    - ${k}  (match on id, slug, or a text/plain, integer or enum field)`)
+    }
+  }
+  if (badFallback.length > 0) {
+    lines.push('', '  fallback does not satisfy returns:')
+    for (const k of badFallback) lines.push(`    - ${k}  (make fallback satisfy returns, or set it to null)`)
   }
   lines.push('', 'Exiting.')
   throw new Error(lines.join('\n'))
@@ -67,10 +150,10 @@ function buildContext(row: Record<string, unknown>): ResolverContext {
   }
 }
 
-async function withTimeout<T>(p: Promise<T>, ms: number): Promise<T> {
+async function withTimeout<T>(p: Promise<T>, ms: number, message = 'resolver timeout'): Promise<T> {
   let timer: ReturnType<typeof setTimeout>
   const timeout = new Promise<never>((_, reject) => {
-    timer = setTimeout(() => reject(new Error('resolver timeout')), ms)
+    timer = setTimeout(() => reject(new Error(message)), ms)
   })
   try {
     return await Promise.race([p, timeout])
@@ -87,8 +170,10 @@ async function runOne(
 ): Promise<{ value: unknown; failed: boolean }> {
   const fallback = def.fallback ?? null
   try {
+    const resolve = def.resolve
+    if (!resolve) throw new Error('no resolver defined') // unreachable: guarded by startup validation (validateResolverBindings)
     const result = await withTimeout(
-      Promise.resolve(def.resolve(buildContext(row))),
+      Promise.resolve(resolve(buildContext(row))),
       def.timeout ?? DEFAULT_TIMEOUT_MS,
     )
     return { value: result === undefined ? null : result, failed: false }
@@ -100,17 +185,29 @@ async function runOne(
   }
 }
 
-// Fixed-size worker pool.
-async function runPool<T>(items: T[], limit: number, fn: (item: T) => Promise<void>): Promise<void> {
-  let i = 0
-  async function worker(): Promise<void> {
-    while (i < items.length) {
-      const idx = i++
-      await fn(items[idx]!)
+// Bounds how many tasks run at once. One limiter shared by several calls caps
+// their combined in-flight count.
+export type Limiter = <T>(task: () => Promise<T>) => Promise<T>
+
+function createLimiter(limit: number): Limiter {
+  let active = 0
+  const queue: Array<() => void> = []
+  // A finished task hands its slot straight to the next waiter, so a caller
+  // arriving in between cannot take it and push the count past `limit`.
+  const release = (): void => {
+    const next = queue.shift()
+    if (next) next()
+    else active--
+  }
+  return async function run<T>(task: () => Promise<T>): Promise<T> {
+    if (active >= limit) await new Promise<void>((r) => queue.push(r))
+    else active++
+    try {
+      return await task()
+    } finally {
+      release()
     }
   }
-  const workers = Array.from({ length: Math.min(limit, items.length) }, worker)
-  await Promise.all(workers)
 }
 
 export function createProgrammaticResolver(
@@ -134,22 +231,151 @@ export function createProgrammaticResolver(
   // Per-process cache. Key = schema::field::itemId.
   const cache = new Map<string, { value: unknown; expires: number }>()
 
-  async function resolveField(
-    def: ProgrammaticFieldDefinition,
-    row: Record<string, unknown>,
-  ): Promise<unknown> {
+  function definition(schema: string, field: string): ProgrammaticFieldDefinition | undefined {
+    return resolvers.get(resolverKey(schema, field))
+  }
+
+  function cacheKey(def: ProgrammaticFieldDefinition, row: Record<string, unknown>): string | null {
     const itemId = row['id'] !== undefined ? String(row['id']) : ''
-    if (def.cache && itemId) {
-      const key = `${resolverKey(def.schema, def.field)}::${itemId}`
-      const now = Date.now()
-      const hit = cache.get(key)
-      if (hit && hit.expires > now) return hit.value
-      const { value, failed } = await runOne(def, row, onError)
-      if (!failed) cache.set(key, { value, expires: now + def.cache.ttl * 1000 })
-      return value
+    if (!def.cache || !itemId) return null
+    return `${resolverKey(def.schema, def.field)}::${itemId}`
+  }
+
+  // Applies `returns` to a successfully resolved value; failure → fallback.
+  // A null value is served as-is: null is always allowed and never validated.
+  // Never throws: a refine that throws counts as a failed parse. Bounded by the
+  // field's timeout, so a hung async refine cannot hold the response.
+  async function validate(
+    def: ProgrammaticFieldDefinition,
+    value: unknown,
+  ): Promise<{ value: unknown; failed: boolean }> {
+    if (!def.returns || value === null) return { value, failed: false }
+    let reason: string
+    try {
+      const parsed = await withTimeout(
+        def.returns.safeParseAsync(value),
+        def.timeout ?? DEFAULT_TIMEOUT_MS,
+        'timed out',
+      )
+      if (parsed.success) return { value: parsed.data, failed: false }
+      const issue = parsed.error.issues[0]
+      const at = issue && issue.path.length > 0 ? ` at ${issue.path.map(String).join('.')}` : ''
+      reason = `returned value does not match the declared \`returns\` schema${at}: ${issue?.message ?? 'invalid value'}`
+    } catch (err) {
+      reason = `\`returns\` validation threw: ${err instanceof Error ? err.message : String(err)}`
     }
-    const { value } = await runOne(def, row, onError)
-    return value
+    onError(`⚠ programmatic field ${resolverKey(def.schema, def.field)} failed: ${reason}`)
+    return { value: def.fallback ?? null, failed: true }
+  }
+
+  // Resolves one field for every record; values align to `records`. Never rejects.
+  // Per-item resolver calls run through `limit`; pass one limiter to several
+  // calls to share a single in-flight cap across them.
+  async function resolveField(
+    schema: string,
+    field: string,
+    records: readonly Record<string, unknown>[],
+    mode: 'item' | 'list',
+    limit: Limiter = createLimiter(LIST_CONCURRENCY),
+  ): Promise<unknown[]> {
+    const def = definition(schema, field)
+    const out: unknown[] = new Array(records.length).fill(null)
+    if (!def) return out
+    const fallback = def.fallback ?? null
+    const name = resolverKey(def.schema, def.field)
+
+    const keys = records.map((r) => cacheKey(def, r))
+    const misses: number[] = []
+    const now = Date.now()
+    for (let i = 0; i < records.length; i++) {
+      const key = keys[i]
+      const hit = key ? cache.get(key) : undefined
+      if (hit && hit.expires > now) out[i] = hit.value
+      else misses.push(i)
+    }
+    if (misses.length === 0) return out
+
+    const store = (i: number, value: unknown): void => {
+      const key = keys[i]
+      if (key && def.cache) cache.set(key, { value, expires: Date.now() + def.cache.ttl * 1000 })
+    }
+
+    const batch = def.batch
+    if (batch && (mode === 'list' || !def.resolve)) {
+      const missRecords = misses.map((i) => records[i]!)
+      let upstream: readonly unknown[]
+      try {
+        const result = await withTimeout(
+          Promise.resolve(batch.fetch(missRecords)),
+          def.timeout ?? DEFAULT_TIMEOUT_MS,
+        )
+        if (!Array.isArray(result)) throw new Error('batch fetch did not return an array')
+        upstream = result
+      } catch (err) {
+        onError(
+          `⚠ programmatic field ${name} batch fetch failed for ${misses.length} record(s): ${err instanceof Error ? err.message : String(err)}`,
+        )
+        for (const i of misses) out[i] = fallback
+        return out
+      }
+      const index = new Map<string, Record<string, unknown>>()
+      for (const entry of upstream) {
+        if (typeof entry !== 'object' || entry === null) continue
+        const k = (entry as Record<string, unknown>)[batch.match.key]
+        if (k === null || k === undefined) continue
+        const ks = String(k)
+        if (!index.has(ks)) index.set(ks, entry as Record<string, unknown>)
+      }
+      // Each map call runs through `limit`, like per-item resolvers: an async
+      // map that calls a second upstream must not fan out unbounded.
+      await Promise.all(
+        misses.map((i) => limit(async () => {
+          const record = records[i]!
+          const mv = record[batch.match.field]
+          const hit = mv === null || mv === undefined ? undefined : index.get(String(mv))
+          if (!hit) {
+            out[i] = fallback
+            return
+          }
+          let value: unknown = hit
+          if (batch.map) {
+            try {
+              const mapped = await withTimeout(
+                Promise.resolve(batch.map(hit, buildContext(record))),
+                def.timeout ?? DEFAULT_TIMEOUT_MS,
+              )
+              value = mapped === undefined ? null : mapped
+            } catch (err) {
+              onError(
+                `⚠ programmatic field ${name} failed: ${err instanceof Error ? err.message : String(err)}`,
+              )
+              out[i] = fallback
+              return
+            }
+          }
+          const checked = await validate(def, value)
+          out[i] = checked.value
+          if (!checked.failed) store(i, checked.value)
+        })),
+      )
+      return out
+    }
+
+    await Promise.all(
+      misses.map((i) =>
+        limit(async () => {
+          const ran = await runOne(def, records[i]!, onError)
+          if (ran.failed) {
+            out[i] = ran.value
+            return
+          }
+          const checked = await validate(def, ran.value)
+          out[i] = checked.value
+          if (!checked.failed) store(i, checked.value)
+        }),
+      ),
+    )
+    return out
   }
 
   async function resolveItem(
@@ -161,7 +387,7 @@ export function createProgrammaticResolver(
     const out: Record<string, unknown> = { ...row }
     await Promise.all(
       defs.map(async (def) => {
-        out[def.field] = await resolveField(def, row)
+        out[def.field] = (await resolveField(schema, def.field, [row], 'item'))[0]
       }),
     )
     return out
@@ -172,15 +398,16 @@ export function createProgrammaticResolver(
     rows: Record<string, unknown>[],
   ): Promise<Record<string, unknown>[]> {
     const defs = (bySchema.get(schema) ?? []).filter((d) => d.on_list === true)
-    if (defs.length === 0) return rows.map((r) => ({ ...r }))
     const out = rows.map((r) => ({ ...r }))
-    const tasks: Array<{ rowIndex: number; def: ProgrammaticFieldDefinition }> = []
-    for (let i = 0; i < rows.length; i++) {
-      for (const def of defs) tasks.push({ rowIndex: i, def })
-    }
-    await runPool(tasks, LIST_CONCURRENCY, async ({ rowIndex, def }) => {
-      out[rowIndex]![def.field] = await resolveField(def, rows[rowIndex]!)
-    })
+    if (defs.length === 0) return out
+    // One cap for the whole list: every per-item field shares these 10 slots.
+    const limit = createLimiter(LIST_CONCURRENCY)
+    await Promise.all(
+      defs.map(async (def) => {
+        const values = await resolveField(schema, def.field, rows, 'list', limit)
+        for (let i = 0; i < out.length; i++) out[i]![def.field] = values[i]
+      }),
+    )
     return out
   }
 
@@ -188,7 +415,7 @@ export function createProgrammaticResolver(
     return bySchema.has(schema)
   }
 
-  return { resolveItem, resolveList, hasSchema }
+  return { resolveItem, resolveList, resolveField, definition, hasSchema }
 }
 
 export type ProgrammaticResolver = ReturnType<typeof createProgrammaticResolver>

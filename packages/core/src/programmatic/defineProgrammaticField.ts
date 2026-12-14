@@ -1,6 +1,8 @@
 // Public primitive: authors declare a programmatic field's binding + behavior
 // and its resolver in one call. Framework-agnostic — no downstream imports.
 
+import type { z } from 'zod'
+
 export type JsonValue =
   | string
   | number
@@ -16,27 +18,74 @@ export type ResolverContext = {
   readonly record: Readonly<Record<string, unknown>>
 }
 
-export type Resolver = (
-  ctx: ResolverContext,
-) => JsonValue | null | Promise<JsonValue | null>
+export type BatchRecord = Readonly<Record<string, unknown>>
 
-export type ProgrammaticFieldOptions = {
+export type Resolver<T = JsonValue> = (
+  ctx: ResolverContext,
+) => T | null | Promise<T | null>
+
+export type BatchOptions<T> = {
+  fetch: (
+    records: readonly BatchRecord[],
+  ) => readonly unknown[] | Promise<readonly unknown[]>
+  match: { field: string; key: string }
+  map?: (
+    upstream: Record<string, unknown>,
+    ctx: ResolverContext,
+  ) => T | null | Promise<T | null>
+}
+
+export type ProgrammaticFieldOptions<T = JsonValue> = {
   schema: string
   field: string
   cache?: { ttl: number }
   on_list?: boolean
-  fallback?: JsonValue | null
+  fallback?: T | null
   timeout?: number
+  returns?: z.ZodType<T>
+  batch?: BatchOptions<T>
 }
 
-export type ProgrammaticFieldDefinition = ProgrammaticFieldOptions & {
+// Stored, non-generic form every other package reads.
+export type ProgrammaticFieldDefinition = Omit<
+  ProgrammaticFieldOptions<unknown>,
+  'returns' | 'batch'
+> & {
   readonly __manguito_programmatic: true
-  resolve: Resolver
+  returns?: z.ZodType
+  batch?: BatchOptions<unknown>
+  resolve?: Resolver<unknown>
 }
 
 export function programmaticField(
-  options: ProgrammaticFieldOptions,
+  options: ProgrammaticFieldOptions & { returns?: undefined },
   resolve: Resolver,
+): ProgrammaticFieldDefinition
+export function programmaticField(
+  options: ProgrammaticFieldOptions & {
+    returns?: undefined
+    batch: BatchOptions<JsonValue>
+  },
+  resolve?: Resolver,
+): ProgrammaticFieldDefinition
+export function programmaticField<S extends z.ZodType>(
+  options: ProgrammaticFieldOptions<z.output<S>> & {
+    returns: S
+    batch: BatchOptions<z.output<S>>
+  },
+  resolve?: Resolver<z.output<S>>,
+): ProgrammaticFieldDefinition
+export function programmaticField<S extends z.ZodType>(
+  options: ProgrammaticFieldOptions<z.output<S>> & { returns: S },
+  resolve: Resolver<z.output<S>>,
+): ProgrammaticFieldDefinition
+export function programmaticField(
+  options: ProgrammaticFieldOptions<unknown>,
+  resolve?: Resolver<unknown>,
 ): ProgrammaticFieldDefinition {
-  return { ...options, resolve, __manguito_programmatic: true }
+  return {
+    ...options,
+    ...(resolve === undefined ? {} : { resolve }),
+    __manguito_programmatic: true,
+  }
 }

@@ -71,6 +71,10 @@ const POST: ParsedContentType = {
     { name: 'hero_mime', label: 'Hero mime', field_type: 'programmatic', required: false,
       nullable: true, order: 4, validation: { required: false }, db_column: null,
       ui_component: { component: 'computed-display' } },
+    // No on_list: a GraphQL list selecting it gets null plus a warning.
+    { name: 'share_count', label: 'Share count', field_type: 'programmatic', required: false,
+      nullable: true, order: 5, validation: { required: false }, db_column: null,
+      ui_component: { component: 'computed-display' } },
     // A media field's FK column shares its field name — the shape that broke
     // when GraphQL read through repos that resolve relations eagerly.
     { name: 'hero', label: 'Hero', field_type: 'image', required: false, nullable: true,
@@ -153,6 +157,13 @@ const resolvers: Map<string, ProgrammaticFieldDefinition> = new Map([
       // written against the REST record shape would.
       resolve: (ctx: ResolverContext) => (ctx.get('hero') as { mime_type?: string } | null)?.mime_type ?? null,
       __manguito_programmatic: true,
+    },
+  ],
+  [
+    'content--gqlpost::share_count',
+    {
+      schema: 'content--gqlpost', field: 'share_count',
+      resolve: () => 7, __manguito_programmatic: true,
     },
   ],
 ])
@@ -252,7 +263,7 @@ async function gql(query: string) {
   const res = await app.fetch(new Request('http://local/graphql', {
     method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ query }),
   }))
-  return res.json() as Promise<{ data?: Record<string, never>; errors?: unknown }>
+  return res.json() as Promise<{ data?: Record<string, never>; errors?: unknown; extensions?: Record<string, unknown> }>
 }
 
 describe('graphql integration', () => {
@@ -374,11 +385,26 @@ describe('graphql integration', () => {
     expect(gqlpost.hero).toMatchObject({ mimeType: 'image/png' })
   })
 
-  it('resolves a programmatic field lazily as JSON', async () => {
+  it('resolves an on_list programmatic field in a list', async () => {
     const body = await gql('{ gqlposts { data { readingTime } } }')
     expect(body.errors).toBeUndefined()
     const gqlposts = (body.data as unknown as { gqlposts: { data: { readingTime: unknown }[] } }).gqlposts
     expect(gqlposts.data[0]!.readingTime).toBe(5)
+  })
+
+  it('returns null with a warning for a list field without on_list', async () => {
+    const body = await gql('{ gqlposts { data { shareCount } } }')
+    expect(body.errors).toBeUndefined()
+    const gqlposts = (body.data as unknown as { gqlposts: { data: { shareCount: unknown }[] } }).gqlposts
+    expect(gqlposts.data.length).toBeGreaterThan(1)
+    expect(gqlposts.data.every((d) => d.shareCount === null)).toBe(true)
+    expect(body.extensions?.['warnings']).toEqual([
+      {
+        code: 'PROGRAMMATIC_NOT_ON_LIST',
+        message: 'Gqlpost.shareCount is not resolved in lists. Set on_list: true in its programmaticField to enable it.',
+        field: 'Gqlpost.shareCount',
+      },
+    ])
   })
 
   it('rejects a query deeper than maxDepth', async () => {

@@ -1,7 +1,7 @@
 import { describe, it, expect, beforeAll, afterAll, beforeEach, vi } from 'vitest'
 import { authenticatedRequest, getTestDb, seedRoleUsers, testRoleUsers } from '@bobbykim/manguito-cms-test-utils'
 import type { DrizzlePostgresInstance } from '@bobbykim/manguito-cms-db'
-import type { SchemaRegistry, ParsedContentType } from '@bobbykim/manguito-cms-core'
+import { programmaticField, z, type SchemaRegistry, type ParsedContentType } from '@bobbykim/manguito-cms-core'
 import { createCmsApp, type CreateCmsAppOptions } from '../../app'
 import { signToken } from '../../auth/jwt'
 import { createLocalAdapter } from '../../storage/adapters/local'
@@ -210,6 +210,31 @@ describe('the app passes its own settings to the documents', () => {
     const unlimited = await documentOf(await makeApp(fx.registry, { rateLimit: { findAll: '*' } }).request('/api/openapi.json'))
     expect(statuses(limited).has('429')).toBe(true)
     expect(statuses(unlimited).has('429')).toBe(false)
+  })
+})
+
+describe("the app passes its resolvers' returns to the documents", () => {
+  // MUTATION: drop `programmaticReturns` from createCmsApp's
+  // createOpenApiDocuments call. The field is then untyped.
+  it('types a programmatic field by its resolver’s returns in the public document', async () => {
+    const key = `${fx.names.post}::item_only`
+    const typed = programmaticField(
+      {
+        schema: fx.names.post,
+        field: 'item_only',
+        returns: z.object({ author: z.object({ name: z.string() }) }),
+      },
+      () => ({ author: { name: 'n' } })
+    )
+    const resolvers = new Map(fx.resolvers)
+    resolvers.set(key, typed)
+    const app = createCmsApp({ registry: fx.registry, db, storage: createLocalAdapter(), resolvers }).app
+
+    const doc = await documentOf(await app.request('/api/openapi.json'))
+
+    type Prop = { type?: string; properties?: Record<string, Prop> }
+    const item = doc.components?.schemas?.[`${fx.names.post}.public-item`] as { properties: Record<string, Prop> }
+    expect(item.properties['item_only']!.properties!['author']!.properties!['name']!.type).toBe('string')
   })
 })
 

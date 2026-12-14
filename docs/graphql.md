@@ -108,7 +108,7 @@ Internal columns (`base_path_id`, paragraph parent pointers) are not exposed.
 
 Field types map as you'd expect: text → `String`, integer → `Int`, float →
 `Float`, boolean → `Boolean`, date → `DateTime`, image/video/file → `Media`,
-programmatic → `JSON`.
+programmatic → typed from its `returns` schema, else `JSON`.
 
 ---
 
@@ -175,8 +175,36 @@ Unpublished relation targets are filtered out: a draft reference resolves to
 ## Programmatic fields
 
 [Programmatic fields](./programmatic-fields.md) resolve only when a query
-actually selects them, and once per item — so an expensive resolver costs
-nothing on queries that don't ask for it. They are typed as `JSON`.
+actually selects them — so an expensive resolver costs nothing on queries that
+don't ask for it. A per-item resolver runs once per item; a
+[batch field](./programmatic-fields.md#batch-resolvers) makes one `batch.fetch`
+call per field per nesting level of the query.
+
+They are typed from the field's `returns` schema (for example
+`BlogPostExternalPost`), or `JSON` when it has none. The field is always
+nullable. See [Declaring the value's type](./programmatic-fields.md#declaring-the-values-type)
+for the mapping.
+
+On a list query, only fields with `on_list: true` resolve. If a list query
+selects one without it, the field is `null` and the response carries one
+warning per field in `extensions.warnings`, with no `errors`:
+
+```json
+{
+  "extensions": {
+    "warnings": [
+      {
+        "code": "PROGRAMMATIC_NOT_ON_LIST",
+        "message": "BlogPost.externalPost is not resolved in lists. Set on_list: true in its programmaticField to enable it.",
+        "field": "BlogPost.externalPost"
+      }
+    ]
+  }
+}
+```
+
+Fields with a [batch resolver](./programmatic-fields.md#batch-resolvers) make
+one `batch.fetch` per field per nesting level of a query.
 
 ---
 

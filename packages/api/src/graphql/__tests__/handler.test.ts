@@ -6,7 +6,8 @@ import { createGraphQLHandler, type ResolvedGraphQLOptions } from '../handler'
 import * as dataloaders from '../dataloaders'
 import type { SchemaRegistry, ContentRepository } from '@bobbykim/manguito-cms-core'
 import type { DrizzlePostgresInstance } from '@bobbykim/manguito-cms-db'
-import type { ProgrammaticResolver } from '../../programmatic/resolve'
+import { createProgrammaticResolver, type ProgrammaticResolver } from '../../programmatic/resolve'
+import { createProgrammaticState } from '../programmatic-loaders'
 import { createFieldKeyMap, type FieldKeyMap } from '../../field-keys'
 
 const registry = {
@@ -37,7 +38,10 @@ describe('graphql handler over Hono', () => {
     const yoga = createYoga({
       schema: buildGraphQLSchema(registry),
       graphqlEndpoint: '/graphql',
-      context: () => ({ repos: { 'content--post': repo }, programmaticMemo: new WeakMap() }),
+      context: () => ({
+        repos: { 'content--post': repo },
+        programmatic: createProgrammaticState(createProgrammaticResolver(new Map())),
+      }),
     })
     const app = new Hono()
     app.all('/graphql', (c) => yoga.fetch(c.req.raw, {}))
@@ -58,7 +62,7 @@ describe('graphql handler over Hono', () => {
 // The tests above exercise `createYoga` built inline, never touching the
 // factory. These tests drive real HTTP requests through `createGraphQLHandler`
 // itself, proving its two safety-critical invariants:
-//   - per-request scoping of relation loaders / programmatic memo
+//   - per-request scoping of relation loaders / programmatic state
 //   - Armor + introspection plugins actually reach Yoga
 describe('createGraphQLHandler', () => {
   afterEach(() => {
@@ -91,6 +95,7 @@ describe('createGraphQLHandler', () => {
   const db = {} as unknown as DrizzlePostgresInstance
   const resolver = {
     hasSchema: () => false,
+    definition: () => undefined,
     resolveItem: async (_schema: string, row: Record<string, unknown>) => ({ ...row }),
     resolveList: async (_schema: string, rowsIn: Record<string, unknown>[]) =>
       rowsIn.map((r) => ({ ...r })),

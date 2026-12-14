@@ -14,7 +14,8 @@ function isProgrammaticFieldDefinition(v: unknown): v is ProgrammaticFieldDefini
     (v as { __manguito_programmatic?: unknown }).__manguito_programmatic === true &&
     typeof (v as { schema?: unknown }).schema === 'string' &&
     typeof (v as { field?: unknown }).field === 'string' &&
-    typeof (v as { resolve?: unknown }).resolve === 'function'
+    (typeof (v as { resolve?: unknown }).resolve === 'function' ||
+      typeof (v as { batch?: { fetch?: unknown } }).batch?.fetch === 'function')
   )
 }
 

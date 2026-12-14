@@ -35,6 +35,17 @@ describe('loadProgrammaticResolvers', () => {
     expect(map.has('content--x::b')).toBe(true)
   })
 
+  it('loads a batch-only resolver (no resolve function)', async () => {
+    const dir = join(cwd, 'src', 'programmatic')
+    await mkdir(dir, { recursive: true })
+    await writeFile(
+      join(dir, 'batch.mjs'),
+      `export default { __manguito_programmatic: true, schema: 'content--x', field: 'b', batch: { fetch: () => [], match: { field: 'id', key: 'id' } } }\n`,
+    )
+    const map = await loadProgrammaticResolvers(cwd, './src/programmatic')
+    expect(map.has('content--x::b')).toBe(true)
+  })
+
   it('throws on a duplicate schema::field binding', async () => {
     const dir = join(cwd, 'src', 'programmatic')
     await mkdir(dir, { recursive: true })

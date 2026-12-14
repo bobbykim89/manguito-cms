@@ -1,4 +1,4 @@
-import { describe, it, expect } from 'vitest'
+import { describe, it, expect, vi } from 'vitest'
 import { Hono } from 'hono'
 import { programmaticField } from '@bobbykim/manguito-cms-core'
 import type {
@@ -59,6 +59,17 @@ const BLOG: ParsedContentType = {
       required: false,
       nullable: true,
       order: 2,
+      validation: { required: false },
+      db_column: null,
+      ui_component: { component: 'computed-display' },
+    },
+    {
+      name: 'batched',
+      label: 'Batched',
+      field_type: 'programmatic',
+      required: false,
+      nullable: true,
+      order: 3,
       validation: { required: false },
       db_column: null,
       ui_component: { component: 'computed-display' },
@@ -237,6 +248,44 @@ describe('programmatic resolution in public routes', () => {
     expect(res.status).toBe(400)
     const body = (await res.json()) as { error: { code: string } }
     expect(body.error.code).toBe('INVALID_FILTER_FIELD')
+  })
+})
+
+describe('batch programmatic field on a list', () => {
+  it('resolves a batch field on a list with one fetch', async () => {
+    const fetch = vi.fn(async (records: readonly Record<string, unknown>[]) =>
+      records.map((r) => ({ key: r['slug'], upper: String(r['slug']).toUpperCase() })),
+    )
+    const batched = programmaticField(
+      {
+        schema: 'content--blog_post',
+        field: 'batched',
+        on_list: true,
+        batch: { fetch, match: { field: 'slug', key: 'key' }, map: (u) => u['upper'] as string },
+      },
+      undefined,
+    )
+    const resolver = createProgrammaticResolver(
+      new Map([[resolverKey('content--blog_post', 'batched'), batched]]),
+    )
+    const app = new Hono()
+    const rows = [
+      { id: '1', slug: 'a', title: 'A', published: true },
+      { id: '2', slug: 'b', title: 'B', published: true },
+    ]
+    registerPublicContentRoutes(
+      app,
+      REGISTRY,
+      { 'content--blog_post': repoWith(rows) },
+      PROJECTORS,
+      createVersionedPaths('/api', null),
+      undefined,
+      resolver,
+    )
+    const res = await app.request('/api/blog')
+    const body = (await res.json()) as { data: Record<string, unknown>[] }
+    expect(body.data.map((d) => d['batched'])).toEqual(['A', 'B'])
+    expect(fetch).toHaveBeenCalledTimes(1)
   })
 })
 

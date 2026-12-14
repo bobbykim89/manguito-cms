@@ -1,5 +1,6 @@
 import { describe, it, expect } from 'vitest'
 import { graphql, printSchema } from 'graphql'
+import { z } from 'zod'
 import { programmaticField } from '@bobbykim/manguito-cms-core'
 import type {
   ParsedContentType,
@@ -12,6 +13,7 @@ import { buildVersionView } from '../version-view'
 import type { GraphQLContext } from '../context'
 import { createFieldKeyMap, createFieldKeyMapFromProjection } from '../../field-keys'
 import { createProgrammaticResolver, resolverKey } from '../../programmatic/resolve'
+import { createProgrammaticState } from '../programmatic-loaders'
 import {
   divergentMediaField,
   divergentTargetType,
@@ -295,7 +297,7 @@ describe('buildGraphQLSchema — a renamed media field resolves under its real r
     const resolvers = new Map([
       [
         resolverKey('content--category', 'summary'),
-        programmaticField({ schema: 'content--category', field: 'summary' }, (ctx) =>
+        programmaticField({ schema: 'content--category', field: 'summary', on_list: true }, (ctx) =>
           JSON.stringify(ctx.get('hero') ?? null)
         ),
       ],
@@ -306,9 +308,10 @@ describe('buildGraphQLSchema — a renamed media field resolves under its real r
         meta: { total: 1, page: 1, per_page: 10, total_pages: 1, has_next: false, has_prev: false },
       }),
     }
+    const resolver = createProgrammaticResolver(resolvers)
     const ctx = {
       repos: { 'content--category': repo },
-      resolver: createProgrammaticResolver(resolvers),
+      resolver,
       loaders: {
         // Stands in for the real dataloader, which resolves a field by
         // looking it up in the registry by NAME. Only the real name 'hero'
@@ -323,7 +326,7 @@ describe('buildGraphQLSchema — a renamed media field resolves under its real r
           return row['blog_hero_image']
         },
       },
-      programmaticMemo: new WeakMap(),
+      programmatic: createProgrammaticState(resolver),
     } as unknown as GraphQLContext
 
     // legacyHero exercises relationFieldResolver directly; summary exercises
@@ -384,7 +387,7 @@ describe("buildGraphQLSchema — the programmatic record on an older version spe
         // Reads CURRENT's labels: `title` (v1 calls it blog_title) and `hero`
         // (v1 calls it legacy_hero). MUTATION: drop heroSchemaWithMap's fourth
         // argument, so the record falls back to v1's map. This yields 'undefined|null'.
-        programmaticField({ schema: 'content--category', field: 'summary' }, (ctx) =>
+        programmaticField({ schema: 'content--category', field: 'summary', on_list: true }, (ctx) =>
           `${String(ctx.get('title'))}|${JSON.stringify(ctx.get('hero') ?? null)}`
         ),
       ],
@@ -395,9 +398,10 @@ describe("buildGraphQLSchema — the programmatic record on an older version spe
         meta: { total: 1, page: 1, per_page: 10, total_pages: 1, has_next: false, has_prev: false },
       }),
     }
+    const resolver = createProgrammaticResolver(resolvers)
     const ctx = {
       repos: { 'content--category': repo },
-      resolver: createProgrammaticResolver(resolvers),
+      resolver,
       loaders: {
         // resolveRelationField's media branch, exactly: the resolved object is
         // written IN PLACE under the storage column.
@@ -407,7 +411,7 @@ describe("buildGraphQLSchema — the programmatic record on an older version spe
           return row['blog_hero_image']
         },
       },
-      programmaticMemo: new WeakMap(),
+      programmatic: createProgrammaticState(resolver),
     } as unknown as GraphQLContext
 
     const result = await graphql({
@@ -426,7 +430,7 @@ describe("buildGraphQLSchema — the programmatic record on an older version spe
     const resolvers = new Map([
       [
         resolverKey('content--category', 'summary'),
-        programmaticField({ schema: 'content--category', field: 'summary' }, (ctx) => {
+        programmaticField({ schema: 'content--category', field: 'summary', on_list: true }, (ctx) => {
           seen.push({
             hero: ctx.get('hero'),
             legacy_hero: ctx.get('legacy_hero'),
@@ -442,9 +446,10 @@ describe("buildGraphQLSchema — the programmatic record on an older version spe
         meta: { total: 1, page: 1, per_page: 10, total_pages: 1, has_next: false, has_prev: false },
       }),
     }
+    const resolver = createProgrammaticResolver(resolvers)
     const ctx = {
       repos: { 'content--category': repo },
-      resolver: createProgrammaticResolver(resolvers),
+      resolver,
       loaders: {
         load: async (_type: string, field: string, row: Record<string, unknown>) => {
           if (field !== 'hero') return null
@@ -452,7 +457,7 @@ describe("buildGraphQLSchema — the programmatic record on an older version spe
           return row['blog_hero_image']
         },
       },
-      programmaticMemo: new WeakMap(),
+      programmatic: createProgrammaticState(resolver),
     } as unknown as GraphQLContext
 
     const result = await graphql({
@@ -469,5 +474,60 @@ describe("buildGraphQLSchema — the programmatic record on an older version spe
       legacy_hero: undefined,
       blog_hero_image: undefined,
     })
+  })
+})
+
+describe('buildGraphQLSchema — typed programmatic fields across versions', () => {
+  // Shaped as the parser emits a programmatic field: no column, so it never
+  // appears in a projection. version-view.ts appends it to every version
+  // under its own name.
+  const external = {
+    name: 'external',
+    label: 'External',
+    field_type: 'programmatic',
+    required: false,
+    nullable: true,
+    order: 3,
+    validation: { required: false },
+    db_column: null,
+    ui_component: { component: 'computed-display' },
+  } as unknown as ParsedField
+  const typedType: ParsedContentType = { ...CURRENT_TYPE, fields: [...CURRENT_TYPE.fields, external] }
+  const typedRegistry = {
+    ...registry,
+    content_types: { 'content--category': typedType },
+  } as unknown as SchemaRegistry
+  const definition = () => ({ returns: z.object({ title: z.string() }) })
+
+  function typedSchemaFor(projection: VersionProjection) {
+    const view = buildVersionView({
+      registry: typedRegistry,
+      projection,
+      currentProjection: V3,
+      currentVersion: 'v3',
+    })
+    const maps = {
+      'content--category': createFieldKeyMapFromProjection(
+        projection.types['content--category']!,
+        typedType.fields
+      ),
+    }
+    const currentMaps = {
+      'content--category': createFieldKeyMapFromProjection(V3.types['content--category']!, typedType.fields),
+    }
+    return buildGraphQLSchema(typedRegistry, maps, view, currentMaps, definition)
+  }
+
+  it('builds each version with its own instance of the same type name', () => {
+    const v1 = typedSchemaFor(V1)
+    const v3 = typedSchemaFor(V3)
+    expect(printSchema(v1)).toContain('external: CategoryExternal\n')
+    expect(printSchema(v3)).toContain('external: CategoryExternal\n')
+    const t1 = v1.getType('CategoryExternal')
+    const t3 = v3.getType('CategoryExternal')
+    expect(t1).toBeDefined()
+    expect(t3).toBeDefined()
+    // Module-level state would hand both schemas one shared instance.
+    expect(t1).not.toBe(t3)
   })
 })

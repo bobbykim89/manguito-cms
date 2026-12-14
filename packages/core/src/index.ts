@@ -114,6 +114,7 @@ export type {
 
 export { hashPassword, verifyPassword, normalizeEmail, isValidEmail } from './auth.js'
 
+export { z } from 'zod'
 export { programmaticField } from './programmatic/defineProgrammaticField.js'
 
 export type {
@@ -122,6 +123,8 @@ export type {
   Resolver,
   ProgrammaticFieldOptions,
   ProgrammaticFieldDefinition,
+  BatchOptions,
+  BatchRecord,
 } from './programmatic/defineProgrammaticField.js'
 
 export type {
