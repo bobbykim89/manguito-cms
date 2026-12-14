@@ -1,5 +1,11 @@
 # @bobbykim/create-manguito
 
+## 0.2.1
+
+### Patch Changes
+
+- d62c2e9: New projects type-check `src`, so programmatic resolvers and the generated `src/manguito-env.d.ts` are checked.
+
 ## 0.2.0
 
 ### Minor Changes
