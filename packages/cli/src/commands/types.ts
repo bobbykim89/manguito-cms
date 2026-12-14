@@ -7,6 +7,11 @@ import { printSuccess, printValidationErrors, printWarning } from '../utils/erro
 import { tsconfigLoadsManguitoEnv, writeManguitoEnv } from '../utils/manguito-env-file.js'
 import { MANGUITO_ENV_PATH } from '../codegen/manguito-env.js'
 
+// Covers both causes tsconfigLoadsManguitoEnv reports: "include" (or
+// "files") missing the file, and "exclude" removing it.
+export const TSCONFIG_HINT =
+  'Add "src" to the "include" array in tsconfig.json, and make sure "exclude" does not remove it.'
+
 export function registerTypes(program: Command): void {
   program
     .command('types')
@@ -36,14 +41,14 @@ export async function runTypes(
 
   const wrote = await writeManguitoEnv(cwd, parsed.value)
   printSuccess(wrote ? `Wrote ${MANGUITO_ENV_PATH}` : `${MANGUITO_ENV_PATH} is up to date`)
-  warnIfTsconfigSkipsEnv(cwd)
+  await warnIfTsconfigSkipsEnv(cwd)
 }
 
-export function warnIfTsconfigSkipsEnv(cwd: string): void {
-  if (tsconfigLoadsManguitoEnv(cwd) === false) {
+export async function warnIfTsconfigSkipsEnv(cwd: string): Promise<void> {
+  if ((await tsconfigLoadsManguitoEnv(cwd)) === false) {
     printWarning(
       `tsconfig.json does not include ${MANGUITO_ENV_PATH}, so its types have no effect.`,
-      'Add "src" to the "include" array in tsconfig.json.'
+      TSCONFIG_HINT
     )
   }
 }

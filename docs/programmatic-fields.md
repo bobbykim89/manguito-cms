@@ -177,8 +177,10 @@ Without the file, nothing breaks. `schema` and `field` accept any string, and
 `manguito types` and `manguito validate` also warn when `tsconfig.json` does
 not load the file. They resolve `tsconfig.json` as TypeScript does, so any
 `include` glob that matches the file counts (`src/**/*.ts`, `.`), and
-`exclude`, `files` and `extends` apply. `validate` checks only once the file
-exists. To fix the warning, add `src` to `include`:
+`exclude`, `files` and `extends` apply. A solution-style `tsconfig.json`
+(`"files": []` with `references`) counts when a project it references loads
+the file. `validate` checks only once the file exists. To fix the warning, add
+`src` to `include`, and make sure `exclude` doesn't remove the file:
 
 ```json
 { "include": ["manguito.config.ts", "src"] }

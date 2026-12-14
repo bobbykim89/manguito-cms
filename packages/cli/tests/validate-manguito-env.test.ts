@@ -105,7 +105,9 @@ describe('manguito validate — manguito-env.d.ts', () => {
     const warned = await validate()
     expect(warned.exitCode).toBeNull()
     expect(warned.stdout).toContain(NO_SRC)
-    expect(warned.stdout).toContain('Add "src" to the "include" array in tsconfig.json.')
+    expect(warned.stdout).toContain(
+      'Add "src" to the "include" array in tsconfig.json, and make sure "exclude" does not remove it.'
+    )
 
     fs.writeFileSync(tsconfig, JSON.stringify({ include: ['manguito.config.ts', 'src'] }))
     const fixed = await validate()

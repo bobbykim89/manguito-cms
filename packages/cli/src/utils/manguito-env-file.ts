@@ -1,6 +1,5 @@
 import fs from 'node:fs'
 import path from 'node:path'
-import ts from 'typescript'
 import type { SchemaRegistry } from '@bobbykim/manguito-cms-core'
 import { generateManguitoEnv, MANGUITO_ENV_PATH } from '../codegen/manguito-env.js'
 
@@ -34,21 +33,41 @@ export function checkManguitoEnv(
 
 /**
  * Whether tsconfig.json loads the file, resolved as TypeScript does (include
- * globs, exclude, files, extends). Null when there is no readable tsconfig, or
- * when the file doesn't exist yet: TypeScript lists only files that exist, and
- * `validate`'s missing-file warning covers that case.
+ * globs, exclude, files, extends), or a tsconfig it references does, as in a
+ * solution-style root with `"files": []`. Null when there is no readable
+ * tsconfig, or when the file doesn't exist yet: TypeScript lists only files
+ * that exist, and `validate`'s missing-file warning covers that case.
+ *
+ * TypeScript loads here, not at module scope: every command shares this
+ * module's import graph, and `manguito start` has no use for the compiler.
  */
-export function tsconfigLoadsManguitoEnv(cwd: string): boolean | null {
+export async function tsconfigLoadsManguitoEnv(cwd: string): Promise<boolean | null> {
   const file = path.join(cwd, 'tsconfig.json')
   const env = path.join(cwd, MANGUITO_ENV_PATH)
   if (!fs.existsSync(file) || !fs.existsSync(env)) return null
-  const read = ts.readConfigFile(file, ts.sys.readFile)
-  if (read.error !== undefined || typeof read.config !== 'object' || read.config === null) {
-    return null
-  }
-  const parsed = ts.parseJsonConfigFileContent(read.config, ts.sys, cwd, undefined, file)
+  const { default: ts } = await import('typescript')
   const target = toPosix(path.resolve(env))
-  return parsed.fileNames.some((name) => toPosix(path.resolve(name)) === target)
+  const seen = new Set<string>()
+
+  // Null when this config can't be read; a reference that can't be read
+  // loads nothing, but leaves the root's answer standing.
+  function loads(config: string): boolean | null {
+    seen.add(toPosix(path.resolve(config)))
+    const read = ts.readConfigFile(config, ts.sys.readFile)
+    if (read.error !== undefined || typeof read.config !== 'object' || read.config === null) {
+      return null
+    }
+    const parsed = ts.parseJsonConfigFileContent(
+      read.config, ts.sys, path.dirname(config), undefined, config
+    )
+    if (parsed.fileNames.some((name) => toPosix(path.resolve(name)) === target)) return true
+    return (parsed.projectReferences ?? []).some((ref) => {
+      const next = ts.resolveProjectReferencePath(ref)
+      return !seen.has(toPosix(path.resolve(next))) && loads(next) === true
+    })
+  }
+
+  return loads(file)
 }
 
 function toPosix(file: string): string {

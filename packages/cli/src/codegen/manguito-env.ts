@@ -51,7 +51,9 @@ const HEADER = [
   '',
 ]
 
-// A TypeScript single-quoted string literal. Enum values may hold any text.
+// A TypeScript single-quoted string literal. Enum values may hold any text,
+// even a lone surrogate, which is escaped: written raw, it would reach disk as
+// U+FFFD and the file would never match its own output again.
 function literal(value: string): string {
   let out = ''
   for (const ch of value) {
@@ -61,7 +63,9 @@ function literal(value: string): string {
     else if (ch === '\n') out += '\\n'
     else if (ch === '\r') out += '\\r'
     else if (ch === '\t') out += '\\t'
-    else if (code < 0x20 || code === 0x2028 || code === 0x2029) {
+    else if (
+      code < 0x20 || code === 0x2028 || code === 0x2029 || (code >= 0xd800 && code <= 0xdfff)
+    ) {
       out += `\\u${code.toString(16).padStart(4, '0')}`
     } else out += ch
   }

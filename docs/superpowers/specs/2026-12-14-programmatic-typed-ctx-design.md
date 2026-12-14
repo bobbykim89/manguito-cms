@@ -186,7 +186,9 @@ AGENTS.md is about npm dependencies).
 doesn't load the file. The check resolves the tsconfig with TypeScript's own
 API (`ts.parseJsonConfigFileContent`) and looks for `src/manguito-env.d.ts` in
 the resulting file list, so `include` globs, `exclude`, `files` and `extends`
-count exactly as they do for `tsc`. TypeScript lists only files that exist, so
+count exactly as they do for `tsc`. It follows `references` too, so a
+solution-style root with `"files": []` counts when a referenced project loads
+the file. TypeScript lists only files that exist, so
 the check is skipped while the file is missing: `validate`'s missing-file
 warning covers that case, and `types` runs the check after writing the file.
 Without the warning, an existing project whose tsconfig skips `src` would get a

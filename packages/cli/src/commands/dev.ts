@@ -40,6 +40,7 @@ import { connectDb } from '../utils/db.js'
 import { printGuidedError, printSuccess, printValidationErrors, printSchemaDeprecations } from '../utils/error.js'
 import { createPromptAdapter } from '../utils/prompt.js'
 import { loadProgrammaticResolvers } from '../utils/programmatic-loader.js'
+import { isResolverFile } from '../utils/resolver-files.js'
 import { createReloadQueue } from '../utils/reload-queue.js'
 import { promptNewAdminEmail } from '../utils/admin-email.js'
 
@@ -304,7 +305,7 @@ export async function runDev(
     const progWatcher = watch(programmaticDir, { recursive: true })
     void (async () => {
       for await (const event of progWatcher) {
-        if (event.filename && /\.(ts|mjs|js)$/.test(event.filename)) void reload()
+        if (event.filename && isResolverFile(event.filename)) void reload()
       }
     })()
   }

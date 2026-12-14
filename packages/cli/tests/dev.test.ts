@@ -581,6 +581,35 @@ describe('runDev', () => {
     }
   })
 
+  it('does not reload when a declaration file changes in the resolvers directory', async () => {
+    // MUTATION: filter resolver watcher events with /\.(ts|mjs|js)$/ instead of
+    // isResolverFile. With programmatic.dir at ./src, each reload's own write of
+    // src/manguito-env.d.ts then queues a second full reload.
+    vi.mocked(existsSync).mockReturnValue(true) // starts the programmatic watcher
+    vi.mocked(connectDb).mockResolvedValue(makeDb([{ rows: [{ count: 1 }] }]) as never)
+    const events = (...filenames: string[]) =>
+      ({
+        [Symbol.asyncIterator]() {
+          let i = 0
+          return {
+            next: async () =>
+              i < filenames.length
+                ? { done: false as const, value: { eventType: 'change', filename: filenames[i++] } }
+                : { done: true as const, value: undefined },
+          }
+        },
+      }) as never
+    vi.mocked(fsWatch)
+      .mockImplementationOnce(() => events())
+      .mockImplementationOnce(() => events('manguito-env.d.ts'))
+
+    await runDev({}, { cwd: FAKE_CWD })
+    for (let i = 0; i < 20; i++) await new Promise<void>((resolve) => setImmediate(resolve))
+
+    expect(runDevMigration).toHaveBeenCalledTimes(1) // startup only
+    expect(createCmsApp).toHaveBeenCalledTimes(1)
+  })
+
   it('runs reloads from both watchers one at a time', async () => {
     // MUTATION: give each watcher its own queue, or call reloadSafely
     // directly. The two reloads then overlap, and the second one's

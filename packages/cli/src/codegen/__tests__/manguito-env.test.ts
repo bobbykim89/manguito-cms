@@ -200,6 +200,17 @@ describe('generateManguitoEnv', () => {
     expect(result.diagnostics ?? []).toEqual([])
   })
 
+  it('escapes a lone surrogate so the file survives a UTF-8 round trip', () => {
+    // MUTATION: drop the surrogate range from literal()'s escapes. The raw
+    // surrogate is then written to disk as U+FFFD, the file read back never
+    // equals the output, and validate reports it stale forever.
+    const out = generateManguitoEnv(
+      registryOf(contentType('content--odd', [field('kind', 'enum', { values: ['a\ud800', 'b\udfff'] })]))
+    )
+    expect(lines(out)).toContain("        kind: 'a\\ud800' | 'b\\udfff'")
+    expect(Buffer.from(out, 'utf8').toString('utf8')).toBe(out)
+  })
+
   it('is byte-identical across runs and sorted', () => {
     const a = contentType('content--a', [field('zeta', 'text/plain'), field('alpha', 'integer')])
     const b = contentType('content--b', [field('title', 'text/plain')])

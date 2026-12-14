@@ -83,7 +83,7 @@ export async function runValidate(
         'Run `manguito types` to generate it, then commit it.'
       )
     }
-    warnIfTsconfigSkipsEnv(cwd)
+    await warnIfTsconfigSkipsEnv(cwd)
   }
 
   // 9. Success

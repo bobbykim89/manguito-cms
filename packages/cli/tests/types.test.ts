@@ -28,6 +28,8 @@ import { generateManguitoEnv, MANGUITO_ENV_PATH } from '../src/codegen/manguito-
 
 const title = { name: 'title', label: 'Title', type: 'text/plain', required: false }
 const NO_TSCONFIG_SRC = 'does not include src/manguito-env.d.ts'
+const HINT =
+  'Add "src" to the "include" array in tsconfig.json, and make sure "exclude" does not remove it.'
 
 beforeEach(() => {
   project = makeTempProject()
@@ -108,7 +110,7 @@ describe('manguito types', () => {
     const before = await run(() => runTypes({}, { cwd: project.root }))
     expect(before.exitCode).toBeNull()
     expect(before.stdout).toContain(NO_TSCONFIG_SRC)
-    expect(before.stdout).toContain('Add "src" to the "include" array in tsconfig.json.')
+    expect(before.stdout).toContain(HINT)
 
     writeTsconfig(JSON.stringify({ include: ['manguito.config.ts', 'src'] }))
     const after = await run(() => runTypes({}, { cwd: project.root }))
@@ -160,10 +162,45 @@ describe('manguito types', () => {
     }
   )
 
-  it('warns when "exclude" removes the file that "include" covers', async () => {
+  it('warns when "exclude" removes the file that "include" covers, and stops once "exclude" lets it through', async () => {
     // MUTATION: read "include" and ignore "exclude".
     writeTsconfig(JSON.stringify({ include: ['src'], exclude: ['src/*.d.ts'] }))
     const result = await run(() => runTypes({}, { cwd: project.root }))
+    expect(result.stdout).toContain(NO_TSCONFIG_SRC)
+    expect(result.stdout).toContain(HINT)
+
+    // The hint's second half: "src" is already included, so the fix is the exclude.
+    writeTsconfig(JSON.stringify({ include: ['src'], exclude: ['dist'] }))
+    const fixed = await run(() => runTypes({}, { cwd: project.root }))
+    expect(fixed.stdout).not.toContain(NO_TSCONFIG_SRC)
+  })
+
+  it('follows project references from a solution-style tsconfig', async () => {
+    // MUTATION: check only the root tsconfig's own files. A root with
+    // "files": [] then always warns, though the referenced project loads src.
+    writeTsconfig(JSON.stringify({ files: [], references: [{ path: './tsconfig.app.json' }] }))
+    const app = path.join(project.root, 'tsconfig.app.json')
+
+    fs.writeFileSync(app, JSON.stringify({ compilerOptions: { composite: true }, include: ['manguito.config.ts'] }))
+    const skipped = await run(() => runTypes({}, { cwd: project.root }))
+    expect(skipped.stdout).toContain(NO_TSCONFIG_SRC)
+
+    fs.writeFileSync(app, JSON.stringify({ compilerOptions: { composite: true }, include: ['src'] }))
+    const loaded = await run(() => runTypes({}, { cwd: project.root }))
+    expect(loaded.exitCode).toBeNull()
+    expect(loaded.stdout).not.toContain(NO_TSCONFIG_SRC)
+  })
+
+  it('stops on a cycle of project references', async () => {
+    // MUTATION: drop the seen set. Two configs that reference each other then
+    // recurse until the stack overflows.
+    writeTsconfig(JSON.stringify({ files: [], references: [{ path: './tsconfig.app.json' }] }))
+    fs.writeFileSync(
+      path.join(project.root, 'tsconfig.app.json'),
+      JSON.stringify({ files: [], references: [{ path: './tsconfig.json' }] })
+    )
+    const result = await run(() => runTypes({}, { cwd: project.root }))
+    expect(result.exitCode).toBeNull()
     expect(result.stdout).toContain(NO_TSCONFIG_SRC)
   })
 })
