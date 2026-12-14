@@ -95,6 +95,15 @@ describe('scaffold', () => {
     expect(pkg.devDependencies?.['@types/node']).toBeDefined()
   })
 
+  it('tsconfig includes src so resolvers are type-checked', async () => {
+    // MUTATION: leave the template's include at manguito.config.ts only.
+    await scaffold('src-test', { prompt: makePrompt('src-test'), targetDir: tempDir })
+    const tsconfig = JSON.parse(
+      readFileSync(join(tempDir, 'src-test', 'tsconfig.json'), 'utf8')
+    ) as { include: string[] }
+    expect(tsconfig.include).toContain('src')
+  })
+
   it('requires Node 24 or later, with matching Node types', async () => {
     // MUTATION: leave the template at Node 22. A scaffolded project then
     // installs on a Node line the packages no longer support.
