@@ -80,6 +80,10 @@ describe('graphqlTypeFromReturns', () => {
     expect(printAll(z.object({ k: z.enum(['a-b', 'c']) }))).toContain('k: String!')
   })
 
+  it.each(['true', 'false', 'null'])('falls back to String for an enum with the reserved value %s', (word) => {
+    expect(printAll(z.object({ k: z.enum([word, 'other']) }))).toContain('k: String!')
+  })
+
   it('carries .describe() text as descriptions', () => {
     const sdl = printAll(z.object({ id: z.string().describe('The id') }).describe('A post'))
     expect(sdl).toContain('A post')

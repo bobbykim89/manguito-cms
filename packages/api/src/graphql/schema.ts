@@ -75,6 +75,29 @@ const MEDIA = new GraphQLObjectType({
   },
 })
 
+// Names the builder always defines itself, plus GraphQL's own scalars. A
+// programmatic type may not take one.
+const BUILT_IN = '(built-in)'
+const BUILT_IN_NAMES = new Set([
+  'Query',
+  'PageMeta',
+  'Media',
+  'DateTime',
+  'JSON',
+  'SortOrder',
+  'StringFilter',
+  'BooleanFilter',
+  'DateTimeFilter',
+  'IDFilter',
+  'IntFilter',
+  'FloatFilter',
+  'String',
+  'Int',
+  'Float',
+  'Boolean',
+  'ID',
+])
+
 export function buildGraphQLSchema(
   registry: SchemaRegistry,
   fieldKeyMaps: Record<string, FieldKeyMap> = {},
@@ -89,6 +112,57 @@ export function buildGraphQLSchema(
 ): GraphQLSchema {
   const objectTypes = new Map<string, GraphQLObjectType>() // machineName → type
   const enumTypes = new Map<string, GraphQLEnumType>() // enum machineName → type (only when valid)
+
+  // GraphQL type name → owner, so two sources that produce the same name fail
+  // loud here instead of surfacing as a cryptic GraphQLSchema build error. An
+  // owner is a machine name (a schema, its derived types, a registry enum) or
+  // `<machine name>::<field>` (a programmatic field's generated types).
+  // e.g. content--author / taxonomy--author both → "Author".
+  const typeNameOwners = new Map<string, string>()
+  function collision(gqlName: string, owner: string, claimant: string): Error {
+    const programmatic = claimant.includes('::') || owner.includes('::')
+    const first = owner === BUILT_IN ? `the built-in type '${gqlName}'` : `'${owner}'`
+    const produced =
+      owner === claimant ? `is produced twice by '${claimant}'` : `is produced by both ${first} and '${claimant}'`
+    const fix =
+      owner === claimant
+        ? 'Rename a key in its returns so the generated GraphQL type names differ.'
+        : programmatic
+          ? 'Rename the programmatic field, or the key in its returns, so the generated GraphQL type names differ.'
+          : "Rename one schema's machine name segment so their GraphQL type names differ."
+    return new Error(`GraphQL type name collision: '${gqlName}' ${produced}. ${fix}`)
+  }
+  // A schema and its derived types may claim a name again under the same owner.
+  function registerOwnedName(gqlName: string, machineName: string): void {
+    const owner = typeNameOwners.get(gqlName)
+    if (owner !== undefined && owner !== machineName) throw collision(gqlName, owner, machineName)
+    typeNameOwners.set(gqlName, machineName)
+  }
+  // A programmatic type's name must be new: it may not match a built-in type,
+  // any other type, or another name generated from the same returns.
+  function registerProgrammaticName(gqlName: string, key: string): void {
+    if (BUILT_IN_NAMES.has(gqlName)) throw collision(gqlName, BUILT_IN, key)
+    const owner = typeNameOwners.get(gqlName)
+    if (owner !== undefined) throw collision(gqlName, owner, key)
+    typeNameOwners.set(gqlName, key)
+  }
+  function registerTypeName(machineName: string): void {
+    registerOwnedName(graphqlTypeName(machineName), machineName)
+  }
+
+  // Every name derived from a schema, claimed before any type is built so a
+  // programmatic type cannot take one, whichever is built first.
+  for (const [name, ct] of Object.entries(registry.content_types) as [string, ParsedContentType][]) {
+    registerTypeName(name)
+    if (ct.only_one) continue
+    const base = graphqlTypeName(name)
+    for (const suffix of ['List', 'Filter', 'SortField']) registerOwnedName(base + suffix, name)
+  }
+  for (const name of Object.keys(registry.taxonomy_types)) {
+    registerTypeName(name)
+    registerOwnedName(`${graphqlTypeName(name)}List`, name)
+  }
+  for (const name of Object.keys(registry.paragraph_types)) registerTypeName(name)
 
   // Enum types (only when every value is a valid GraphQL identifier).
   for (const [name, enumType] of Object.entries(registry.enum_types) as [string, ParsedEnumType][]) {
@@ -124,6 +198,8 @@ export function buildGraphQLSchema(
     if (field.field_type === 'enum') {
       const ref = field.ui_component.component === 'select' ? field.ui_component.enum_ref : undefined
       const et = ref ? enumTypes.get(ref) : undefined
+      // Claimed only once referenced: an unused enum never enters the schema.
+      if (et && ref) registerOwnedName(et.name, ref)
       const t = et ?? GraphQLString
       return required ? new GraphQLNonNull(t) : t
     }
@@ -174,7 +250,7 @@ export function buildGraphQLSchema(
       returns,
       graphqlTypeName(machineName) + toPascalCase(field.name),
       key,
-      (name) => registerOwnedName(name, key)
+      (name) => registerProgrammaticName(name, key)
     )
     returnsTypes.set(key, built)
     return built
@@ -274,34 +350,13 @@ export function buildGraphQLSchema(
   }
 
   // Pass 1: create every object type (empty-safe thunks resolve later).
-  // Track GraphQL type name → machine name so two schemas that collapse to the
-  // same GraphQL type name (e.g. content--author / taxonomy--author both → "Author")
-  // fail loud here instead of surfacing as a cryptic GraphQLSchema build error.
-  const typeNameOwners = new Map<string, string>() // graphqlTypeName → machineName
-  function registerTypeName(machineName: string): void {
-    registerOwnedName(graphqlTypeName(machineName), machineName)
-  }
-  function registerOwnedName(gqlName: string, machineName: string): void {
-    const owner = typeNameOwners.get(gqlName)
-    if (owner !== undefined && owner !== machineName) {
-      throw new Error(
-        `GraphQL type name collision: '${gqlName}' is produced by both '${owner}' and '${machineName}'. ` +
-          `Rename one schema's machine name segment so their GraphQL type names differ.`
-      )
-    }
-    typeNameOwners.set(gqlName, machineName)
-  }
-
   for (const [name, ct] of Object.entries(registry.content_types)) {
-    registerTypeName(name)
     objectTypes.set(name, buildObjectType(name, ct))
   }
   for (const [name, tt] of Object.entries(registry.taxonomy_types)) {
-    registerTypeName(name)
     objectTypes.set(name, buildObjectType(name, tt))
   }
   for (const [name, pt] of Object.entries(registry.paragraph_types)) {
-    registerTypeName(name)
     objectTypes.set(name, buildObjectType(name, pt))
   }
 

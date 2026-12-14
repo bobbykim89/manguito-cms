@@ -114,6 +114,22 @@ describe('buildGraphQLSchema', () => {
     expect(() => buildGraphQLSchema(collidingRegistry)).toThrow(/taxonomy--author/)
   })
 
+  it('throws a clear error when a taxonomy and a paragraph type produce the same GraphQL type name', () => {
+    const colliding = {
+      content_types: {},
+      taxonomy_types: {
+        'taxonomy--tag': { schema_type: 'taxonomy-type', name: 'taxonomy--tag', label: 'Tag', fields: [], system_fields: [] },
+      },
+      paragraph_types: {
+        'paragraph--tag': { schema_type: 'paragraph-type', name: 'paragraph--tag', label: 'Tag', fields: [], system_fields: [] },
+      },
+      enum_types: {},
+    } as unknown as SchemaRegistry
+    expect(() => buildGraphQLSchema(colliding)).toThrow(
+      /GraphQL type name collision: 'Tag' is produced by both 'taxonomy--tag' and 'paragraph--tag'/
+    )
+  })
+
   it('resolves a list query mapping snake_case rows to camelCase fields', async () => {
     const schema = buildGraphQLSchema(registry)
     const rows = [{ id: '1', slug: 'hi', published: true, blog_title: 'Hello', created_at: new Date('2026-07-19T00:00:00Z') }]
@@ -190,5 +206,88 @@ describe('buildGraphQLSchema — programmatic returns', () => {
     expect(() =>
       buildGraphQLSchema(colliding, {}, undefined, {}, () => ({ returns: z.object({ a: z.string() }) }))
     ).toThrow(/GraphQL type name collision: 'BlogPostExternalPost'/)
+  })
+
+  // A registry with one content type and one programmatic field on it.
+  function withField(type: string, field: string, extra: Record<string, unknown> = {}): SchemaRegistry {
+    return {
+      ...registry,
+      content_types: {
+        [`content--${type}`]: {
+          schema_type: 'content-type',
+          name: `content--${type}`,
+          label: type,
+          only_one: false,
+          fields: [
+            {
+              name: field,
+              label: field,
+              field_type: 'programmatic',
+              required: false,
+              db_column: null,
+              ui_component: { component: 'none' },
+            },
+          ],
+          system_fields: [],
+          ...extra,
+        },
+      },
+    } as unknown as SchemaRegistry
+  }
+  const typed = () => ({ returns: z.object({ a: z.string() }) })
+
+  it('throws a collision when a generated name matches a built-in type, and renaming the field clears it', () => {
+    expect(() => buildGraphQLSchema(withField('page', 'meta'), {}, undefined, {}, typed)).toThrow(
+      /GraphQL type name collision: 'PageMeta'[\s\S]*content--page::meta[\s\S]*Rename the programmatic field/
+    )
+    expect(() => buildGraphQLSchema(withField('page', 'seo'), {}, undefined, {}, typed)).not.toThrow()
+  })
+
+  it.each([
+    ['page', 'list', 'PageList'],
+    ['page', 'filter', 'PageFilter'],
+    ['page', 'sort_field', 'PageSortField'],
+    ['date', 'time', 'DateTime'],
+    ['date', 'time_filter', 'DateTimeFilter'],
+    ['sort', 'order', 'SortOrder'],
+  ])('throws a collision for content--%s field %s, which generates %s', (type, field, name) => {
+    expect(() => buildGraphQLSchema(withField(type, field), {}, undefined, {}, typed)).toThrow(
+      `GraphQL type name collision: '${name}'`
+    )
+  })
+
+  it('throws a collision with a registry enum a field references, and renaming the field clears it', () => {
+    const withEnum = (field: string): SchemaRegistry => {
+      const base = withField('page', field) as unknown as {
+        content_types: Record<string, { fields: unknown[] }>
+      }
+      base.content_types['content--page']!.fields.push({
+        name: 'state',
+        label: 'State',
+        field_type: 'enum',
+        required: false,
+        db_column: { column_name: 'state', column_type: 'varchar', nullable: true },
+        ui_component: { component: 'select', enum_ref: 'page_status' },
+      })
+      return { ...base, enum_types: { page_status: { name: 'page_status', values: ['draft', 'live'] } } } as unknown as SchemaRegistry
+    }
+    expect(() => buildGraphQLSchema(withEnum('status'), {}, undefined, {}, typed)).toThrow(
+      /GraphQL type name collision: 'PageStatus'/
+    )
+    expect(() => buildGraphQLSchema(withEnum('stage'), {}, undefined, {}, typed)).not.toThrow()
+  })
+
+  it('throws a collision when two generated names from one returns match, and renaming a key clears it', () => {
+    const returns = (first: string) =>
+      z.object({
+        [first]: z.object({ x: z.string() }),
+        author: z.object({ name: z.object({ y: z.string() }) }),
+      })
+    expect(() =>
+      buildGraphQLSchema(programmaticRegistry, {}, undefined, {}, () => ({ returns: returns('authorName') }))
+    ).toThrow(/GraphQL type name collision: 'BlogPostExternalPostAuthorName'[\s\S]*Rename a key in its returns/)
+    expect(() =>
+      buildGraphQLSchema(programmaticRegistry, {}, undefined, {}, () => ({ returns: returns('writerName') }))
+    ).not.toThrow()
   })
 })

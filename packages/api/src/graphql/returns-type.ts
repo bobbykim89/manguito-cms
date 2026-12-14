@@ -23,6 +23,7 @@ function defOf(schema: z.ZodType): ZodDef {
 type NullableOutput = Exclude<GraphQLOutputType, GraphQLNonNull<never>>
 
 const WRAPPERS = new Set(['optional', 'nullable', 'default'])
+const RESERVED_ENUM_VALUES = new Set(['true', 'false', 'null'])
 
 // The first `.describe()` text found walking from the outermost wrapper in.
 function descriptionOf(schema: z.ZodType): string | undefined {
@@ -69,7 +70,10 @@ export function graphqlTypeFromReturns(
         return { type: GraphQLBoolean, nullable: false }
       case 'enum': {
         const values = Object.values(def.entries ?? {}).map(String)
-        if (!values.every(isValidGraphQLName)) return { type: GraphQLString, nullable: false }
+        // GraphQL forbids true, false and null as enum values, like non-identifiers.
+        if (!values.every((v) => isValidGraphQLName(v) && !RESERVED_ENUM_VALUES.has(v))) {
+          return { type: GraphQLString, nullable: false }
+        }
         registerName(name)
         const description = descriptionOf(schema)
         return {

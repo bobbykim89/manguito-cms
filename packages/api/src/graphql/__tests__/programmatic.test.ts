@@ -350,3 +350,71 @@ describe('GraphQL programmatic fields — on_list', () => {
     expect(body.extensions?.warnings).toBeUndefined()
   })
 })
+
+describe('GraphQL programmatic fields — other single-item roots', () => {
+  const TAG_ID = '0b6e7c1e-6f1a-4c55-9d2b-3a7c3c1a2b10'
+
+  // An only_one content type (singleton query) or a taxonomy type (read by
+  // id), each with one programmatic field `reading_time` without on_list.
+  function buildSingleApp(kind: 'singleton' | 'taxonomy', counter: { n: number }): Hono {
+    const schema = kind === 'singleton' ? 'content--home' : 'taxonomy--tag'
+    const def = programmaticField({ schema, field: 'reading_time' }, () => {
+      counter.n++
+      return 5
+    })
+    const fields = [programmaticSchemaField('reading_time', 1)]
+    const row = { id: TAG_ID, slug: 'home', published: true, created_at: new Date(), updated_at: new Date() }
+    const type =
+      kind === 'singleton'
+        ? { schema_type: 'content-type', name: schema, label: 'Home', only_one: true, fields, system_fields: [] }
+        : { schema_type: 'taxonomy-type', name: schema, label: 'Tag', fields, system_fields: [] }
+    const registry = {
+      content_types: kind === 'singleton' ? { [schema]: type } : {},
+      taxonomy_types: kind === 'taxonomy' ? { [schema]: type } : {},
+      paragraph_types: {},
+      enum_types: {},
+    } as unknown as SchemaRegistry
+    const repo = {
+      findMany: async () => ({
+        ok: true,
+        data: [{ ...row }],
+        meta: { total: 1, page: 1, per_page: 1, total_pages: 1, has_next: false, has_prev: false },
+      }),
+      findOne: async (id: string) => (id === TAG_ID ? { ...row } : null),
+    } as unknown as ContentRepository<unknown>
+    const resolver = createProgrammaticResolver(new Map([[resolverKey(schema, 'reading_time'), def]]), {
+      onError: () => {},
+    })
+    const handler = createGraphQLHandler(
+      registry,
+      { [schema]: repo },
+      { [schema]: createFieldKeyMap(fields) },
+      resolver,
+      {} as unknown as DrizzlePostgresInstance,
+      options
+    )
+    const app = new Hono()
+    app.all('/graphql', handler)
+    return app
+  }
+
+  it('resolves a field without on_list on an only_one singleton query', async () => {
+    const counter = { n: 0 }
+    const body = await post(buildSingleApp('singleton', counter), '{ home { readingTime } }')
+
+    expect(body.errors).toBeUndefined()
+    expect(body.data.home.readingTime).toBe(5)
+    expect(body.extensions?.warnings).toBeUndefined()
+    expect(counter.n).toBe(1)
+  })
+
+  it('resolves a field without on_list on a taxonomy read by id', async () => {
+    const counter = { n: 0 }
+    const body = await post(buildSingleApp('taxonomy', counter), `{ tag(id: "${TAG_ID}") { readingTime } }`)
+
+    expect(body.errors).toBeUndefined()
+    expect(body.data.tag.readingTime).toBe(5)
+    expect(body.extensions?.warnings).toBeUndefined()
+    expect(counter.n).toBe(1)
+  })
+})
