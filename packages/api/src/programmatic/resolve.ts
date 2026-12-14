@@ -150,10 +150,10 @@ function buildContext(row: Record<string, unknown>): ResolverContext {
   }
 }
 
-async function withTimeout<T>(p: Promise<T>, ms: number): Promise<T> {
+async function withTimeout<T>(p: Promise<T>, ms: number, message = 'resolver timeout'): Promise<T> {
   let timer: ReturnType<typeof setTimeout>
   const timeout = new Promise<never>((_, reject) => {
-    timer = setTimeout(() => reject(new Error('resolver timeout')), ms)
+    timer = setTimeout(() => reject(new Error(message)), ms)
   })
   try {
     return await Promise.race([p, timeout])
@@ -243,7 +243,8 @@ export function createProgrammaticResolver(
 
   // Applies `returns` to a successfully resolved value; failure → fallback.
   // A null value is served as-is: null is always allowed and never validated.
-  // Never throws: a refine that throws counts as a failed parse.
+  // Never throws: a refine that throws counts as a failed parse. Bounded by the
+  // field's timeout, so a hung async refine cannot hold the response.
   async function validate(
     def: ProgrammaticFieldDefinition,
     value: unknown,
@@ -251,7 +252,11 @@ export function createProgrammaticResolver(
     if (!def.returns || value === null) return { value, failed: false }
     let reason: string
     try {
-      const parsed = await def.returns.safeParseAsync(value)
+      const parsed = await withTimeout(
+        def.returns.safeParseAsync(value),
+        def.timeout ?? DEFAULT_TIMEOUT_MS,
+        'timed out',
+      )
       if (parsed.success) return { value: parsed.data, failed: false }
       const issue = parsed.error.issues[0]
       const at = issue && issue.path.length > 0 ? ` at ${issue.path.map(String).join('.')}` : ''

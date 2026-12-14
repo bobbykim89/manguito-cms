@@ -294,6 +294,33 @@ describe('resolveField — review fixes', () => {
     expect(onError).not.toHaveBeenCalled()
   })
 
+  it('gives fallback for a value an async refine rejects, and keeps the accepted one', async () => {
+    const returns = z.object({ a: z.string() }).refine(async (v) => v.a !== 'bad')
+    const def = programmaticField(
+      { schema: SCHEMA, field: 'x', on_list: true, returns, fallback: { a: 'FB' } },
+      (ctx) => ({ a: String(ctx.get('id')) }),
+    )
+    const onError = vi.fn()
+    const { resolveList } = createProgrammaticResolver(mapOf(def), { onError })
+    const out = await resolveList(SCHEMA, [{ id: 'ok' }, { id: 'bad' }])
+    expect(out).toEqual([{ id: 'ok', x: { a: 'ok' } }, { id: 'bad', x: { a: 'FB' } }])
+    expect(onError).toHaveBeenCalledTimes(1)
+  })
+
+  it('bounds async returns validation by timeout: a hung refine gives fallback, not a hung response', async () => {
+    const returns = z.string().refine((v) => (v === 'hang' ? new Promise<boolean>(() => {}) : Promise.resolve(true)))
+    const def = programmaticField(
+      { schema: SCHEMA, field: 'x', on_list: true, timeout: 20, returns, fallback: 'FB' },
+      (ctx) => String(ctx.get('id')),
+    )
+    const onError = vi.fn()
+    const { resolveList } = createProgrammaticResolver(mapOf(def), { onError })
+    const out = await resolveList(SCHEMA, [{ id: 'hang' }, { id: 'fine' }])
+    expect(out).toEqual([{ id: 'hang', x: 'FB' }, { id: 'fine', x: 'fine' }])
+    expect(onError).toHaveBeenCalledTimes(1)
+    expect(onError.mock.calls[0]![0]).toContain('timed out')
+  }, 2000)
+
   it('bounds batch.map by timeout: a hung map gives fallback, other records are kept', async () => {
     const def = programmaticField({
       schema: SCHEMA,
