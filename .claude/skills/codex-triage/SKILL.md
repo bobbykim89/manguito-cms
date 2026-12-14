@@ -61,10 +61,10 @@ Read `has_any_findings` and `has_unresolved_findings` from step 1's JSON line. I
 Read the cited file at the PR's head, not just the diff hunk. Then give each finding exactly one verdict:
 
 - **real**: you can state the concrete failure (input, then wrong result), or the diff breaks a rule in AGENTS.md. Check the claim against the code yourself; Codex quoting a rule is not enough.
-- **noise**: the claim is false against the code, speculative with no failure you can state, a style matter the linter owns, or a choice recorded in an ADR that the diff doesn't contradict.
+- **noise**: the claim is false against the code, speculative with no failure you can state, a style matter the linter owns, or a design choice recorded in an ADR or in the design spec the PR description links, as AGENTS.md's "Don't flag" list allows, that the diff doesn't contradict.
 - **pre-existing**: real, but this PR didn't introduce it or make it worse (`gh pr diff $PR`). It becomes a follow-up issue, not a fix here.
 
-Every verdict carries a one-line reason citing a file and line, an AGENTS.md rule or an ADR. "Codex is right" or "looks fine" is not a reason. If you can't decide without guessing, say so in the table and mark the finding **real** with the action "investigate". Never dismiss a finding because you're unsure.
+Every verdict carries a one-line reason citing a file and line, an AGENTS.md rule, an ADR, or the PR's linked design spec. "Codex is right" or "looks fine" is not a reason. If you can't decide without guessing, say so in the table and mark the finding **real** with the action "investigate". Never dismiss a finding because you're unsure.
 
 ## 4. Ask once
 
