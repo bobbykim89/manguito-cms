@@ -28,6 +28,7 @@ import { generateSchemaRegistry } from '../codegen/registry.js'
 import { generateForms } from '../codegen/forms.js'
 import { generateNav } from '../codegen/nav.js'
 import { reduceVersionModel } from '../codegen/version-model.js'
+import { writeManguitoEnv } from '../utils/manguito-env-file.js'
 import { loadEnvFile } from '../utils/env.js'
 import { loadProjectVersionModel } from '../utils/project-version-model.js'
 import { shouldBridgeToHono } from './dev-routing.js'
@@ -39,6 +40,7 @@ import { connectDb } from '../utils/db.js'
 import { printGuidedError, printSuccess, printValidationErrors, printSchemaDeprecations } from '../utils/error.js'
 import { createPromptAdapter } from '../utils/prompt.js'
 import { loadProgrammaticResolvers } from '../utils/programmatic-loader.js'
+import { isResolverFile } from '../utils/resolver-files.js'
 import { createReloadQueue } from '../utils/reload-queue.js'
 import { promptNewAdminEmail } from '../utils/admin-email.js'
 
@@ -163,6 +165,7 @@ export async function runDev(
   await generateSchemaRegistry(registry, manguitoDir)
   await generateForms(registry, join(manguitoDir, 'forms'))
   await generateNav(registry, manguitoDir)
+  if (await writeManguitoEnv(cwd, registry)) printSuccess('Updated src/manguito-env.d.ts')
 
   // 8. Create Hono app via createCmsApp
   const resolverMap = await loadProgrammaticResolvers(cwd, config.programmatic.dir)
@@ -302,7 +305,7 @@ export async function runDev(
     const progWatcher = watch(programmaticDir, { recursive: true })
     void (async () => {
       for await (const event of progWatcher) {
-        if (event.filename && /\.(ts|mjs|js)$/.test(event.filename)) void reload()
+        if (event.filename && isResolverFile(event.filename)) void reload()
       }
     })()
   }
@@ -354,6 +357,7 @@ async function onSchemaFileChange(args: OnSchemaFileChangeArgs): Promise<void> {
   await generateSchemaRegistry(registry, manguitoDir)
   await generateForms(registry, join(manguitoDir, 'forms'))
   await generateNav(registry, manguitoDir)
+  if (await writeManguitoEnv(cwd, registry)) printSuccess('Updated src/manguito-env.d.ts')
 
   // Push schema changes to DB. This comes after the regeneration because the
   // push reads the new schema.ts, so a failed push leaves the artifacts ahead

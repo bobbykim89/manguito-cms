@@ -116,6 +116,7 @@ export { hashPassword, verifyPassword, normalizeEmail, isValidEmail } from './au
 
 export { z } from 'zod'
 export { programmaticField } from './programmatic/defineProgrammaticField.js'
+export { matchableFieldNames } from './programmatic/matchable.js'
 
 export type {
   JsonValue,
@@ -125,6 +126,8 @@ export type {
   ProgrammaticFieldDefinition,
   BatchOptions,
   BatchRecord,
+  ManguitoSchemas,
+  MediaValue,
 } from './programmatic/defineProgrammaticField.js'
 
 export type {

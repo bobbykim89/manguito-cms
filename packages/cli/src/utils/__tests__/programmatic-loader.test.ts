@@ -35,6 +35,18 @@ describe('loadProgrammaticResolvers', () => {
     expect(map.has('content--x::b')).toBe(true)
   })
 
+  it('skips a .d.ts declaration file beside a resolver', async () => {
+    // MUTATION: drop the .d.ts skip. With programmatic.dir at ./src, the
+    // generated src/manguito-env.d.ts is then imported as a resolver and the
+    // load throws "does not default-export a programmaticField()".
+    const dir = join(cwd, 'src')
+    await mkdir(dir, { recursive: true })
+    await writeFile(join(dir, 'a.mjs'), resolverModule('content--x', 'a'))
+    await writeFile(join(dir, 'manguito-env.d.ts'), "declare module 'x' {}\n")
+    const map = await loadProgrammaticResolvers(cwd, './src')
+    expect([...map.keys()]).toEqual(['content--x::a'])
+  })
+
   it('loads a batch-only resolver (no resolve function)', async () => {
     const dir = join(cwd, 'src', 'programmatic')
     await mkdir(dir, { recursive: true })

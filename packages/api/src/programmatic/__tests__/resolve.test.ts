@@ -405,6 +405,7 @@ describe('validateResolverBindings', () => {
   const registry = {
     content_types: {
       'content--blog_post': {
+        schema_type: 'content-type',
         name: 'content--blog_post',
         fields: [
           { name: 'title', field_type: 'text/plain' },
@@ -419,6 +420,7 @@ describe('validateResolverBindings', () => {
     },
     taxonomy_types: {
       'taxonomy--tag': {
+        schema_type: 'taxonomy-type',
         name: 'taxonomy--tag',
         fields: [{ name: 'label', field_type: 'programmatic' }],
       },

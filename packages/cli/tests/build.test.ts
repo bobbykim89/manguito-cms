@@ -1,4 +1,7 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
+import { mkdtemp, mkdir, writeFile, readFile, rm } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 
 vi.mock('../src/utils/env.js', () => ({ loadEnvFile: vi.fn() }))
 vi.mock('../src/utils/config.js', () => ({
@@ -58,6 +61,7 @@ import {
 import { generateSchemaRegistry } from '../src/codegen/registry.js'
 import { generateForms } from '../src/codegen/forms.js'
 import { generateVersionModel } from '../src/codegen/version-model.js'
+import { generateProgrammaticRegistry } from '../src/codegen/programmatic-registry.js'
 import { build as viteBuild } from 'vite'
 import { build as tsupBuild } from 'tsup'
 import { resolveConfig } from '../src/utils/config.js'
@@ -195,6 +199,46 @@ describe('runBuild', () => {
     expect(process.stdout.write).toHaveBeenCalledWith(
       expect.stringContaining('Schemas parsed (1 content types, 0 paragraph types, 0 taxonomy types, 1 enum types)')
     )
+  })
+
+  it('leaves declaration files out of the generated resolver registry', async () => {
+    // MUTATION: drop the .d.ts skip from build's resolver filter. With
+    // programmatic.dir at ./src, the generated registry then imports
+    // src/manguito-env.d.ts as a resolver.
+    const project = await mkdtemp(join(tmpdir(), 'build-prog-'))
+    const out = join(project, 'generated')
+    // The real generator, writing to a folder of the test's own: build's
+    // mkdirSync is mocked, so its own generated dir never exists here.
+    const actual = await vi.importActual<typeof import('../src/codegen/programmatic-registry.js')>(
+      '../src/codegen/programmatic-registry.js'
+    )
+    vi.mocked(generateProgrammaticRegistry).mockImplementationOnce((files) =>
+      actual.generateProgrammaticRegistry(files, out)
+    )
+    try {
+      await mkdir(out, { recursive: true })
+      await mkdir(join(project, 'src'), { recursive: true })
+      await writeFile(join(project, 'src', 'reading-time.ts'), 'export default {}\n')
+      await writeFile(join(project, 'src', 'manguito-env.d.ts'), 'export {}\n')
+      vi.mocked(resolveConfig).mockResolvedValue({
+        schema: { base_path: 'schemas', dir: '/fake/schemas' },
+        db: {},
+        storage: {},
+        server: {},
+        api: { prefix: '/api', media: undefined },
+        admin: { prefix: '/admin' },
+        programmatic: { dir: './src' },
+      } as never)
+
+      await runBuild({}, { cwd: project })
+
+      const registry = await readFile(join(out, 'programmatic-registry.ts'), 'utf8')
+      expect(registry).toMatch(/import def0 from '[^']*src\/reading-time\.js'/)
+      expect(registry).not.toContain('manguito-env')
+      expect(registry.match(/^import def/gm)).toHaveLength(1)
+    } finally {
+      await rm(project, { recursive: true, force: true })
+    }
   })
 
   it('calls process.exit(1) with error message when roles.json fails to parse', async () => {

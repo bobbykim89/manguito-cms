@@ -6,6 +6,10 @@ import { makeTempProject, run, snapshot, type TempProject } from './support/temp
 let project: TempProject
 
 vi.mock('../src/utils/env.js', () => ({ loadEnvFile: vi.fn() }))
+vi.mock('../src/utils/manguito-env-file.js', () => ({
+  checkManguitoEnv: vi.fn(() => 'current'),
+  tsconfigLoadsManguitoEnv: vi.fn(() => null),
+}))
 vi.mock('../src/utils/config.js', () => ({
   // Read lazily: `project` is assigned in beforeEach, after this factory runs.
   resolveConfig: vi.fn(async () => ({

@@ -1,5 +1,5 @@
 // core's z, the instance resolver files build `returns` with.
-import { z } from '@bobbykim/manguito-cms-core'
+import { z, matchableFieldNames } from '@bobbykim/manguito-cms-core'
 import type {
   ProgrammaticFieldDefinition,
   ResolverContext,
@@ -12,9 +12,6 @@ export type ResolverMap = Map<string, ProgrammaticFieldDefinition>
 
 const DEFAULT_TIMEOUT_MS = 5000
 const LIST_CONCURRENCY = 10
-// Not float: a decimal column reads back as Postgres prints it ("4.5000"), so
-// it would never equal the upstream key's "4.5".
-const MATCHABLE_FIELD_TYPES = new Set(['text/plain', 'integer', 'enum'])
 
 export function resolverKey(schema: string, field: string): string {
   return `${schema}::${field}`
@@ -35,7 +32,6 @@ export function validateResolverBindings(
     ...contentTypes,
     ...(Object.values(registry.taxonomy_types) as ParsedTaxonomyType[]),
   ]
-  const contentNames = new Set(contentTypes.map((c) => c.name))
   const schemaByName = new Map(schemas.map((s) => [s.name, s]))
   for (const schema of schemas) {
     for (const field of schema.fields) {
@@ -68,15 +64,7 @@ export function validateResolverBindings(
       } else {
         const schema = schemaByName.get(def.schema)
         if (schema) {
-          const allowed =
-            match.field === 'id' ||
-            (match.field === 'slug' && contentNames.has(schema.name)) ||
-            schema.fields.some(
-              (f) =>
-                f.name === match.field &&
-                f.removed !== true &&
-                MATCHABLE_FIELD_TYPES.has(f.field_type),
-            )
+          const allowed = matchableFieldNames(schema).includes(match.field)
           if (!allowed) badMatch.push(`${key}  (match.field "${match.field}")`)
         }
       }

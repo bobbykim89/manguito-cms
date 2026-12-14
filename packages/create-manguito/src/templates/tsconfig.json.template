@@ -11,5 +11,5 @@
     "esModuleInterop": true,
     "types": ["node"]
   },
-  "include": ["manguito.config.ts"]
+  "include": ["manguito.config.ts", "src"]
 }

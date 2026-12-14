@@ -17,6 +17,7 @@ import { resolveSchemaConfig } from '../utils/schema-config.js'
 import { checkRegistry } from '../utils/schema-checks.js'
 import { parseProjectSchemas } from '../utils/registry.js'
 import { loadEnvFile } from '../utils/env.js'
+import { isResolverFile } from '../utils/resolver-files.js'
 import { loadProjectVersionModel } from '../utils/project-version-model.js'
 import { printGuidedError, printSuccess, printValidationErrors, printSchemaDeprecations } from '../utils/error.js'
 
@@ -95,7 +96,7 @@ export async function runBuild(
 
   const programmaticDir = resolve(cwd, config.programmatic.dir)
   const resolverFiles = existsSync(programmaticDir)
-    ? walkFiles(programmaticDir).filter((f) => /\.(ts|mjs|js)$/.test(f))
+    ? walkFiles(programmaticDir).filter(isResolverFile)
     : []
   await generateProgrammaticRegistry(resolverFiles, generatedDir)
 

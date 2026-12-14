@@ -44,6 +44,7 @@ vi.mock('../src/codegen/drizzle-config.js', () => ({ generateDrizzleConfig: vi.f
 vi.mock('../src/codegen/registry.js', () => ({ generateSchemaRegistry: vi.fn().mockResolvedValue(undefined) }))
 vi.mock('../src/codegen/forms.js', () => ({ generateForms: vi.fn().mockResolvedValue(undefined) }))
 vi.mock('../src/codegen/nav.js', () => ({ generateNav: vi.fn().mockResolvedValue(undefined) }))
+vi.mock('../src/utils/manguito-env-file.js', () => ({ writeManguitoEnv: vi.fn().mockResolvedValue(false) }))
 vi.mock('../src/codegen/version-model.js', () => ({
   reduceVersionModel: vi.fn((model: { current: string; live: string[]; projections: unknown }) => ({
     current: model.current,
@@ -106,6 +107,7 @@ import { generateDrizzleConfig } from '../src/codegen/drizzle-config.js'
 import { generateSchemaRegistry } from '../src/codegen/registry.js'
 import { generateForms } from '../src/codegen/forms.js'
 import { generateNav } from '../src/codegen/nav.js'
+import { writeManguitoEnv } from '../src/utils/manguito-env-file.js'
 import { reduceVersionModel } from '../src/codegen/version-model.js'
 import { resolveSchemaConfig } from '../src/utils/schema-config.js'
 import { watch as fsWatch, writeFile } from 'node:fs/promises'
@@ -203,6 +205,7 @@ describe('runDev', () => {
     vi.mocked(generateSchemaRegistry).mockResolvedValue(undefined)
     vi.mocked(generateForms).mockResolvedValue(undefined)
     vi.mocked(generateNav).mockResolvedValue(undefined)
+    vi.mocked(writeManguitoEnv).mockResolvedValue(false)
     vi.mocked(loadProgrammaticResolvers).mockResolvedValue(new Map())
     vi.mocked(createCmsApp).mockReturnValue({ app: { fetch: vi.fn() } } as never)
     vi.mocked(createViteServer).mockResolvedValue({ middlewares: vi.fn() } as never)
@@ -468,6 +471,59 @@ describe('runDev', () => {
     expect(generateSchemaRegistry).toHaveBeenCalledTimes(1) // startup only
   })
 
+  it('writes manguito-env.d.ts at startup', async () => {
+    // MUTATION: drop the writeManguitoEnv call from runDev's startup codegen.
+    // A fresh `manguito dev` then leaves ctx untyped until the first schema edit.
+    vi.mocked(connectDb).mockResolvedValue(makeDb([{ rows: [{ count: 1 }] }]) as never)
+
+    await runDev({}, { cwd: FAKE_CWD })
+
+    expect(writeManguitoEnv).toHaveBeenCalledTimes(1)
+    expect(writeManguitoEnv).toHaveBeenCalledWith(
+      FAKE_CWD,
+      { content_types: {}, paragraph_types: {}, taxonomy_types: {} },
+    )
+  })
+
+  it('rewrites manguito-env.d.ts from the reloaded schemas on a good schema reload', async () => {
+    // MUTATION: call writeManguitoEnv only at startup, or hand the reload's
+    // write the startup registry. A field added while dev runs then leaves the
+    // typed ctx stale until dev restarts. The writer's file output is tested
+    // against real files in types.test.ts.
+    vi.mocked(connectDb).mockResolvedValue(makeDb([{ rows: [{ count: 1 }] }]) as never)
+    watchOneSchemaEdit()
+    const startup = { content_types: {}, paragraph_types: {}, taxonomy_types: {} }
+    const reloaded = { content_types: { 'content--added': {} }, paragraph_types: {}, taxonomy_types: {} }
+    vi.mocked(buildSchemaRegistry)
+      .mockReturnValueOnce(startup as never)
+      .mockReturnValue(reloaded as never)
+    vi.mocked(writeManguitoEnv).mockResolvedValueOnce(false).mockResolvedValueOnce(true)
+
+    await runDev({}, { cwd: FAKE_CWD })
+    await vi.waitFor(() => expect(writeManguitoEnv).toHaveBeenCalledTimes(2))
+
+    expect(vi.mocked(writeManguitoEnv).mock.calls[0]).toEqual([FAKE_CWD, startup])
+    expect(vi.mocked(writeManguitoEnv).mock.calls[1]).toEqual([FAKE_CWD, reloaded])
+    await vi.waitFor(() =>
+      expect(process.stdout.write).toHaveBeenCalledWith(expect.stringContaining('Updated src/manguito-env.d.ts'))
+    )
+  })
+
+  it('keeps manguito-env.d.ts when a reload fails its checks', async () => {
+    // MUTATION: write the file before the reload's checks. A broken edit then
+    // rewrites the types for a schema dev is not serving.
+    vi.mocked(connectDb).mockResolvedValue(makeDb([{ rows: [{ count: 1 }] }]) as never)
+    watchOneSchemaEdit()
+    vi.mocked(validateCrossReferences)
+      .mockReturnValueOnce([])
+      .mockReturnValue([{ file: 'schemas/paragraph-types/paragraph--card.json', code: 'UNSUPPORTED_RELATION', message: 'bad' }] as never)
+
+    await runDev({}, { cwd: FAKE_CWD })
+    await vi.waitFor(() => expect(process.stderr.write).toHaveBeenCalledWith(expect.stringContaining('Changes not applied')))
+
+    expect(writeManguitoEnv).toHaveBeenCalledTimes(1) // startup only
+  })
+
   it('keeps running when an edit has a schema parse error', async () => {
     // MUTATION: let parseProjectSchemas call process.exit(1) again, as it did when
     // the reload's try/catch could never fire. A typo saved while dev runs then
@@ -537,6 +593,35 @@ describe('runDev', () => {
     } finally {
       exitSpy.mockRestore()
     }
+  })
+
+  it('does not reload when a declaration file changes in the resolvers directory', async () => {
+    // MUTATION: filter resolver watcher events with /\.(ts|mjs|js)$/ instead of
+    // isResolverFile. With programmatic.dir at ./src, each reload's own write of
+    // src/manguito-env.d.ts then queues a second full reload.
+    vi.mocked(existsSync).mockReturnValue(true) // starts the programmatic watcher
+    vi.mocked(connectDb).mockResolvedValue(makeDb([{ rows: [{ count: 1 }] }]) as never)
+    const events = (...filenames: string[]) =>
+      ({
+        [Symbol.asyncIterator]() {
+          let i = 0
+          return {
+            next: async () =>
+              i < filenames.length
+                ? { done: false as const, value: { eventType: 'change', filename: filenames[i++] } }
+                : { done: true as const, value: undefined },
+          }
+        },
+      }) as never
+    vi.mocked(fsWatch)
+      .mockImplementationOnce(() => events())
+      .mockImplementationOnce(() => events('manguito-env.d.ts'))
+
+    await runDev({}, { cwd: FAKE_CWD })
+    for (let i = 0; i < 20; i++) await new Promise<void>((resolve) => setImmediate(resolve))
+
+    expect(runDevMigration).toHaveBeenCalledTimes(1) // startup only
+    expect(createCmsApp).toHaveBeenCalledTimes(1)
   })
 
   it('runs reloads from both watchers one at a time', async () => {

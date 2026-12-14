@@ -4,8 +4,10 @@ Manguito CMS is configured through a single file, `manguito.config.ts`, at the
 root of your project. It exports the result of `defineConfig()` from
 `@bobbykim/manguito-cms-core`, which resolves defaults and validates that the
 required adapters are present. The CLI (`manguito dev`, `manguito build`,
-`manguito start`, ...) loads this file to know how to connect to your
-database, store media, and serve the API and admin panel.
+`manguito start`, `manguito types`, ...) loads this file to know how to connect
+to your database, store media, and serve the API and admin panel.
+`manguito types` writes the typed `ctx` file for programmatic resolvers; see
+[`programmatic-fields.md`](./programmatic-fields.md#typed-ctx).
 
 This document is the full reference for every config block, adapter factory,
 and environment variable. For how to author content schemas (content types,
