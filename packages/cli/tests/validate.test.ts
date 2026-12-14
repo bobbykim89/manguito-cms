@@ -1,6 +1,10 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 
 vi.mock('../src/utils/env.js', () => ({ loadEnvFile: vi.fn() }))
+vi.mock('../src/utils/manguito-env-file.js', () => ({
+  checkManguitoEnv: vi.fn(() => 'current'),
+  tsconfigLoadsManguitoEnv: vi.fn(() => null),
+}))
 vi.mock('../src/utils/config.js', () => ({
   resolveConfig: vi.fn().mockResolvedValue({
     schema: { base_path: 'schemas', dir: '/fake/schemas' },

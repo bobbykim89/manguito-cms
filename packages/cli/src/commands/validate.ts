@@ -6,7 +6,15 @@ import { resolveSchemaConfig } from '../utils/schema-config.js'
 import { checkRegistry } from '../utils/schema-checks.js'
 import { parseProjectSchemas } from '../utils/registry.js'
 import { loadProjectVersionModel } from '../utils/project-version-model.js'
-import { printSuccess, printValidationErrors, printSchemaDeprecations } from '../utils/error.js'
+import {
+  printSuccess,
+  printValidationErrors,
+  printSchemaDeprecations,
+  printGuidedError,
+  printWarning,
+} from '../utils/error.js'
+import { checkManguitoEnv } from '../utils/manguito-env-file.js'
+import { warnIfTsconfigSkipsEnv } from './types.js'
 
 export function registerValidate(program: Command): void {
   program
@@ -57,6 +65,25 @@ export async function runValidate(
   if (allErrors.length > 0) {
     printValidationErrors(allErrors, 'Validation errors', 'manguito validate')
     process.exit(1)
+  }
+
+  // The generated types file, checked only against a registry that is sound.
+  if (registry !== null) {
+    const env = checkManguitoEnv(cwd, registry)
+    if (env === 'stale') {
+      printGuidedError(
+        'src/manguito-env.d.ts is out of date with the schemas.',
+        'Run `manguito types` to regenerate it, then commit it.'
+      )
+      process.exit(1)
+    }
+    if (env === 'missing') {
+      printWarning(
+        'src/manguito-env.d.ts is missing, so programmatic resolvers are not typed.',
+        'Run `manguito types` to generate it, then commit it.'
+      )
+    }
+    warnIfTsconfigSkipsEnv(cwd)
   }
 
   // 9. Success
