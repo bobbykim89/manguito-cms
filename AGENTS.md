@@ -117,7 +117,7 @@ These guidelines are for automated pull-request reviewers. Report only P0 and P1
 **Don't flag**
 
 - Formatting or style that ESLint covers (`pnpm lint` runs in CI).
-- A choice recorded in an ADR under `docs/adr/`, or in a design spec under `docs/superpowers/specs/` that the PR implements, unless the diff contradicts that record.
+- A design choice recorded in an ADR under `docs/adr/`, or in the design spec under `docs/superpowers/specs/` that the PR description links (unless that spec's Status says it is superseded), when the diff doesn't contradict it. This never covers a P0 or P1 rule above, or a correctness or security bug with a concrete failure.
 - A problem this pull request didn't introduce or make worse. A bug the PR causes in code it didn't edit, such as an untouched caller of a changed function, is in scope.
 - Speculative refactors ("consider extracting…") with no concrete failure.
 - The rule that `master` changes only through a pull request with a passing `ci` check (docs/adr/0006-protected-master-and-ci-gate.md). That's deliberate.
