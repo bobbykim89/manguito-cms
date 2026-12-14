@@ -67,6 +67,9 @@ The resolver receives a `ctx` and returns the field's value:
 (ctx) => JsonValue | null | Promise<JsonValue | null>
 ```
 
+A resolver runs once per item. To fetch for many items at once, use a
+[batch resolver](#batch-resolvers) instead.
+
 - The return value may be any JSON-serialisable value (string, number, boolean,
   object, array) or `null`. A resolver that returns `undefined` is treated as
   `null`.
@@ -94,6 +97,11 @@ Pass options in the first argument alongside `schema` and `field`:
 | `on_list` | `boolean` | `false` | Whether the field resolves on collection (list) endpoints. See [Read behaviour](#read-behaviour). |
 | `fallback` | `JsonValue \| null` | `null` | Value used when the resolver throws or times out. See [Failure handling](#failure-handling). |
 | `timeout` | `number` | `5000` | Per-resolver timeout in **milliseconds**. Exceeding it is treated as a failure. |
+| `returns` | zod schema | *(none)* | The shape of the value. Types the GraphQL and OpenAPI output and checks every value at runtime. See [Declaring the value's type](#declaring-the-values-type). |
+| `batch` | `{ fetch, match, map? }` | *(none)* | Resolve many items with one upstream call. See [Batch resolvers](#batch-resolvers). |
+
+The signature is `programmaticField(options, resolve?)`. You need either a
+per-item resolver (`resolve`) or `batch`. You can give both.
 
 ```ts
 export default programmaticField(
@@ -109,6 +117,160 @@ export default programmaticField(
 )
 ```
 
+## Declaring the value's type
+
+Pass `returns` a zod schema to describe the value. Import `z` from core:
+
+```ts
+import { programmaticField, z } from '@bobbykim/manguito-cms-core'
+
+export default programmaticField(
+  {
+    schema: 'content--blog_post',
+    field: 'external_post',
+    returns: z.object({
+      content: z.string(),
+      author: z.object({ name: z.string() }),
+    }),
+    fallback: null,
+  },
+  async (ctx) => { /* ... */ },
+)
+```
+
+With `returns` set:
+
+- Every value is checked with `returns.safeParse`. The parsed output is what the
+  API returns, so zod strips unknown keys. A value that fails the check gets
+  `fallback` and is never cached.
+- `fallback` must satisfy `returns`, or be `null`. This is checked at startup.
+- The public OpenAPI document describes the field with `returns` (nullable).
+- GraphQL builds a real type for the field instead of `JSON`.
+
+Without `returns` the field is untyped: `JSON` in GraphQL, free-form in OpenAPI.
+
+### GraphQL type mapping
+
+| zod | GraphQL |
+| --- | --- |
+| `z.string()` | `String` |
+| `z.iso.datetime()`, `z.date()` | `DateTime` |
+| `z.int32()` | `Int` |
+| any other number | `Float` |
+| `z.boolean()` | `Boolean` |
+| `z.enum([...])` | GraphQL enum (`String` if a value isn't a valid identifier) |
+| `z.object({...})` | object type |
+| `z.array(...)` | list |
+| `.optional()`, `.nullable()`, `.default()` | nullable |
+| `.describe('...')` | the type or field description |
+
+The type is named `<Type><Field>`, for example `BlogPostExternalPost`. A nested
+object adds its key: `BlogPostExternalPostAuthor`. Keys are camelCased. The
+field itself is always nullable, because it can fall back to `null`.
+
+Unsupported zod types (union, record, tuple and so on) make the GraphQL
+endpoint fail to build, with a 500 and an error naming the field. REST keeps
+working.
+
+## Batch resolvers
+
+A per-item resolver that calls an upstream makes one call per item. A batch
+resolver makes one call for many items. It receives the records, calls the
+upstream once, and Manguito matches the answers back to the records.
+
+```ts
+batch: {
+  fetch(records),              // one upstream call for these records
+  match: { field, key },       // how to pair records with upstream entries
+  map?(upstream, ctx),         // optional: reshape one upstream entry
+}
+```
+
+- `fetch(records)` receives the records that need a value and returns an array.
+- `match.field` is the record's field. `match.key` is the key on each upstream
+  entry. `key` is top-level only.
+- `map(upstream, ctx)` turns the matched upstream entry into the field's value.
+  Without it, the entry itself is the value.
+
+### Which resolver runs where
+
+| Read | Resolver used |
+| --- | --- |
+| Single item | The per-item resolver if present, else `batch.fetch([record])`. |
+| List (`on_list: true`) | One `batch.fetch` if `batch` is set. Otherwise the per-item resolver, at most 10 in flight per field. |
+
+In REST that is one `batch.fetch` per field per list response. In GraphQL it is
+one per field per nesting level of a query. In GraphQL, "single item" means the
+row a single-item root query returns (`post(slug:)`, a singleton, a taxonomy by
+id). Two aliased single-item queries in one request still use the per-item
+resolver. Rows reached through a relation count as list context, even under a
+single item.
+
+### Matching rules
+
+- Keys compare as strings: `String(a) === String(b)`.
+- If several upstream entries share a key, the first wins. Entries that aren't
+  objects are skipped.
+- A record whose match value is `null`/`undefined`, or that has no match,
+  gets `fallback`.
+- `match.field` can be `id`, `slug` (content types only), or a field of type
+  `text/plain`, `integer`, `float` or `enum`. Anything else fails at startup.
+
+### Worked example
+
+The test endpoint `https://manguito-page.bobbykim.dev/api/post` returns
+`{ ok, data: { posts: [...] } }`. Each post has `_id`, `content` and a nested
+`author: { _id, name }`. It ignores id filters, so it always returns everything.
+
+```ts
+// src/programmatic/external-post.ts
+import { programmaticField, z } from '@bobbykim/manguito-cms-core'
+
+export default programmaticField({
+  schema: 'content--blog_post',
+  field: 'external_post',
+  on_list: true,
+  cache: { ttl: 300 },
+  fallback: null,
+  returns: z.object({
+    content: z.string(),
+    author: z.object({ name: z.string() }),
+  }),
+  batch: {
+    async fetch() {
+      const res = await fetch('https://manguito-page.bobbykim.dev/api/post')
+      const body = await res.json()
+      return body.data.posts
+    },
+    match: { field: 'external_post_id', key: '_id' },
+  },
+})
+```
+
+`external_post_id` is a `text/plain` field on the blog post. A list of 20 posts
+makes one `fetch` call, and `returns` strips the other keys.
+
+### Memoising the upstream response
+
+Cached items are left out of `fetch`'s records, and `fetch` isn't called when
+every item is cached. An upstream that always returns everything is still
+fetched once per page that has cache misses. To call it once per TTL, memoise
+inside `fetch`:
+
+```ts
+let cached: { value: unknown[]; expires: number } | null = null
+
+async function fetchAll(): Promise<unknown[]> {
+  if (cached && cached.expires > Date.now()) return cached.value
+  const res = await fetch('https://manguito-page.bobbykim.dev/api/post')
+  const body = await res.json()
+  cached = { value: body.data.posts, expires: Date.now() + 60_000 }
+  return cached.value
+}
+```
+
+Then use `batch: { fetch: fetchAll, match: { ... } }`.
+
 ## Read behaviour
 
 Programmatic fields resolve when an item is read through the **public API**, and
@@ -119,6 +281,19 @@ the result is merged into the item under the field's name.
   fields.
 - **List reads** (e.g. `GET /api/posts`) resolve **only** fields with
   `on_list: true`. Others are omitted from the list items.
+- **GraphQL** follows the same rule. A list query that selects a field without
+  `on_list: true` gets `null` for it, plus one entry in `extensions.warnings`
+  (no `errors`):
+
+  ```json
+  {
+    "code": "PROGRAMMATIC_NOT_ON_LIST",
+    "message": "BlogPost.externalPost is not resolved in lists. Set on_list: true in its programmaticField to enable it.",
+    "field": "BlogPost.externalPost"
+  }
+  ```
+
+  That is one entry per field per response.
 
 This split exists for performance. A list can return up to 100 items per page,
 so a field that does I/O (an external API call) resolving once per item means up
@@ -159,6 +334,14 @@ Resolvers are isolated. If a resolver throws, rejects, or exceeds its `timeout`,
 the field takes its `fallback` (default `null`) and the rest of the item is
 returned normally with `200 OK` — one flaky resolver never fails the whole
 response. Failures are logged server-side.
+
+Batch resolvers fail per batch:
+
+- A `fetch` that throws, rejects, times out (`timeout`) or returns a non-array
+  gives every record in that batch `fallback`, with one log line.
+- A `map` that throws affects only its own record.
+- With `returns` set, a value that fails `returns.safeParse` gets `fallback`.
+  Failed values are never cached.
 
 ```ts
 export default programmaticField(
@@ -269,6 +452,7 @@ external call only happens on single-item reads.
 ## Limitations (v1)
 
 - Supported on content and taxonomy types only — not on paragraph types.
+- `match.key` is top-level only. There is no dotted path into a nested key.
 - `ctx` exposes same-record data only — no request context (user, query params)
   and no resolved relations.
 - The cache is per-process and not shared across instances or evicted on a size

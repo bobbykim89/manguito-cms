@@ -135,7 +135,10 @@ which is strictly better than the REST path (where the resolver runs for every
 returned item regardless of client need).
 
 The field's GraphQL output type is derived from the programmatic field's declared
-return type in the schema. Programmatic fields remain **excluded from `filter` and
+return type in the schema. This is now built: the type comes from the field's
+`returns` zod schema, or `JSON` without one. See
+[the typed returns and batch design](../superpowers/specs/2026-12-13-programmatic-typed-batch-design.md).
+Programmatic fields remain **excluded from `filter` and
 `sortBy`** (no column to filter or sort on), consistent with REST.
 
 ### Writing a version-durable resolver
