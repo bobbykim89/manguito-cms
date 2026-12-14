@@ -55,10 +55,14 @@ export function programmaticFieldResolver(
   const field = `${graphqlTypeName(typeName)}.${toCamelCase(schemaFieldName)}`
   return async (parent: Row, _args: unknown, ctx: GraphQLContext): Promise<unknown> => {
     const state = ctx.programmatic
+    const def = ctx.resolver.definition(typeName, schemaFieldName)
+    // No resolver can be bound here (a paragraph type's field): null, and no
+    // warning, since on_list could not enable it.
+    if (def === undefined) return null
     // Only the root row of a single-item query resolves a field without
     // on_list. A collection row, or any row reached through a relation, costs
     // one resolver call per row, so it resolves to null and warns once.
-    if (!state.singleRoots.has(parent) && ctx.resolver.definition(typeName, schemaFieldName)?.on_list !== true) {
+    if (!state.singleRoots.has(parent) && def.on_list !== true) {
       state.warn({
         code: 'PROGRAMMATIC_NOT_ON_LIST',
         message: `${field} is not resolved in lists. Set on_list: true in its programmaticField to enable it.`,

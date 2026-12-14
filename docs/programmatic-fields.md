@@ -147,7 +147,8 @@ With `returns` set:
 - A resolver or `map` that returns `null` is served as `null`. It is not
   checked against `returns`, does not get `fallback`, and is cached like any
   other value when `cache` is set.
-- `fallback` must satisfy `returns`, or be `null`. This is checked at startup.
+- `fallback` must satisfy `returns`, or be `null`. This is checked at startup,
+  except when `returns` has an async refinement, which can't be checked then.
 - The public OpenAPI document describes the field with `returns` (nullable).
 - GraphQL builds a real type for the field instead of `JSON`.
 
@@ -225,7 +226,10 @@ single item.
 - A record whose match value is `null`/`undefined`, or that has no match,
   gets `fallback`.
 - `match.field` can be `id`, `slug` (content types only), or a field of type
-  `text/plain`, `integer`, `float` or `enum`. Anything else fails at startup.
+  `text/plain`, `integer` or `enum` that hasn't been removed. Anything else
+  fails at startup. `float` is excluded: a decimal reads back as Postgres
+  prints it (`"4.5000"`), so it would never equal an upstream `4.5`.
+- `batch` without a `fetch` function fails at startup.
 
 ### Worked example
 

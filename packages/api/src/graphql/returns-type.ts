@@ -70,8 +70,9 @@ export function graphqlTypeFromReturns(
         return { type: GraphQLBoolean, nullable: false }
       case 'enum': {
         const values = Object.values(def.entries ?? {}).map(String)
-        // GraphQL forbids true, false and null as enum values, like non-identifiers.
-        if (!values.every((v) => isValidGraphQLName(v) && !RESERVED_ENUM_VALUES.has(v))) {
+        // GraphQL forbids true, false and null as enum values, like non-identifiers,
+        // and reserves names starting with __.
+        if (!values.every((v) => isValidGraphQLName(v) && !RESERVED_ENUM_VALUES.has(v) && !v.startsWith('__'))) {
           return { type: GraphQLString, nullable: false }
         }
         registerName(name)
@@ -91,8 +92,15 @@ export function graphqlTypeFromReturns(
         return { type: new GraphQLList(inner), nullable: false }
       }
       case 'object': {
-        registerName(name)
         const shape = def.shape ?? {}
+        // graphql-js only reports an empty object type when a query runs, as a
+        // schema error that names no field, so name it here.
+        if (Object.keys(shape).length === 0) {
+          throw new Error(
+            `Programmatic field ${fieldPath}: an object in returns has no keys, and a GraphQL object type needs at least one field. Add a key to it.`
+          )
+        }
+        registerName(name)
         const fields: GraphQLFieldConfigMap<Record<string, unknown>, unknown> = {}
         for (const [key, member] of Object.entries(shape)) {
           const gqlName = toCamelCase(key)

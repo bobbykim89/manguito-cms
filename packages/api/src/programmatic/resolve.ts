@@ -1,3 +1,5 @@
+// core's z, the instance resolver files build `returns` with.
+import { z } from '@bobbykim/manguito-cms-core'
 import type {
   ProgrammaticFieldDefinition,
   ResolverContext,
@@ -10,7 +12,9 @@ export type ResolverMap = Map<string, ProgrammaticFieldDefinition>
 
 const DEFAULT_TIMEOUT_MS = 5000
 const LIST_CONCURRENCY = 10
-const MATCHABLE_FIELD_TYPES = new Set(['text/plain', 'integer', 'float', 'enum'])
+// Not float: a decimal column reads back as Postgres prints it ("4.5000"), so
+// it would never equal the upstream key's "4.5".
+const MATCHABLE_FIELD_TYPES = new Set(['text/plain', 'integer', 'enum'])
 
 export function resolverKey(schema: string, field: string): string {
   return `${schema}::${field}`
@@ -48,14 +52,16 @@ export function validateResolverBindings(
   for (const key of resolvers.keys()) if (!declared.has(key)) orphans.push(key)
 
   const noResolver: string[] = []
+  const noFetch: string[] = []
   const noMatch: string[] = []
   const badMatch: string[] = []
   const badFallback: string[] = []
   for (const [key, def] of resolvers) {
     const batch = def.batch
-    const hasFetch = typeof batch?.fetch === 'function'
-    if (typeof def.resolve !== 'function' && !hasFetch) noResolver.push(key)
-    if (batch !== undefined && batch !== null) {
+    const hasBatch = batch !== undefined && batch !== null
+    if (hasBatch && typeof batch.fetch !== 'function') noFetch.push(key)
+    else if (!hasBatch && typeof def.resolve !== 'function') noResolver.push(key)
+    if (hasBatch) {
       const match = batch.match as { field?: unknown; key?: unknown } | undefined
       if (typeof match?.field !== 'string' || typeof match?.key !== 'string') {
         noMatch.push(key)
@@ -66,14 +72,25 @@ export function validateResolverBindings(
             match.field === 'id' ||
             (match.field === 'slug' && contentNames.has(schema.name)) ||
             schema.fields.some(
-              (f) => f.name === match.field && MATCHABLE_FIELD_TYPES.has(f.field_type),
+              (f) =>
+                f.name === match.field &&
+                f.removed !== true &&
+                MATCHABLE_FIELD_TYPES.has(f.field_type),
             )
           if (!allowed) badMatch.push(`${key}  (match.field "${match.field}")`)
         }
       }
     }
     if (def.returns && def.fallback !== null && def.fallback !== undefined) {
-      if (!def.returns.safeParse(def.fallback).success) badFallback.push(key)
+      try {
+        if (!def.returns.safeParse(def.fallback).success) badFallback.push(key)
+      } catch (err) {
+        // An async refine cannot be checked synchronously here; the runtime
+        // check (safeParseAsync) still validates every resolved value.
+        if (!(err instanceof z.core.$ZodAsyncError)) {
+          badFallback.push(`${key}  (returns threw: ${err instanceof Error ? err.message : String(err)})`)
+        }
+      }
     }
   }
 
@@ -81,6 +98,7 @@ export function validateResolverBindings(
     missing.length === 0 &&
     orphans.length === 0 &&
     noResolver.length === 0 &&
+    noFetch.length === 0 &&
     noMatch.length === 0 &&
     badMatch.length === 0 &&
     badFallback.length === 0
@@ -101,6 +119,10 @@ export function validateResolverBindings(
     lines.push('', '  Neither a resolve function nor batch.fetch is defined:')
     for (const k of noResolver) lines.push(`    - ${k}  (pass a resolver function or a batch option)`)
   }
+  if (noFetch.length > 0) {
+    lines.push('', '  batch is set but batch.fetch is not a function:')
+    for (const k of noFetch) lines.push(`    - ${k}  (set batch.fetch to a function, or remove batch)`)
+  }
   if (noMatch.length > 0) {
     lines.push('', '  batch.match is missing a string field or key:')
     for (const k of noMatch) lines.push(`    - ${k}  (set batch.match: { field, key })`)
@@ -108,7 +130,7 @@ export function validateResolverBindings(
   if (badMatch.length > 0) {
     lines.push('', '  batch.match.field cannot be matched on:')
     for (const k of badMatch) {
-      lines.push(`    - ${k}  (match on id, slug, or a text/plain, integer, float or enum field)`)
+      lines.push(`    - ${k}  (match on id, slug, or a text/plain, integer or enum field)`)
     }
   }
   if (badFallback.length > 0) {
@@ -299,8 +321,10 @@ export function createProgrammaticResolver(
         const ks = String(k)
         if (!index.has(ks)) index.set(ks, entry as Record<string, unknown>)
       }
+      // Each map call runs through `limit`, like per-item resolvers: an async
+      // map that calls a second upstream must not fan out unbounded.
       await Promise.all(
-        misses.map(async (i) => {
+        misses.map((i) => limit(async () => {
           const record = records[i]!
           const mv = record[batch.match.field]
           const hit = mv === null || mv === undefined ? undefined : index.get(String(mv))
@@ -327,7 +351,7 @@ export function createProgrammaticResolver(
           const checked = await validate(def, value)
           out[i] = checked.value
           if (!checked.failed) store(i, checked.value)
-        }),
+        })),
       )
       return out
     }

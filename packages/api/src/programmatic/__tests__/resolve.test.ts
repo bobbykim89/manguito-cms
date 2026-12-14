@@ -332,6 +332,31 @@ describe('resolveField — review fixes', () => {
     expect(max).toBe(10)
   })
 
+  it('caps batch.map at 10 in flight', async () => {
+    let cur = 0
+    let max = 0
+    const ids = Array.from({ length: 25 }, (_, i) => `u${i}`)
+    const def = programmaticField({
+      schema: SCHEMA,
+      field: 'x',
+      on_list: true,
+      batch: {
+        fetch: async () => ids.map((_id) => ({ _id })),
+        match: { field: 'ext', key: '_id' },
+        map: async (u) => {
+          cur++
+          max = Math.max(max, cur)
+          await new Promise((r) => setTimeout(r, 5))
+          cur--
+          return String(u['_id'])
+        },
+      },
+    })
+    const { resolveField } = createProgrammaticResolver(mapOf(def))
+    expect(await resolveField(SCHEMA, 'x', recs(...ids), 'list')).toEqual(ids)
+    expect(max).toBe(10)
+  })
+
   it('names the first zod issue path and message in the validation failure log', async () => {
     const returns = z.object({ author: z.object({ name: z.string() }) })
     const def = programmaticField(
@@ -357,6 +382,8 @@ describe('validateResolverBindings', () => {
         fields: [
           { name: 'title', field_type: 'text/plain' },
           { name: 'ext_id', field_type: 'text/plain' },
+          { name: 'price_key', field_type: 'float' },
+          { name: 'old_id', field_type: 'text/plain', removed: true },
           { name: 'hero', field_type: 'image' },
           { name: 'summary', field_type: 'programmatic' },
           { name: 'other', field_type: 'programmatic' },
@@ -407,6 +434,16 @@ describe('validateResolverBindings', () => {
     expect(run(summary({ batch: batch({ field: 'id', key: 'id' }) }))).not.toThrow()
   })
 
+  it('rejects batch without a fetch function, and passes once fetch is set or batch is removed', () => {
+    const noFetch = { match: { field: 'id', key: 'id' } }
+    const msg = /summary[\s\S]*set batch\.fetch to a function, or remove batch/
+    expect(run(summary({ resolve: () => null, batch: noFetch }))).toThrow(msg)
+    expect(run(summary({ batch: noFetch }))).toThrow(msg)
+    expect(run(summary({ batch: { ...noFetch, fetch: 'nope' } }))).toThrow(msg)
+    expect(run(summary({ resolve: () => null, batch: { ...noFetch, fetch: () => [] } }))).not.toThrow()
+    expect(run(summary({ resolve: () => null }))).not.toThrow()
+  })
+
   it('rejects batch without a string match.field and match.key, and passes once set', () => {
     expect(run(summary({ batch: batch(undefined) }))).toThrow(/summary[\s\S]*set batch\.match: \{ field, key \}/)
     expect(run(summary({ batch: batch({ field: 'id' }) }))).toThrow(/set batch\.match/)
@@ -415,8 +452,12 @@ describe('validateResolverBindings', () => {
   })
 
   it('rejects a match.field that is not allowed, and passes once the suggested match is used', () => {
-    const msg = /summary[\s\S]*match on id, slug, or a text\/plain, integer, float or enum field/
+    const msg = /summary[\s\S]*match on id, slug, or a text\/plain, integer or enum field/
     expect(run(summary({ batch: batch({ field: 'hero', key: 'id' }) }))).toThrow(msg)
+    // A float reads back as Postgres prints it ("4.5000") and never matches.
+    expect(run(summary({ batch: batch({ field: 'price_key', key: 'id' }) }))).toThrow(msg)
+    // A removed field is not in the record, so every row would fall back.
+    expect(run(summary({ batch: batch({ field: 'old_id', key: 'id' }) }))).toThrow(msg)
     expect(run(summary({ batch: batch({ field: 'other', key: 'id' }) }))).toThrow(msg)
     expect(run(summary({ batch: batch({ field: 'ghost', key: 'id' }) }))).toThrow(msg)
     expect(run(summary({ batch: batch({ field: 'id', key: 'id' }) }))).not.toThrow()
@@ -445,5 +486,20 @@ describe('validateResolverBindings', () => {
     expect(run(summary({ resolve: () => null, returns, fallback: 'ok' }))).not.toThrow()
     expect(run(summary({ resolve: () => null, returns, fallback: null }))).not.toThrow()
     expect(run(summary({ resolve: () => null, returns }))).not.toThrow()
+  })
+
+  it('skips the startup fallback check for an async refine instead of crashing', () => {
+    const returns = z.string().refine(async (v) => v.length > 0)
+    expect(run(summary({ resolve: () => null, returns, fallback: 'n/a' }))).not.toThrow()
+  })
+
+  it('reports a refine that throws on fallback, and passes once fallback is null', () => {
+    const returns = z.string().refine(() => {
+      throw new Error('refine boom')
+    })
+    expect(run(summary({ resolve: () => null, returns, fallback: 'x' }))).toThrow(
+      /summary {2}\(returns threw: refine boom\)[\s\S]*set it to null/,
+    )
+    expect(run(summary({ resolve: () => null, returns, fallback: null }))).not.toThrow()
   })
 })

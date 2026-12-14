@@ -80,6 +80,17 @@ describe('graphqlTypeFromReturns', () => {
     expect(printAll(z.object({ k: z.enum(['a-b', 'c']) }))).toContain('k: String!')
   })
 
+  it('falls back to String for an enum with a value starting with __', () => {
+    expect(printAll(z.object({ k: z.enum(['__a', 'b']) }))).toContain('k: String!')
+  })
+
+  it('throws a field-named error for an object with no keys, and builds once a key is added', () => {
+    expect(() => build(z.object({ meta: z.object({}) }))).toThrow(PATH)
+    expect(() => build(z.object({ meta: z.object({}) }))).toThrow('Add a key to it')
+    expect(() => build(z.object({}))).toThrow('has no keys')
+    expect(() => build(z.object({ meta: z.object({ k: z.string() }) }))).not.toThrow()
+  })
+
   it.each(['true', 'false', 'null'])('falls back to String for an enum with the reserved value %s', (word) => {
     expect(printAll(z.object({ k: z.enum([word, 'other']) }))).toContain('k: String!')
   })
@@ -134,7 +145,7 @@ describe('graphqlTypeFromReturns', () => {
     build(z.object({ author: z.object({ n: z.string() }) }), names)
     expect(names).toEqual(['BlogPostExternalPost', 'BlogPostExternalPostAuthor'])
     expect(() =>
-      graphqlTypeFromReturns(z.object({}), 'X', PATH, () => {
+      graphqlTypeFromReturns(z.object({ k: z.string() }), 'X', PATH, () => {
         throw new Error('collision')
       })
     ).toThrow('collision')

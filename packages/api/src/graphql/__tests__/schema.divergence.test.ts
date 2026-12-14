@@ -149,21 +149,21 @@ const paragraphRegistry = {
   enum_types: {},
 } as unknown as SchemaRegistry
 
-function paragraphCtx(): GraphQLContext {
+function paragraphCtx(withResolver = true): GraphQLContext {
   const repo = {
     findMany: async () => ({
       data: [{ id: 'c1', blog_title: 'Parent' }],
       meta: { total: 1, page: 1, per_page: 10, total_pages: 1, has_next: false, has_prev: false },
     }),
   }
-  const resolvers = new Map([
+  const resolvers = new Map(withResolver ? [
     [
       resolverKey('paragraph--card', 'summary'),
       programmaticField({ schema: 'paragraph--card', field: 'summary', on_list: true }, (ctx) =>
         `S:${String(ctx.get('title'))}`
       ),
-    ],
-  ])
+    ] as const,
+  ] : [])
   const resolver = createProgrammaticResolver(resolvers)
   return {
     repos: { 'content--post': repo },
@@ -203,6 +203,23 @@ describe('GraphQL programmatic field on a paragraph type', () => {
     expect(result.errors).toBeUndefined()
     const data = result.data as { posts: { data: Array<{ cards: Array<{ summary: string }> }> } }
     expect(data.posts.data[0]!.cards[0]!.summary).toBe('S:undefined')
+  })
+
+  // Startup rejects a resolver for a paragraph type, so on_list cannot enable
+  // this field: it is null without a warning that suggests setting on_list.
+  it('resolves to null without an on_list warning when no resolver is bound', async () => {
+    const schema = buildGraphQLSchema(paragraphRegistry, {
+      'content--post': createFieldKeyMap(postType.fields),
+      'paragraph--card': createFieldKeyMap(cardType.fields),
+    })
+    const ctx = paragraphCtx(false)
+
+    const result = await graphql({ schema, source: query, contextValue: ctx })
+
+    expect(result.errors).toBeUndefined()
+    const data = result.data as { posts: { data: Array<{ cards: Array<{ summary: string | null }> }> } }
+    expect(data.posts.data[0]!.cards[0]!.summary).toBeNull()
+    expect(ctx.programmatic.warnings()).toEqual([])
   })
 })
 
