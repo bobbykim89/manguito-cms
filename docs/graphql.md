@@ -175,8 +175,10 @@ Unpublished relation targets are filtered out: a draft reference resolves to
 ## Programmatic fields
 
 [Programmatic fields](./programmatic-fields.md) resolve only when a query
-actually selects them, and once per item — so an expensive resolver costs
-nothing on queries that don't ask for it.
+actually selects them — so an expensive resolver costs nothing on queries that
+don't ask for it. A per-item resolver runs once per item; a
+[batch field](./programmatic-fields.md#batch-resolvers) makes one `batch.fetch`
+call per field per nesting level of the query.
 
 They are typed from the field's `returns` schema (for example
 `BlogPostExternalPost`), or `JSON` when it has none. The field is always

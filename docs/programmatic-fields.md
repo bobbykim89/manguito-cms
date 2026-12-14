@@ -140,9 +140,13 @@ export default programmaticField(
 
 With `returns` set:
 
-- Every value is checked with `returns.safeParse`. The parsed output is what the
-  API returns, so zod strips unknown keys. A value that fails the check gets
-  `fallback` and is never cached.
+- Every value is checked with `returns.safeParseAsync`, so async refinements
+  work. The parsed output is what the API returns, so zod strips unknown keys.
+  A value that fails the check, or whose check throws, gets `fallback` and is
+  never cached. The log line names the first failing path and zod's message.
+- A resolver or `map` that returns `null` is served as `null`. It is not
+  checked against `returns`, does not get `fallback`, and is cached like any
+  other value when `cache` is set.
 - `fallback` must satisfy `returns`, or be `null`. This is checked at startup.
 - The public OpenAPI document describes the field with `returns` (nullable).
 - GraphQL builds a real type for the field instead of `JSON`.
@@ -158,7 +162,7 @@ Without `returns` the field is untyped: `JSON` in GraphQL, free-form in OpenAPI.
 | `z.int32()` | `Int` |
 | any other number | `Float` |
 | `z.boolean()` | `Boolean` |
-| `z.enum([...])` | GraphQL enum (`String` if a value isn't a valid identifier) |
+| `z.enum([...])` | GraphQL enum (`String` if a value isn't a valid identifier, or is `true`, `false` or `null`) |
 | `z.object({...})` | object type |
 | `z.array(...)` | list |
 | `.optional()`, `.nullable()`, `.default()` | nullable |
@@ -169,8 +173,14 @@ object adds its key: `BlogPostExternalPostAuthor`. Keys are camelCased. The
 field itself is always nullable, because it can fall back to `null`.
 
 Unsupported zod types (union, record, tuple and so on) make the GraphQL
-endpoint fail to build, with a 500 and an error naming the field. REST keeps
-working.
+schema fail to build: the endpoint returns 500, and the startup log names the
+field. REST keeps working.
+
+A generated type name must be new. If it matches another type, a built-in one
+such as `PageMeta`, `Media`, `DateTime` or `<Type>List`, or another name
+generated from the same `returns` (`authorName` and `author.name` both give
+`…AuthorName`), the GraphQL schema fails the same way with a
+`GraphQL type name collision` error. Rename the field or the key.
 
 ## Batch resolvers
 
@@ -190,14 +200,15 @@ batch: {
 - `match.field` is the record's field. `match.key` is the key on each upstream
   entry. `key` is top-level only.
 - `map(upstream, ctx)` turns the matched upstream entry into the field's value.
-  Without it, the entry itself is the value.
+  Without it, the entry itself is the value. Each `map` call is bounded by
+  `timeout`, like `fetch`.
 
 ### Which resolver runs where
 
 | Read | Resolver used |
 | --- | --- |
 | Single item | The per-item resolver if present, else `batch.fetch([record])`. |
-| List (`on_list: true`) | One `batch.fetch` if `batch` is set. Otherwise the per-item resolver, at most 10 in flight per field. |
+| List (`on_list: true`) | One `batch.fetch` if `batch` is set. Otherwise the per-item resolver, at most 10 in flight per list (REST) / per field (GraphQL). |
 
 In REST that is one `batch.fetch` per field per list response. In GraphQL it is
 one per field per nesting level of a query. In GraphQL, "single item" means the
@@ -339,9 +350,10 @@ Batch resolvers fail per batch:
 
 - A `fetch` that throws, rejects, times out (`timeout`) or returns a non-array
   gives every record in that batch `fallback`, with one log line.
-- A `map` that throws affects only its own record.
-- With `returns` set, a value that fails `returns.safeParse` gets `fallback`.
-  Failed values are never cached.
+- A `map` that throws or exceeds `timeout` affects only its own record.
+- With `returns` set, a value that fails `returns`, or whose check throws, gets
+  `fallback`. A `null` value is served as `null` without being checked. Failed
+  values are never cached.
 
 ```ts
 export default programmaticField(
