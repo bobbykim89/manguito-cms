@@ -101,7 +101,9 @@ Pass options in the first argument alongside `schema` and `field`:
 | `batch` | `{ fetch, match, map? }` | *(none)* | Resolve many items with one upstream call. See [Batch resolvers](#batch-resolvers). |
 
 The signature is `programmaticField(options, resolve?)`. You need either a
-per-item resolver (`resolve`) or `batch`. You can give both.
+per-item resolver (`resolve`) or `batch`. You can give both. If you do, they
+must return the same value for an item: they share one per-item cache, so with
+`cache` set either one's result can be served for the other.
 
 ```ts
 export default programmaticField(
@@ -141,7 +143,7 @@ export default programmaticField(
 With `returns` set:
 
 - Every value is checked with `returns.safeParseAsync`, so async refinements
-  work. The parsed output is what the API returns, so zod strips unknown keys.
+  work. The check is bounded by the field's `timeout`. The parsed output is what the API returns, so zod strips unknown keys.
   A value that fails the check, or whose check throws, gets `fallback` and is
   never cached. The log line names the first failing path and zod's message.
 - A resolver or `map` that returns `null` is served as `null`. It is not
