@@ -1,11 +1,10 @@
 import { existsSync } from 'node:fs'
 import { readdir } from 'node:fs/promises'
-import { resolve, join, extname } from 'node:path'
+import { resolve, join } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import type { ProgrammaticFieldDefinition } from '@bobbykim/manguito-cms-core'
 import { resolverKey, type ResolverMap } from '@bobbykim/manguito-cms-api'
-
-const RESOLVER_EXTENSIONS = new Set(['.ts', '.mjs', '.js'])
+import { isResolverFile } from './resolver-files.js'
 
 function isProgrammaticFieldDefinition(v: unknown): v is ProgrammaticFieldDefinition {
   return (
@@ -25,7 +24,7 @@ async function walkTsFiles(dir: string): Promise<string[]> {
     const full = join(dir, entry.name)
     if (entry.isDirectory()) {
       out.push(...(await walkTsFiles(full)))
-    } else if (RESOLVER_EXTENSIONS.has(extname(entry.name))) {
+    } else if (isResolverFile(entry.name)) {
       out.push(full)
     }
   }
