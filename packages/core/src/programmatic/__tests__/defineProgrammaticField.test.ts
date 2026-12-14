@@ -1,5 +1,11 @@
-import { describe, it, expect } from 'vitest'
+import { describe, it, expect, expectTypeOf } from 'vitest'
 import { programmaticField } from '../defineProgrammaticField'
+import type {
+  BatchOptions,
+  BatchRecord,
+  ProgrammaticFieldOptions,
+  ResolverContext,
+} from '../defineProgrammaticField'
 import { z } from 'zod'
 import { z as rootZ } from '../../index'
 
@@ -50,5 +56,56 @@ describe('programmaticField', () => {
 
   it('re-exports z from the package root', () => {
     expect(typeof rootZ.int32).toBe('function')
+  })
+})
+
+// Type-level checks: `tsc` (core's typecheck) is what fails them. With no
+// generated schemas the interface is empty and every type is today's.
+describe('types without generated schemas', () => {
+  it('keeps ctx untyped: get returns unknown, record is a string-keyed record', () => {
+    expectTypeOf<ResolverContext>().toEqualTypeOf<{
+      get(fieldName: string): unknown
+      readonly record: Readonly<Record<string, unknown>>
+    }>()
+    expectTypeOf<BatchRecord>().toEqualTypeOf<Readonly<Record<string, unknown>>>()
+    programmaticField({ schema: 'content--whatever', field: 'x' }, (ctx) => {
+      expectTypeOf(ctx.get('anything')).toEqualTypeOf<unknown>()
+      expectTypeOf(ctx.record).toEqualTypeOf<Readonly<Record<string, unknown>>>()
+      return null
+    })
+  })
+
+  it('accepts any schema, field and match field', () => {
+    expectTypeOf<ProgrammaticFieldOptions['schema']>().toEqualTypeOf<string>()
+    expectTypeOf<ProgrammaticFieldOptions['field']>().toEqualTypeOf<string>()
+    expectTypeOf<BatchOptions<unknown>['match']['field']>().toEqualTypeOf<string>()
+    programmaticField({ schema: 'content--whatever', field: 'x' }, () => null)
+    programmaticField({
+      schema: 'content--whatever',
+      field: 'x',
+      batch: {
+        fetch: (records) => {
+          expectTypeOf(records).toEqualTypeOf<readonly Readonly<Record<string, unknown>>[]>()
+          return []
+        },
+        match: { field: 'any', key: 'k' },
+        map: (_upstream, ctx) => {
+          expectTypeOf(ctx.get('anything')).toEqualTypeOf<unknown>()
+          return null
+        },
+      },
+    })
+  })
+
+  it('still types the resolver, map and fallback from returns', () => {
+    const returns = z.object({ a: z.string() })
+    // @ts-expect-error resolver return does not match returns
+    programmaticField({ schema: 'content--whatever', field: 'x', returns }, () => ({ a: 1 }))
+    // @ts-expect-error fallback does not match returns
+    programmaticField({ schema: 'content--whatever', field: 'x', returns, fallback: { a: 1 } }, () => null)
+    const match = { field: 'any', key: 'k' }
+    programmaticField({ schema: 's', field: 'x', returns, batch: { fetch: () => [], match, map: () => ({ a: 'ok' }) } })
+    // @ts-expect-error map return does not match returns
+    programmaticField({ schema: 's', field: 'x', returns, batch: { fetch: () => [], match, map: () => ({ a: 1 }) } })
   })
 })

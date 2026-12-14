@@ -126,6 +126,8 @@ export type {
   ProgrammaticFieldDefinition,
   BatchOptions,
   BatchRecord,
+  ManguitoSchemas,
+  MediaValue,
 } from './programmatic/defineProgrammaticField.js'
 
 export type {
