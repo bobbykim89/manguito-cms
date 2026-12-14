@@ -44,6 +44,7 @@ vi.mock('../src/codegen/drizzle-config.js', () => ({ generateDrizzleConfig: vi.f
 vi.mock('../src/codegen/registry.js', () => ({ generateSchemaRegistry: vi.fn().mockResolvedValue(undefined) }))
 vi.mock('../src/codegen/forms.js', () => ({ generateForms: vi.fn().mockResolvedValue(undefined) }))
 vi.mock('../src/codegen/nav.js', () => ({ generateNav: vi.fn().mockResolvedValue(undefined) }))
+vi.mock('../src/utils/manguito-env-file.js', () => ({ writeManguitoEnv: vi.fn().mockResolvedValue(false) }))
 vi.mock('../src/codegen/version-model.js', () => ({
   reduceVersionModel: vi.fn((model: { current: string; live: string[]; projections: unknown }) => ({
     current: model.current,
@@ -106,6 +107,7 @@ import { generateDrizzleConfig } from '../src/codegen/drizzle-config.js'
 import { generateSchemaRegistry } from '../src/codegen/registry.js'
 import { generateForms } from '../src/codegen/forms.js'
 import { generateNav } from '../src/codegen/nav.js'
+import { writeManguitoEnv } from '../src/utils/manguito-env-file.js'
 import { reduceVersionModel } from '../src/codegen/version-model.js'
 import { resolveSchemaConfig } from '../src/utils/schema-config.js'
 import { watch as fsWatch, writeFile } from 'node:fs/promises'
@@ -203,6 +205,7 @@ describe('runDev', () => {
     vi.mocked(generateSchemaRegistry).mockResolvedValue(undefined)
     vi.mocked(generateForms).mockResolvedValue(undefined)
     vi.mocked(generateNav).mockResolvedValue(undefined)
+    vi.mocked(writeManguitoEnv).mockResolvedValue(false)
     vi.mocked(loadProgrammaticResolvers).mockResolvedValue(new Map())
     vi.mocked(createCmsApp).mockReturnValue({ app: { fetch: vi.fn() } } as never)
     vi.mocked(createViteServer).mockResolvedValue({ middlewares: vi.fn() } as never)
@@ -466,6 +469,45 @@ describe('runDev', () => {
 
     expect(process.stderr.write).toHaveBeenCalledWith(expect.stringContaining('Changes not applied'))
     expect(generateSchemaRegistry).toHaveBeenCalledTimes(1) // startup only
+  })
+
+  it('writes manguito-env.d.ts at startup', async () => {
+    // MUTATION: drop the writeManguitoEnv call from runDev's startup codegen.
+    // A fresh `manguito dev` then leaves ctx untyped until the first schema edit.
+    vi.mocked(connectDb).mockResolvedValue(makeDb([{ rows: [{ count: 1 }] }]) as never)
+
+    await runDev({}, { cwd: FAKE_CWD })
+
+    expect(writeManguitoEnv).toHaveBeenCalledTimes(1)
+    expect(writeManguitoEnv).toHaveBeenCalledWith(
+      FAKE_CWD,
+      { content_types: {}, paragraph_types: {}, taxonomy_types: {} },
+    )
+  })
+
+  it('rewrites manguito-env.d.ts on a good schema reload', async () => {
+    // MUTATION: call writeManguitoEnv only at startup. A field added while dev
+    // runs then leaves the typed ctx stale until dev restarts.
+    vi.mocked(connectDb).mockResolvedValue(makeDb([{ rows: [{ count: 1 }] }]) as never)
+    watchOneSchemaEdit()
+
+    await runDev({}, { cwd: FAKE_CWD })
+    await vi.waitFor(() => expect(writeManguitoEnv).toHaveBeenCalledTimes(2))
+  })
+
+  it('keeps manguito-env.d.ts when a reload fails its checks', async () => {
+    // MUTATION: write the file before the reload's checks. A broken edit then
+    // rewrites the types for a schema dev is not serving.
+    vi.mocked(connectDb).mockResolvedValue(makeDb([{ rows: [{ count: 1 }] }]) as never)
+    watchOneSchemaEdit()
+    vi.mocked(validateCrossReferences)
+      .mockReturnValueOnce([])
+      .mockReturnValue([{ file: 'schemas/paragraph-types/paragraph--card.json', code: 'UNSUPPORTED_RELATION', message: 'bad' }] as never)
+
+    await runDev({}, { cwd: FAKE_CWD })
+    await vi.waitFor(() => expect(process.stderr.write).toHaveBeenCalledWith(expect.stringContaining('Changes not applied')))
+
+    expect(writeManguitoEnv).toHaveBeenCalledTimes(1) // startup only
   })
 
   it('keeps running when an edit has a schema parse error', async () => {
