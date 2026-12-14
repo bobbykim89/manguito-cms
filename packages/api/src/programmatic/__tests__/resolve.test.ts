@@ -226,6 +226,129 @@ describe('resolveField', () => {
   })
 })
 
+describe('resolveField — review fixes', () => {
+  type Rec = Record<string, unknown>
+  const recs = (...exts: unknown[]): Rec[] => exts.map((ext, i) => ({ id: String(i + 1), ext }))
+  const shape = z.object({ name: z.string() })
+
+  it('serves a per-item null as null with returns set: not validated, not logged, cached', async () => {
+    const resolve = vi.fn(() => null)
+    const def = programmaticField(
+      { schema: SCHEMA, field: 'x', returns: shape, cache: { ttl: 60 }, fallback: { name: 'FB' } },
+      resolve,
+    )
+    const onError = vi.fn()
+    const { resolveItem } = createProgrammaticResolver(mapOf(def), { onError })
+    expect((await resolveItem(SCHEMA, { id: '1' }))['x']).toBeNull()
+    expect((await resolveItem(SCHEMA, { id: '1' }))['x']).toBeNull()
+    expect(onError).not.toHaveBeenCalled()
+    expect(resolve).toHaveBeenCalledTimes(1)
+  })
+
+  it('serves a map null as null with returns set: not validated, not logged, cached', async () => {
+    const fetch = vi.fn(async () => [{ _id: 'a' }])
+    const map = vi.fn(() => null)
+    const def = programmaticField({
+      schema: SCHEMA,
+      field: 'x',
+      returns: shape,
+      cache: { ttl: 60 },
+      fallback: { name: 'FB' },
+      batch: { fetch, match: { field: 'ext', key: '_id' }, map },
+    })
+    const onError = vi.fn()
+    const { resolveField } = createProgrammaticResolver(mapOf(def), { onError })
+    expect(await resolveField(SCHEMA, 'x', recs('a'), 'list')).toEqual([null])
+    expect(await resolveField(SCHEMA, 'x', recs('a'), 'list')).toEqual([null])
+    expect(onError).not.toHaveBeenCalled()
+    expect(fetch).toHaveBeenCalledTimes(1)
+    expect(map).toHaveBeenCalledTimes(1)
+  })
+
+  it('treats a throwing refine in returns as a failed parse and never rejects', async () => {
+    const returns = z.object({ a: z.string() }).refine(() => {
+      throw new Error('x')
+    })
+    const def = programmaticField(
+      { schema: SCHEMA, field: 'x', on_list: true, returns, fallback: null },
+      () => ({ a: 'v' }),
+    )
+    const onError = vi.fn()
+    const { resolveList } = createProgrammaticResolver(mapOf(def), { onError })
+    const out = await resolveList(SCHEMA, [{ id: '1' }, { id: '2' }])
+    expect(out).toEqual([{ id: '1', x: null }, { id: '2', x: null }])
+    expect(onError).toHaveBeenCalledTimes(2)
+    expect(onError.mock.calls[0]![0]).toContain('x')
+  })
+
+  it('validates an async refine in returns', async () => {
+    const returns = z.object({ a: z.string() }).refine(async () => true)
+    const def = programmaticField(
+      { schema: SCHEMA, field: 'x', on_list: true, returns },
+      () => ({ a: 'v' }),
+    )
+    const onError = vi.fn()
+    const { resolveList } = createProgrammaticResolver(mapOf(def), { onError })
+    const out = await resolveList(SCHEMA, [{ id: '1' }, { id: '2' }])
+    expect(out).toEqual([{ id: '1', x: { a: 'v' } }, { id: '2', x: { a: 'v' } }])
+    expect(onError).not.toHaveBeenCalled()
+  })
+
+  it('bounds batch.map by timeout: a hung map gives fallback, other records are kept', async () => {
+    const def = programmaticField({
+      schema: SCHEMA,
+      field: 'x',
+      timeout: 20,
+      fallback: 'FB',
+      batch: {
+        fetch: async () => [{ _id: 'a' }, { _id: 'b' }],
+        match: { field: 'ext', key: '_id' },
+        map: (u) => (u['_id'] === 'a' ? new Promise<never>(() => {}) : 'ok'),
+      },
+    })
+    const onError = vi.fn()
+    const { resolveField } = createProgrammaticResolver(mapOf(def), { onError })
+    expect(await resolveField(SCHEMA, 'x', recs('a', 'b'), 'list')).toEqual(['FB', 'ok'])
+    expect(onError).toHaveBeenCalledTimes(1)
+    expect(onError.mock.calls[0]![0]).toContain('timeout')
+  }, 2000)
+
+  it('caps per-item on_list resolution at 10 in flight across all fields of one list', async () => {
+    let cur = 0
+    let max = 0
+    const slow = async (): Promise<string> => {
+      cur++
+      max = Math.max(max, cur)
+      await new Promise((r) => setTimeout(r, 5))
+      cur--
+      return 'v'
+    }
+    const a = programmaticField({ schema: SCHEMA, field: 'a', on_list: true }, slow)
+    const b = programmaticField({ schema: SCHEMA, field: 'b', on_list: true }, slow)
+    const { resolveList } = createProgrammaticResolver(mapOf(a, b))
+    const rows = Array.from({ length: 10 }, (_, i) => ({ id: String(i) }))
+    const out = await resolveList(SCHEMA, rows)
+    expect(out.every((r) => r['a'] === 'v' && r['b'] === 'v')).toBe(true)
+    expect(max).toBe(10)
+  })
+
+  it('names the first zod issue path and message in the validation failure log', async () => {
+    const returns = z.object({ author: z.object({ name: z.string() }) })
+    const def = programmaticField(
+      { schema: SCHEMA, field: 'x', returns },
+      () => ({ author: { name: 5 } }) as never,
+    )
+    const onError = vi.fn()
+    const { resolveItem } = createProgrammaticResolver(mapOf(def), { onError })
+    await resolveItem(SCHEMA, { id: '1' })
+    expect(onError).toHaveBeenCalledTimes(1)
+    const line = onError.mock.calls[0]![0] as string
+    expect(line).toContain(`${SCHEMA}::x`)
+    expect(line).toContain('author.name')
+    expect(line).toMatch(/expected string/i)
+  })
+})
+
 describe('validateResolverBindings', () => {
   const registry = {
     content_types: {

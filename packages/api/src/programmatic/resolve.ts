@@ -163,17 +163,29 @@ async function runOne(
   }
 }
 
-// Fixed-size worker pool.
-async function runPool<T>(items: T[], limit: number, fn: (item: T) => Promise<void>): Promise<void> {
-  let i = 0
-  async function worker(): Promise<void> {
-    while (i < items.length) {
-      const idx = i++
-      await fn(items[idx]!)
+// Bounds how many tasks run at once. One limiter shared by several calls caps
+// their combined in-flight count.
+export type Limiter = <T>(task: () => Promise<T>) => Promise<T>
+
+function createLimiter(limit: number): Limiter {
+  let active = 0
+  const queue: Array<() => void> = []
+  // A finished task hands its slot straight to the next waiter, so a caller
+  // arriving in between cannot take it and push the count past `limit`.
+  const release = (): void => {
+    const next = queue.shift()
+    if (next) next()
+    else active--
+  }
+  return async function run<T>(task: () => Promise<T>): Promise<T> {
+    if (active >= limit) await new Promise<void>((r) => queue.push(r))
+    else active++
+    try {
+      return await task()
+    } finally {
+      release()
     }
   }
-  const workers = Array.from({ length: Math.min(limit, items.length) }, worker)
-  await Promise.all(workers)
 }
 
 export function createProgrammaticResolver(
@@ -208,25 +220,36 @@ export function createProgrammaticResolver(
   }
 
   // Applies `returns` to a successfully resolved value; failure → fallback.
-  function validate(
+  // A null value is served as-is: null is always allowed and never validated.
+  // Never throws: a refine that throws counts as a failed parse.
+  async function validate(
     def: ProgrammaticFieldDefinition,
     value: unknown,
-  ): { value: unknown; failed: boolean } {
-    if (!def.returns) return { value, failed: false }
-    const parsed = def.returns.safeParse(value)
-    if (parsed.success) return { value: parsed.data, failed: false }
-    onError(
-      `⚠ programmatic field ${resolverKey(def.schema, def.field)} failed: returned value does not match the declared \`returns\` schema`,
-    )
+  ): Promise<{ value: unknown; failed: boolean }> {
+    if (!def.returns || value === null) return { value, failed: false }
+    let reason: string
+    try {
+      const parsed = await def.returns.safeParseAsync(value)
+      if (parsed.success) return { value: parsed.data, failed: false }
+      const issue = parsed.error.issues[0]
+      const at = issue && issue.path.length > 0 ? ` at ${issue.path.map(String).join('.')}` : ''
+      reason = `returned value does not match the declared \`returns\` schema${at}: ${issue?.message ?? 'invalid value'}`
+    } catch (err) {
+      reason = `\`returns\` validation threw: ${err instanceof Error ? err.message : String(err)}`
+    }
+    onError(`⚠ programmatic field ${resolverKey(def.schema, def.field)} failed: ${reason}`)
     return { value: def.fallback ?? null, failed: true }
   }
 
   // Resolves one field for every record; values align to `records`. Never rejects.
+  // Per-item resolver calls run through `limit`; pass one limiter to several
+  // calls to share a single in-flight cap across them.
   async function resolveField(
     schema: string,
     field: string,
     records: readonly Record<string, unknown>[],
     mode: 'item' | 'list',
+    limit: Limiter = createLimiter(LIST_CONCURRENCY),
   ): Promise<unknown[]> {
     const def = definition(schema, field)
     const out: unknown[] = new Array(records.length).fill(null)
@@ -288,7 +311,10 @@ export function createProgrammaticResolver(
           let value: unknown = hit
           if (batch.map) {
             try {
-              const mapped = await batch.map(hit, buildContext(record))
+              const mapped = await withTimeout(
+                Promise.resolve(batch.map(hit, buildContext(record))),
+                def.timeout ?? DEFAULT_TIMEOUT_MS,
+              )
               value = mapped === undefined ? null : mapped
             } catch (err) {
               onError(
@@ -298,7 +324,7 @@ export function createProgrammaticResolver(
               return
             }
           }
-          const checked = validate(def, value)
+          const checked = await validate(def, value)
           out[i] = checked.value
           if (!checked.failed) store(i, checked.value)
         }),
@@ -306,16 +332,20 @@ export function createProgrammaticResolver(
       return out
     }
 
-    await runPool(misses, LIST_CONCURRENCY, async (i) => {
-      const ran = await runOne(def, records[i]!, onError)
-      if (ran.failed) {
-        out[i] = ran.value
-        return
-      }
-      const checked = validate(def, ran.value)
-      out[i] = checked.value
-      if (!checked.failed) store(i, checked.value)
-    })
+    await Promise.all(
+      misses.map((i) =>
+        limit(async () => {
+          const ran = await runOne(def, records[i]!, onError)
+          if (ran.failed) {
+            out[i] = ran.value
+            return
+          }
+          const checked = await validate(def, ran.value)
+          out[i] = checked.value
+          if (!checked.failed) store(i, checked.value)
+        }),
+      ),
+    )
     return out
   }
 
@@ -341,9 +371,11 @@ export function createProgrammaticResolver(
     const defs = (bySchema.get(schema) ?? []).filter((d) => d.on_list === true)
     const out = rows.map((r) => ({ ...r }))
     if (defs.length === 0) return out
+    // One cap for the whole list: every per-item field shares these 10 slots.
+    const limit = createLimiter(LIST_CONCURRENCY)
     await Promise.all(
       defs.map(async (def) => {
-        const values = await resolveField(schema, def.field, rows, 'list')
+        const values = await resolveField(schema, def.field, rows, 'list', limit)
         for (let i = 0; i < out.length; i++) out[i]![def.field] = values[i]
       }),
     )
