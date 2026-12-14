@@ -3,6 +3,7 @@ import { programmaticField } from '@bobbykim/manguito-cms-core'
 import { divergentMediaField, divergentTextField } from '../../field-keys.test-fixtures'
 import { createFieldKeyMap } from '../../field-keys'
 import { createProgrammaticResolver, resolverKey } from '../../programmatic/resolve'
+import { createProgrammaticState } from '../programmatic-loaders'
 import type { GraphQLContext } from '../context'
 import { programmaticFieldResolver, resolveFieldValue } from '../resolvers'
 
@@ -31,16 +32,24 @@ describe('GraphQL programmatic resolution with a divergent label', () => {
         ),
       ],
     ])
+    const resolver = createProgrammaticResolver(resolvers)
     return {
-      resolver: createProgrammaticResolver(resolvers),
+      resolver,
       loaders: {
         load: async (_type: string, _field: string, row: Record<string, unknown>) => {
           loaderEffect?.(row)
           return null
         },
       },
-      programmaticMemo: new WeakMap(),
+      programmatic: createProgrammaticState(resolver),
     } as unknown as GraphQLContext
+  }
+
+  // Each test hands the resolver a bare row, standing in for the root row of a
+  // single-item query: the record's labelling is under test, not list gating.
+  function asSingleRoot(ctx: GraphQLContext, parent: Record<string, unknown>): GraphQLContext {
+    ctx.programmatic.singleRoots.add(parent)
+    return ctx
   }
 
   it('hands the resolver a label-keyed record', async () => {
@@ -52,7 +61,7 @@ describe('GraphQL programmatic resolution with a divergent label', () => {
     )
     const parent = { id: 'c1', blog_title: 'Hello' }
 
-    expect(await resolve(parent, undefined, contextWith())).toBe('S:Hello|undefined')
+    expect(await resolve(parent, undefined, asSingleRoot(contextWith(), parent))).toBe('S:Hello|undefined')
     // The real row is untouched — scalar resolvers still read it by column.
     expect(parent).toEqual({ id: 'c1', blog_title: 'Hello' })
   })
@@ -72,7 +81,7 @@ describe('GraphQL programmatic resolution with a divergent label', () => {
     })
     const parent = { id: 'c1', blog_title: 'Hello', blog_hero_image: 'm1' }
 
-    expect(await resolve(parent, undefined, ctx)).toBe('S:Hello|{"id":"m1"}')
+    expect(await resolve(parent, undefined, asSingleRoot(ctx, parent))).toBe('S:Hello|{"id":"m1"}')
     expect(parent).toEqual({ id: 'c1', blog_title: 'Hello', blog_hero_image: 'm1' })
   })
 
@@ -80,6 +89,6 @@ describe('GraphQL programmatic resolution with a divergent label', () => {
     const resolve = programmaticFieldResolver('content--blog_post', 'summary')
     const parent = { id: 'c1', blog_title: 'Hello' }
 
-    expect(await resolve(parent, undefined, contextWith())).toBe('S:undefined|undefined')
+    expect(await resolve(parent, undefined, asSingleRoot(contextWith(), parent))).toBe('S:undefined|undefined')
   })
 })

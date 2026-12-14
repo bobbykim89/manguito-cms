@@ -1,4 +1,4 @@
-import { createYoga, maskError } from 'graphql-yoga'
+import { createYoga, isAsyncIterable, maskError, type Plugin } from 'graphql-yoga'
 import type { Handler } from 'hono'
 import type { SchemaRegistry, ContentRepository, VersionProjection } from '@bobbykim/manguito-cms-core'
 import type { DrizzlePostgresInstance } from '@bobbykim/manguito-cms-db'
@@ -8,6 +8,7 @@ import type { GraphQLContext } from './context.js'
 import { buildGraphQLSchema } from './schema.js'
 import { buildVersionView, type VersionView } from './version-view.js'
 import { createRelationLoaders } from './dataloaders.js'
+import { createProgrammaticState } from './programmatic-loaders.js'
 import { buildArmorPlugin, introspectionPlugin } from './security.js'
 
 export type ResolvedGraphQLOptions = {
@@ -38,6 +39,24 @@ function isClientSafeGraphQLError(error: unknown): boolean {
     current = current.originalError as typeof current
   }
   return false
+}
+
+// Adds the request's programmatic warnings (a list field without on_list) to
+// `extensions.warnings`, not `errors`: the data is still valid, and clients that
+// treat any error as a failure keep working. A streamed (async-iterable) result
+// has no single payload to extend, so it is left alone.
+function programmaticWarningsPlugin(): Plugin<GraphQLContext> {
+  return {
+    onExecute({ args }) {
+      return {
+        onExecuteDone({ result, setResult }) {
+          const warnings = args.contextValue.programmatic.warnings()
+          if (warnings.length === 0 || isAsyncIterable(result)) return
+          setResult({ ...result, extensions: { ...result.extensions, warnings } })
+        },
+      }
+    },
+  }
 }
 
 export function createGraphQLHandler(
@@ -94,14 +113,14 @@ export function createGraphQLHandler(
     // plugin shapes aren't part of its public typings; Yoga's `plugins` option only
     // accepts its own `Plugin` type, so the cast bridges the two.
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    plugins: [...(plugins as any[]), introspectionPlugin(options.introspection)],
+    plugins: [...(plugins as any[]), introspectionPlugin(options.introspection), programmaticWarningsPlugin()],
     context: (): GraphQLContext => ({
       db,
       registry,
       repos,
       resolver,
       loaders: createRelationLoaders(db, registry),
-      programmaticMemo: new WeakMap(),
+      programmatic: createProgrammaticState(resolver),
     }),
   })
 

@@ -2,6 +2,7 @@ import type { DrizzlePostgresInstance } from '@bobbykim/manguito-cms-db'
 import type { SchemaRegistry, ContentRepository } from '@bobbykim/manguito-cms-core'
 import type { ProgrammaticResolver } from '../programmatic/resolve.js'
 import type { RelationLoaders } from './dataloaders.js'
+import type { ProgrammaticState } from './programmatic-loaders.js'
 
 export interface GraphQLContext {
   db: DrizzlePostgresInstance
@@ -9,7 +10,7 @@ export interface GraphQLContext {
   repos: Record<string, ContentRepository<unknown>>
   resolver: ProgrammaticResolver
   loaders: RelationLoaders
-  // Per-request memo: a parent row → its resolveItem() promise (all programmatic
-  // fields computed once per parent, only when the first is selected).
-  programmaticMemo: WeakMap<object, Promise<Record<string, unknown>>>
+  // Per-request programmatic state: single-root rows, built records, one
+  // loader per (type, field), and the warnings the response carries.
+  programmatic: ProgrammaticState
 }

@@ -4,6 +4,7 @@ import type { GraphQLContext } from './context.js'
 import { translateFilters } from './filters.js'
 import { isColumnBacked, type FieldKeyMap } from '../field-keys.js'
 import { isUuid } from '../uuid.js'
+import { graphqlTypeName, toCamelCase } from './naming.js'
 
 type Row = Record<string, unknown>
 
@@ -51,13 +52,27 @@ export function programmaticFieldResolver(
   mediaFieldNames: readonly string[] = [],
   fieldKeys?: FieldKeyMap
 ) {
+  const field = `${graphqlTypeName(typeName)}.${toCamelCase(schemaFieldName)}`
   return async (parent: Row, _args: unknown, ctx: GraphQLContext): Promise<unknown> => {
-    let p = ctx.programmaticMemo.get(parent)
-    if (!p) {
-      p = resolveProgrammaticRow(typeName, parent, ctx, mediaFieldNames, fieldKeys)
-      ctx.programmaticMemo.set(parent, p)
+    const state = ctx.programmatic
+    // Only the root row of a single-item query resolves a field without
+    // on_list. A collection row, or any row reached through a relation, costs
+    // one resolver call per row, so it resolves to null and warns once.
+    if (!state.singleRoots.has(parent) && ctx.resolver.definition(typeName, schemaFieldName)?.on_list !== true) {
+      state.warn({
+        code: 'PROGRAMMATIC_NOT_ON_LIST',
+        message: `${field} is not resolved in lists. Set on_list: true in its programmaticField to enable it.`,
+        field,
+      })
+      return null
     }
-    return (await p)[schemaFieldName]
+    let record = state.records.get(parent)
+    if (!record) {
+      record = buildProgrammaticRecord(typeName, parent, ctx, mediaFieldNames, fieldKeys)
+      state.records.set(parent, record)
+    }
+    // Resolves only this field: an unselected sibling never runs.
+    return state.load(typeName, schemaFieldName, await record)
   }
 }
 
@@ -82,7 +97,10 @@ export function programmaticFieldResolver(
 // projection to double up with: every other field resolves per field by column
 // (resolveFieldValue), so this copy is the only mapped row, and it is mapped
 // strictly after the media loaders have run.
-async function resolveProgrammaticRow(
+//
+// The record built from a single-root parent joins `singleRoots` too, so the
+// field loader resolves it in 'item' mode (programmatic-loaders.ts).
+async function buildProgrammaticRecord(
   typeName: string,
   parent: Row,
   ctx: GraphQLContext,
@@ -91,13 +109,15 @@ async function resolveProgrammaticRow(
 ): Promise<Record<string, unknown>> {
   const toLabels = (row: Row): Row => (fieldKeys ? fieldKeys.toLabels(row) : row)
 
-  if (mediaFieldNames.length === 0) return ctx.resolver.resolveItem(typeName, toLabels(parent))
-
   const enriched: Row = { ...parent }
-  await Promise.all(mediaFieldNames.map((name) => ctx.loaders.load(typeName, name, enriched)))
+  if (mediaFieldNames.length > 0) {
+    await Promise.all(mediaFieldNames.map((name) => ctx.loaders.load(typeName, name, enriched)))
+  }
   // The loaders resolve each media object IN PLACE under its storage column,
   // so toLabels carries it to its label like any scalar.
-  return ctx.resolver.resolveItem(typeName, toLabels(enriched))
+  const record = toLabels(enriched)
+  if (ctx.programmatic.singleRoots.has(parent)) ctx.programmatic.singleRoots.add(record)
+  return record
 }
 
 type CollectionArgs = {
@@ -146,11 +166,18 @@ export function collectionResolver(
   }
 }
 
+// The row a single-item root query returns is the one place a programmatic
+// field without on_list resolves (see programmaticFieldResolver).
+function markSingleRoot(ctx: GraphQLContext, row: Row | null): Row | null {
+  if (row) ctx.programmatic.singleRoots.add(row)
+  return row
+}
+
 export function singleBySlugResolver(typeName: string) {
   return async (_root: unknown, args: { slug: string }, ctx: GraphQLContext): Promise<Row | null> => {
     const repo = ctx.repos[typeName]!
     const item = (await repo.findBySlug(args.slug)) as Row | null
-    return isPublished(item) ? item : null
+    return markSingleRoot(ctx, isPublished(item) ? item : null)
   }
 }
 
@@ -158,7 +185,7 @@ export function singletonResolver(typeName: string) {
   return async (_root: unknown, _args: unknown, ctx: GraphQLContext): Promise<Row | null> => {
     const repo = ctx.repos[typeName]!
     const result = await repo.findMany({ published_only: true, page: 1, per_page: 1 })
-    return (result.data[0] as Row | undefined) ?? null
+    return markSingleRoot(ctx, (result.data[0] as Row | undefined) ?? null)
   }
 }
 
@@ -168,6 +195,6 @@ export function taxonomySingleResolver(typeName: string) {
     if (!isUuid(args.id)) return null
     const repo = ctx.repos[typeName]!
     const item = (await repo.findOne(args.id)) as Row | null
-    return isPublished(item) ? item : null
+    return markSingleRoot(ctx, isPublished(item) ? item : null)
   }
 }

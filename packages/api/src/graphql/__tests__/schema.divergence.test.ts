@@ -11,6 +11,7 @@ import { buildGraphQLSchema } from '../schema'
 import type { GraphQLContext } from '../context'
 import { createFieldKeyMap } from '../../field-keys'
 import { createProgrammaticResolver, resolverKey } from '../../programmatic/resolve'
+import { createProgrammaticState } from '../programmatic-loaders'
 import {
   divergentParagraphType,
   divergentTargetType,
@@ -158,20 +159,21 @@ function paragraphCtx(): GraphQLContext {
   const resolvers = new Map([
     [
       resolverKey('paragraph--card', 'summary'),
-      programmaticField({ schema: 'paragraph--card', field: 'summary' }, (ctx) =>
+      programmaticField({ schema: 'paragraph--card', field: 'summary', on_list: true }, (ctx) =>
         `S:${String(ctx.get('title'))}`
       ),
     ],
   ])
+  const resolver = createProgrammaticResolver(resolvers)
   return {
     repos: { 'content--post': repo },
-    resolver: createProgrammaticResolver(resolvers),
+    resolver,
     // Stand in for the paragraph dataloader: hands back storage-keyed child rows.
     loaders: {
       load: async (_type: string, field: string) =>
         field === 'cards' ? [{ id: 'p1', blog_title: 'Card One' }] : null,
     },
-    programmaticMemo: new WeakMap(),
+    programmatic: createProgrammaticState(resolver),
   } as unknown as GraphQLContext
 }
 

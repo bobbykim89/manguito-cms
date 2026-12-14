@@ -6,6 +6,7 @@ import { buildGraphQLSchema } from '../schema'
 import type { GraphQLContext } from '../context'
 import { createFieldKeyMap } from '../../field-keys'
 import { createProgrammaticResolver, resolverKey } from '../../programmatic/resolve'
+import { createProgrammaticState } from '../programmatic-loaders'
 import {
   divergentMediaField,
   divergentTargetType,
@@ -141,7 +142,7 @@ describe('GraphQL schema — tombstoned MEDIA field', () => {
     const resolvers = new Map([
       [
         resolverKey('content--category', 'summary'),
-        programmaticField({ schema: 'content--category', field: 'summary' }, (ctx) =>
+        programmaticField({ schema: 'content--category', field: 'summary', on_list: true }, (ctx) =>
           `S:${String(ctx.get('title'))}`
         ),
       ],
@@ -152,16 +153,17 @@ describe('GraphQL schema — tombstoned MEDIA field', () => {
         meta: { total: 1, page: 1, per_page: 10, total_pages: 1, has_next: false, has_prev: false },
       }),
     }
+    const resolver = createProgrammaticResolver(resolvers)
     const ctx = {
       repos: { 'content--category': repo },
-      resolver: createProgrammaticResolver(resolvers),
+      resolver,
       loaders: {
         load: async (_type: string, field: string) => {
           loaded.push(field)
           return null
         },
       },
-      programmaticMemo: new WeakMap(),
+      programmatic: createProgrammaticState(resolver),
     } as unknown as GraphQLContext
 
     const result = await graphql({
