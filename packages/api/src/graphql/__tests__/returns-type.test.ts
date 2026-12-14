@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { GraphQLObjectType, GraphQLSchema, GraphQLString, printType } from 'graphql'
+import { graphql, GraphQLObjectType, GraphQLSchema, GraphQLString, printType } from 'graphql'
 import { z } from 'zod'
 import { graphqlTypeFromReturns } from '../returns-type'
 
@@ -91,6 +91,8 @@ describe('graphqlTypeFromReturns', () => {
     expect(() => build(returns)).toThrow(PATH)
     expect(() => build(returns)).toThrow('remove returns')
     expect(() => build(returns)).toThrow("'union'")
+    // The suggested fix clears the error.
+    expect(() => build(z.object({ v: z.string() }))).not.toThrow()
   })
 
   it('throws when two keys camelCase to the same name', () => {
@@ -98,8 +100,29 @@ describe('graphqlTypeFromReturns', () => {
     expect(() => build(z.object({ blog_id: z.string(), blogRef: z.string() }))).not.toThrow()
   })
 
-  it('throws when a key camelCases to an invalid name', () => {
+  it('throws when a key camelCases to an invalid name, and builds once renamed', () => {
     expect(() => build(z.object({ '1st': z.string() }))).toThrow(/valid GraphQL field name/)
+    expect(() => build(z.object({ first: z.string() }))).not.toThrow()
+  })
+
+  it('reads each member from its original snake_case key, nested included', async () => {
+    const type = build(
+      z.object({ blog_id: z.string(), the_author: z.object({ full_name: z.string() }) })
+    )
+    const schema = new GraphQLSchema({
+      query: new GraphQLObjectType({
+        name: 'Query',
+        fields: {
+          post: {
+            type,
+            resolve: () => ({ blog_id: 'x', the_author: { full_name: 'Ann' } }),
+          },
+        },
+      }),
+    })
+    const result = await graphql({ schema, source: '{ post { blogId theAuthor { fullName } } }' })
+    expect(result.errors).toBeUndefined()
+    expect(result.data).toEqual({ post: { blogId: 'x', theAuthor: { fullName: 'Ann' } } })
   })
 
   it('registers each generated name and propagates a collision', () => {

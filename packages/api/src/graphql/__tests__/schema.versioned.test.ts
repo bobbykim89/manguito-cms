@@ -474,31 +474,69 @@ describe("buildGraphQLSchema — the programmatic record on an older version spe
 })
 
 describe('buildGraphQLSchema — typed programmatic fields across versions', () => {
-  it('builds each version with the same generated type name', () => {
-    const typedRegistry = {
-      ...registry,
-      content_types: {
+  const external = {
+    name: 'external',
+    label: 'External',
+    field_type: 'programmatic',
+    required: false,
+    db_column: { column_name: 'external', column_type: 'jsonb', nullable: true },
+    ui_component: { component: 'none' },
+  } as unknown as ParsedField
+  const typedType: ParsedContentType = { ...CURRENT_TYPE, fields: [...CURRENT_TYPE.fields, external] }
+  const typedRegistry = {
+    ...registry,
+    content_types: { 'content--category': typedType },
+  } as unknown as SchemaRegistry
+  const definition = () => ({ returns: z.object({ title: z.string() }) })
+
+  function typedSchemaFor(projection: VersionProjection, exposedAs: string) {
+    const withField: VersionProjection = {
+      ...projection,
+      types: {
         'content--category': {
-          ...CURRENT_TYPE,
           fields: [
-            ...CURRENT_TYPE.fields,
-            {
-              name: 'external',
-              label: 'External',
-              field_type: 'programmatic',
-              required: false,
-              db_column: null,
-              ui_component: { component: 'none' },
-            } as unknown as ParsedField,
+            ...projection.types['content--category']!.fields,
+            { column_name: 'external', exposed_as: exposedAs, required: false },
           ],
         },
       },
-    } as unknown as SchemaRegistry
-    const definition = () => ({ returns: z.object({ title: z.string() }) })
-    const build = () => buildGraphQLSchema(typedRegistry, {}, undefined, {}, definition)
-    const first = printSchema(build())
-    const second = printSchema(build())
-    expect(first).toContain('type CategoryExternal {')
-    expect(second).toBe(first)
+    }
+    const currentProjection: VersionProjection = {
+      ...V3,
+      types: {
+        'content--category': {
+          fields: [
+            ...V3.types['content--category']!.fields,
+            { column_name: 'external', exposed_as: 'external', required: false },
+          ],
+        },
+      },
+    }
+    const view = buildVersionView({
+      registry: typedRegistry,
+      projection: withField,
+      currentProjection,
+      currentVersion: 'v3',
+    })
+    const maps = {
+      'content--category': createFieldKeyMapFromProjection(
+        withField.types['content--category']!,
+        typedType.fields
+      ),
+    }
+    return buildGraphQLSchema(typedRegistry, maps, view, maps, definition)
+  }
+
+  it('builds each version with its own instance of the same type name', () => {
+    const v1 = typedSchemaFor(V1, 'legacy_external')
+    const v3 = typedSchemaFor(V3, 'external')
+    expect(printSchema(v1)).toContain('legacyExternal: CategoryExternal')
+    expect(printSchema(v3)).toContain('external: CategoryExternal')
+    const t1 = v1.getType('CategoryExternal')
+    const t3 = v3.getType('CategoryExternal')
+    expect(t1).toBeDefined()
+    expect(t3).toBeDefined()
+    // Module-level state would hand both schemas one shared instance.
+    expect(t1).not.toBe(t3)
   })
 })
