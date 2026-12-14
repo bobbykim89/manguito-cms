@@ -111,4 +111,17 @@ describe('manguito validate — manguito-env.d.ts', () => {
     const fixed = await validate()
     expect(fixed.stdout).not.toContain(NO_SRC)
   })
+
+  it('leaves the tsconfig warning to the missing-file warning while the file does not exist', async () => {
+    // MUTATION: check tsconfig even when the file is missing. Only the
+    // missing-file warning applies until `manguito types` writes the file,
+    // which then runs the tsconfig check itself.
+    fs.writeFileSync(path.join(project.root, 'tsconfig.json'), JSON.stringify({ include: ['manguito.config.ts'] }))
+
+    const result = await validate()
+
+    expect(result.exitCode).toBeNull()
+    expect(result.stdout).toContain(MISSING)
+    expect(result.stdout).not.toContain('does not include src/manguito-env.d.ts')
+  })
 })

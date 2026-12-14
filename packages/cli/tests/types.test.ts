@@ -73,6 +73,20 @@ describe('manguito types', () => {
     expect(fs.statSync(envFile()).mtime.getTime()).toBe(past.getTime())
   })
 
+  it('does not rewrite a CRLF copy of the current file', async () => {
+    // MUTATION: compare bytes exactly in writeManguitoEnv. On a CRLF checkout
+    // it then rewrites the file and reports a change, though validate calls
+    // the same file current.
+    await run(() => runTypes({}, { cwd: project.root }))
+    const crlf = fs.readFileSync(envFile(), 'utf8').replace(/\n/g, '\r\n')
+    fs.writeFileSync(envFile(), crlf)
+
+    const result = await run(() => runTypes({}, { cwd: project.root }))
+
+    expect(result.stdout).toContain('src/manguito-env.d.ts is up to date')
+    expect(fs.readFileSync(envFile(), 'utf8')).toBe(crlf)
+  })
+
   it('exits 1 and leaves the file untouched when schemas fail to parse', async () => {
     // MUTATION: write the file before checking the parse result.
     fs.mkdirSync(path.dirname(envFile()), { recursive: true })
@@ -121,5 +135,35 @@ describe('manguito types', () => {
     const included = await run(() => runTypes({}, { cwd: project.root }))
     expect(included.exitCode).toBeNull()
     expect(included.stdout).not.toContain(NO_TSCONFIG_SRC)
+  })
+
+  it('warns when "files" lists only other files and there is no "include"', async () => {
+    // MUTATION: treat an absent "include" as covering everything. With "files"
+    // set, TypeScript then loads only the listed files, so the types have no effect.
+    writeTsconfig(JSON.stringify({ files: ['manguito.config.ts'] }))
+    const result = await run(() => runTypes({}, { cwd: project.root }))
+    expect(result.exitCode).toBeNull()
+    expect(result.stdout).toContain(NO_TSCONFIG_SRC)
+  })
+
+  it.each([['src/**/*.ts'], ['src/*'], ['.'], ['**/*.ts']])(
+    'does not warn when "include" is %s',
+    async (pattern) => {
+      // MUTATION: match "include" entries against a fixed list of spellings
+      // instead of resolving them as TypeScript does. Each of these globs
+      // loads the file, but none is in such a list.
+      writeTsconfig(JSON.stringify({ include: ['manguito.config.ts', pattern] }))
+      const result = await run(() => runTypes({}, { cwd: project.root }))
+      expect(result.exitCode).toBeNull()
+      expect(fs.existsSync(envFile())).toBe(true)
+      expect(result.stdout).not.toContain(NO_TSCONFIG_SRC)
+    }
+  )
+
+  it('warns when "exclude" removes the file that "include" covers', async () => {
+    // MUTATION: read "include" and ignore "exclude".
+    writeTsconfig(JSON.stringify({ include: ['src'], exclude: ['src/*.d.ts'] }))
+    const result = await run(() => runTypes({}, { cwd: project.root }))
+    expect(result.stdout).toContain(NO_TSCONFIG_SRC)
   })
 })
