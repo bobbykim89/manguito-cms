@@ -44,7 +44,7 @@ programmaticField({
 
 // batch.match.field is the schema's matchable fields.
 const fetch = () => []
-// @ts-expect-error summary is nullable, so not matchable
+// @ts-expect-error summary is not in the fixture's matchable
 programmaticField({ schema: 'content--post', field: 'ext', batch: { fetch, match: { field: 'summary', key: 'k' } } })
 // @ts-expect-error slug is not a field of taxonomy--tag
 programmaticField({ schema: 'taxonomy--tag', field: 'count', batch: { fetch, match: { field: 'slug', key: 'k' } } })

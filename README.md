@@ -283,6 +283,7 @@ Consumers on the unversioned `/api/...` path follow the working schema and see a
 | `manguito build` | `--env <path>` | Codegen + compile to `dist/` |
 | `manguito start` | `--env <path>` | Run production server from `dist/` |
 | `manguito validate` | `--env <path>` | Parse & validate schemas, config, roles, routes |
+| `manguito types` | `--env <path>` | Generate `src/manguito-env.d.ts` from the schemas |
 | `manguito version:list` | `--env <path>` | List live API versions and how far each is behind |
 | `manguito version:diff` | `--env <path>` | Show what `version:create` would freeze |
 | `manguito version:create` | `--env`, `--yes` | Freeze the working schema as the next version |

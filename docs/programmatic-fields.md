@@ -153,8 +153,8 @@ request shows the type change beside the schema change. Do not edit it by hand.
 The file is plain TypeScript with 2-space indents, single quotes and no
 semicolons. If your formatter rewrites it anyway, add
 `src/manguito-env.d.ts` to the formatter's ignore file (for example
-`.prettierignore`). `manguito validate` compares the file byte for byte, so a
-reformatted file is reported as out of date.
+`.prettierignore`). `manguito validate` compares the file byte for byte, apart from
+line endings, so a reformatted file is reported as out of date.
 
 Without the file, nothing breaks. `schema` and `field` accept any string, and
 `ctx.get` returns `unknown`.
@@ -175,7 +175,10 @@ Without the file, nothing breaks. `schema` and `field` accept any string, and
 `manguito types`.
 
 `manguito types` and `manguito validate` also warn when `tsconfig.json` does
-not load the file. Add `src` to its `include`:
+not load the file. They resolve `tsconfig.json` as TypeScript does, so any
+`include` glob that matches the file counts (`src/**/*.ts`, `.`), and
+`exclude`, `files` and `extends` apply. `validate` checks only once the file
+exists. To fix the warning, add `src` to `include`:
 
 ```json
 { "include": ["manguito.config.ts", "src"] }
@@ -205,7 +208,7 @@ resolvers, such as a field that can be `null`.
 | `enum` | a union of its allowed values (`string` if none) |
 | `image`, `video`, `file` | `MediaValue \| Omit<MediaValue, 'reference_count'>` (GraphQL media has no `reference_count`) |
 | `reference`, `paragraph` | `unknown` (REST and GraphQL hand over different things) |
-| system fields | `id`, `slug`, `base_path_id` and the other uuid fields are `string`, `published` is `boolean`, `created_at` and `updated_at` are `string` |
+| system fields | `id`, `slug`, `base_path_id` and the other system text fields are `string`, `published` is `boolean`, `created_at` and `updated_at` are `string` |
 
 A type gets `| null` when the database column allows null. That follows the
 column, not the schema's `nullable`: an optional boolean is `NOT NULL`, so it

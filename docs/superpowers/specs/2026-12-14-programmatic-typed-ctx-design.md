@@ -1,6 +1,6 @@
 # Typed `ctx` for programmatic resolvers — design
 
-**Status:** Draft, awaiting maintainer approval.
+**Status:** Approved and implemented (branch feat/programmatic-typed-ctx).
 
 ## Intent
 
@@ -183,12 +183,14 @@ AGENTS.md is about npm dependencies).
 | `manguito build` | Unchanged. The types don't affect runtime. |
 
 `manguito types` and `validate` also warn when the project's `tsconfig.json`
-doesn't load the file: neither `include` nor `files` has an entry covering
-`src/manguito-env.d.ts` (`src`, `src/**/*`, `**/*`, the file itself, or no
-`include` at all, which is TypeScript's default of everything). Without the
-warning, an existing project whose tsconfig skips `src` would get a file nothing
-reads, and nothing would say so. The check is a simple pattern match, not a run
-of `tsc`; an unusual pattern may warn when it needn't.
+doesn't load the file. The check resolves the tsconfig with TypeScript's own
+API (`ts.parseJsonConfigFileContent`) and looks for `src/manguito-env.d.ts` in
+the resulting file list, so `include` globs, `exclude`, `files` and `extends`
+count exactly as they do for `tsc`. TypeScript lists only files that exist, so
+the check is skipped while the file is missing: `validate`'s missing-file
+warning covers that case, and `types` runs the check after writing the file.
+Without the warning, an existing project whose tsconfig skips `src` would get a
+file nothing reads, and nothing would say so.
 
 Per AGENTS.md, each message that suggests a fix needs a test that applies the fix
 and shows the error or warning clears.

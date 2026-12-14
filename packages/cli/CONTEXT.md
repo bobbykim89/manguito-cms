@@ -30,6 +30,10 @@ _Avoid_: serve, run
 The read-only lint command — parses config and all schema/roles/routes files, exits non-zero on any error, writes nothing. It also checks the version model and rejects the same version errors as `build`.
 _Avoid_: check, lint, verify
 
+**types**:
+Parses the schemas and writes `src/manguito-env.d.ts`, the generated declaration file that types programmatic resolvers' `ctx`, only when its content would change. Warns when `tsconfig.json` does not load the file. `dev` writes the same file; `validate` fails when it is stale.
+_Avoid_: codegen, typegen, generate types
+
 **version:diff**:
 Compares the highest-numbered snapshot against the working schema and prints what `version:create` would freeze — fields added, renamed, tombstoned, or restored — or says plainly that nothing changed.
 _Avoid_: compare, changelog
@@ -43,7 +47,7 @@ Read-only. Lists every live version oldest first, with its REST path and how man
 _Avoid_: status, versions
 
 **version:retire**:
-Deletes a version's snapshot. Computes the tombstones the retirement would orphan *before* deleting anything, and names the fields the caller must then delete — it does not edit schema files itself, because the CLI writes only to generated locations.
+Deletes a version's snapshot. Computes the tombstones the retirement would orphan *before* deleting anything, and names the fields the caller must then delete — it does not edit schema files itself, because the CLI never edits a file the author maintains: it writes generated files (`.manguito/`, `dist/`, `src/manguito-env.d.ts`) and creates new ones (`init`'s scaffold, `version:create`'s snapshots).
 _Avoid_: delete version, prune
 
 ### Orchestration concepts
