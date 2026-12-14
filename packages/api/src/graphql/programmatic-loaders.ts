@@ -10,8 +10,8 @@ export type ProgrammaticWarning = {
 export type ProgrammaticState = {
   // Rows returned by a single-item root query (post(slug:), a singleton, a
   // taxonomy by id). Only these resolve a field without `on_list`. The record
-  // built from such a row is added too, so the loader can tell a lone
-  // single-item load (mode 'item') from a one-row list (mode 'list').
+  // built from such a row is added too, so the loader can tell single-item
+  // loads (mode 'item') from list loads, a one-row list included (mode 'list').
   singleRoots: WeakSet<object>
   // Parent row → the labelled, media-enriched record a resolver reads. Built
   // once per parent however many programmatic fields are selected on it.
@@ -39,12 +39,14 @@ export function createProgrammaticState(resolver: ProgrammaticResolver): Program
     let dl = loaders.get(key)
     if (!dl) {
       dl = new DataLoader<ProgrammaticRecord, unknown>(
+        // 'item' only when every record comes from a single-item root: two
+        // aliased roots loaded in one tick still take the per-item resolver.
         (keys) =>
           resolver.resolveField(
             typeName,
             field,
             keys,
-            keys.length === 1 && singleRoots.has(keys[0]!) ? 'item' : 'list'
+            keys.every((k) => singleRoots.has(k)) ? 'item' : 'list'
           ),
         // Records are fresh objects per parent, so a cache keyed on them never
         // hits; two rows with the same id are two keys in one batch.

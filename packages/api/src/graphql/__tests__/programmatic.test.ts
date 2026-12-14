@@ -242,6 +242,72 @@ describe('GraphQL programmatic fields — batching', () => {
   })
 })
 
+// A field with BOTH resolve and batch: a single item takes the per-item
+// resolver, a list takes one batch.fetch (the spec's "Which resolver runs where").
+describe('GraphQL programmatic fields — item vs list mode', () => {
+  function bothField(counts: { resolve: number; fetch: number }) {
+    return programmaticField(
+      {
+        schema: SCHEMA,
+        field: 'reading_time',
+        on_list: true,
+        batch: {
+          fetch: (records) => {
+            counts.fetch++
+            return records.map((r) => ({ _id: r['id'], minutes: 9 }))
+          },
+          match: { field: 'id', key: '_id' },
+          map: (upstream) => upstream['minutes'] as number,
+        },
+      },
+      () => {
+        counts.resolve++
+        return 5
+      }
+    )
+  }
+
+  it('uses resolve, never fetch, on a single-item query', async () => {
+    const counts = { resolve: 0, fetch: 0 }
+    const app = buildApp([bothField(counts)], postRows(['1', '2']))
+
+    const body = await post(app, '{ post(slug: "s0") { readingTime } }')
+
+    expect(body.errors).toBeUndefined()
+    expect(body.data.post.readingTime).toBe(5)
+    // MUTATION: always pass 'list', or drop singleRoots.add(record) → fetch runs.
+    expect(counts).toEqual({ resolve: 1, fetch: 0 })
+  })
+
+  it('uses one fetch, never resolve, for a list', async () => {
+    const counts = { resolve: 0, fetch: 0 }
+    const app = buildApp([bothField(counts)], postRows(['1', '2', '3']))
+
+    const body = await post(app, LIST_READING)
+
+    expect(body.errors).toBeUndefined()
+    expect(body.data.posts.data).toEqual([{ readingTime: 9 }, { readingTime: 9 }, { readingTime: 9 }])
+    expect(counts).toEqual({ resolve: 0, fetch: 1 })
+  })
+
+  it('uses resolve per root, never fetch, for two aliased single-item queries', async () => {
+    const counts = { resolve: 0, fetch: 0 }
+    const app = buildApp([bothField(counts)], postRows(['1', '2']))
+
+    const body = await post(
+      app,
+      '{ a: post(slug: "s0") { readingTime } b: post(slug: "s1") { readingTime } }'
+    )
+
+    expect(body.errors).toBeUndefined()
+    expect(body.data.a.readingTime).toBe(5)
+    expect(body.data.b.readingTime).toBe(5)
+    // MUTATION: `keys.length === 1 && …` → both roots share one batch, run
+    // in 'list' mode and call fetch.
+    expect(counts).toEqual({ resolve: 2, fetch: 0 })
+  })
+})
+
 describe('GraphQL programmatic fields — on_list', () => {
   const WARNING = {
     code: 'PROGRAMMATIC_NOT_ON_LIST',
