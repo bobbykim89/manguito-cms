@@ -88,19 +88,25 @@ export function runDrizzleKit(
       shell: windows,
       stdio: terminal ? 'inherit' : ['ignore', 'pipe', 'pipe'],
     })
-    const watch = createOutputWatch(DRIZZLE_NO_TTY)
-    const forward = (stream: NodeJS.ReadableStream | null, to: NodeJS.WritableStream): void => {
+    // One watch per stream: chunks of the two interleave, so a line split on
+    // one stream may have the other's output land between its halves.
+    const watches = [createOutputWatch(DRIZZLE_NO_TTY), createOutputWatch(DRIZZLE_NO_TTY)]
+    const forward = (
+      stream: NodeJS.ReadableStream | null,
+      to: NodeJS.WritableStream,
+      watch: ReturnType<typeof createOutputWatch>,
+    ): void => {
       stream?.setEncoding('utf8')
       stream?.on('data', (chunk: string) => {
         to.write(chunk)
         watch.push(chunk)
       })
     }
-    forward(child.stdout, process.stdout)
-    forward(child.stderr, process.stderr)
+    forward(child.stdout, process.stdout, watches[0]!)
+    forward(child.stderr, process.stderr, watches[1]!)
     child.on('error', reject)
     child.on('close', (status, signal) => {
-      if (watch.found()) reject(new Error(NEEDS_TERMINAL_MESSAGES[code]))
+      if (watches.some((w) => w.found())) reject(new Error(NEEDS_TERMINAL_MESSAGES[code]))
       else if (status !== 0) {
         reject(new Error(`drizzle-kit ${args[0]} exited with ${signal ?? `status ${String(status)}`}`))
       } else resolve()
