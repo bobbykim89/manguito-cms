@@ -135,6 +135,17 @@ describe('runDrizzleKit: errors drizzle-kit prints', () => {
     expect((await run())?.message).toBe(`${GENERATE}Error: boom`)
   })
 
+  it("finds pg's lowercase error line", async () => {
+    // pg-protocol's DatabaseError has name 'error', so drizzle-kit push's
+    // console.error of a failed statement prints "error: …".
+    // MUTATION: match only names ending in "Error". A push whose statement
+    // failed partway then passes silently.
+    childWriting([['stderr', 'error: column "x" of relation "y" contains null values\n    at x\n']])
+    expect((await run(['push', '--config=x.ts'], PUSH_NEEDS_TERMINAL))?.message).toMatch(
+      /First error: error: column "x" of relation "y" contains null values$/,
+    )
+  })
+
   it('ignores a Node warning on stderr', async () => {
     // MUTATION: fail on any stderr output. Node's own warnings would then
     // fail a migration that succeeded.

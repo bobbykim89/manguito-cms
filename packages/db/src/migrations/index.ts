@@ -53,10 +53,11 @@ function drizzleKitFailedMessage(command: string | undefined, firstError: string
 }
 
 // A line console.error prints for an Error: its name ("Error", "TypeError",
-// …) followed by ":", whitespace (Node's "Error [ERR_X]: …") or "[". Node's
-// own warnings ("(node:123) [DEP0040] DeprecationWarning: …") and esbuild's
-// "…/schema.ts:2:49: ERROR: …" don't start with one.
-const ERROR_LINE = /^[A-Za-z]*Error[:\s[]/
+// …) followed by ":", whitespace (Node's "Error [ERR_X]: …") or "[". pg's
+// DatabaseError is named "error", so a push statement that fails prints
+// "error: …". Node's own warnings ("(node:123) [DEP0040] DeprecationWarning:
+// …") and esbuild's "…/schema.ts:2:49: ERROR: …" don't start with one.
+const ERROR_LINE = /^(?:[A-Za-z]*Error|error)[:\s[]/
 
 // Finds the first error line in a stream, holding only the current partial
 // line, so a line split across chunks is still found.

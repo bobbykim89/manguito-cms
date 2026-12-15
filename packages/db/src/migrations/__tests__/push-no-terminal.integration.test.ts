@@ -138,4 +138,29 @@ describe('runDevMigration without a terminal', () => {
       /^DRIZZLE_KIT_FAILED: drizzle-kit push reported an error, and the database may be partly changed\. Its output is above\. First error: Error: Transform failed/,
     )
   })
+
+  it('throws DRIZZLE_KIT_FAILED when a statement fails partway', async () => {
+    // drizzle-kit push runs its statements without a transaction; when one
+    // fails, pg prints "error: …" (DatabaseError's name is 'error') and
+    // drizzle-kit exits 0.
+    // MUTATION: match only names ending in "Error". `manguito dev` then
+    // reports the schema applied over a database that rejected it.
+    // Keeps every column, so drizzle-kit has no question to ask: only the
+    // type change, which the existing text can't be cast to.
+    writeSchema('title', 'summary')
+    await runDevMigration(CONFIG_PATH)
+    await onPushDb(`INSERT INTO posts (id, title) VALUES ('partway', 'not a number')`)
+    writeFileSync(
+      SCHEMA_PATH,
+      [
+        "import { pgTable, text, integer } from 'drizzle-orm/pg-core'",
+        "export const posts = pgTable('posts', { id: text('id').primaryKey(), title: integer('title'), summary: text('summary') })",
+        '',
+      ].join('\n'),
+    )
+
+    await expect(runDevMigration(CONFIG_PATH)).rejects.toThrow(
+      /^DRIZZLE_KIT_FAILED: drizzle-kit push reported an error, and the database may be partly changed\. .*First error: error: /,
+    )
+  })
 })
