@@ -1,6 +1,6 @@
 # Mount the admin API under `admin.prefix`
 
-**Status:** Draft, awaiting approval.
+**Status:** Approved.
 **Size:** Medium. One idea, the admin API's root, threaded through the api and
 the cli. The admin SPA itself doesn't change. Fixes
 [#171](https://github.com/bobbykim89/manguito-cms/issues/171).
