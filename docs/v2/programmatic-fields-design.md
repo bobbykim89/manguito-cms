@@ -1,7 +1,7 @@
 # Programmatic Fields — Design
 
 **Date:** 2026-07-12
-**Status:** Approved design (pre-implementation)
+**Status:** Delivered. User guide: [`../programmatic-fields.md`](../programmatic-fields.md). Open items: [backlog](backlog.md).
 **Scope:** Add a `programmatic` field type whose value is computed at read time by a
 user-authored TypeScript resolver, instead of being stored in the database.
 

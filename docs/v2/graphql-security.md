@@ -1,7 +1,7 @@
 # GraphQL Module — Security & Damage Control
 
 **Date:** 2026-07-18
-**Status:** Approved design (pre-implementation)
+**Status:** Delivered. User guide: [`../graphql.md`](../graphql.md). Open items: [backlog](backlog.md).
 
 Back to the [index](./graphql-module.md).
 
