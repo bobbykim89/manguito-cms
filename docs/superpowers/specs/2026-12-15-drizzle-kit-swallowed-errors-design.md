@@ -1,8 +1,8 @@
 # Fail when drizzle-kit prints an error and exits 0
 
-**Status:** Approved.
+**Status:** Approved and implemented (branch fix/drizzle-kit-swallowed-errors).
 **Size:** Small change. Fixes [#161](https://github.com/bobbykim89/manguito-cms/issues/161),
-listed in [the v2 backlog](../../v2/backlog.md) §1.
+which was listed in [the v2 backlog](../../v2/backlog.md) §1 and removed when this shipped.
 
 ## Why
 
