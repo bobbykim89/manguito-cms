@@ -1,6 +1,6 @@
 # Fail when drizzle-kit prints an error and exits 0
 
-**Status:** Draft, awaiting approval.
+**Status:** Approved.
 **Size:** Small change. Fixes [#161](https://github.com/bobbykim89/manguito-cms/issues/161),
 listed in [the v2 backlog](../../v2/backlog.md) §1.
 
@@ -128,13 +128,13 @@ There is one new exported code for both commands, `DRIZZLE_KIT_FAILED`. The
 message names the command and quotes the first error line, without
 drizzle-kit's stack:
 
-- `DRIZZLE_KIT_FAILED: drizzle-kit generate reported an error and exited 0. Its output is above. First error: Error: Transform failed with 1 error:`
-- For `push`, add one sentence: `The database may be partly changed.` The
-  failing statement may come after others were applied. This wasn't measured,
-  so the message says "may".
+- `DRIZZLE_KIT_FAILED: drizzle-kit generate reported an error. Its output is above. First error: Error: Transform failed with 1 error:`
+- `DRIZZLE_KIT_FAILED: drizzle-kit push reported an error, and the database may be partly changed. Its output is above. First error: …`
+  The failing statement may come after others were applied. This wasn't
+  measured, so the message says "may".
 
-The exact wording is the builder's to polish. The code, the quoted first error
-line and push's extra sentence are fixed.
+The plan pins this wording. The code, the quoted first error line and push's
+warning about a partly changed database are fixed.
 
 ### CLI
 
