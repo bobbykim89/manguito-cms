@@ -12,6 +12,7 @@ import {
   seedSystemTables,
   createPostgresAdapter,
   MIGRATION_NEEDS_TERMINAL,
+  DRIZZLE_KIT_FAILED,
   type ScanResult,
 } from '@bobbykim/manguito-cms-db'
 import { generateDrizzleConfig } from '../codegen/drizzle-config.js'
@@ -98,14 +99,19 @@ const NEEDS_TERMINAL_HINT =
   'and commit the migration it writes.'
 
 // Runs a step that calls drizzle-kit generate. When drizzle-kit needed to ask
-// and had no terminal, prints how to fix it and exits 1; any other error
-// propagates.
+// and had no terminal, prints how to fix it and exits 1. When it printed an
+// error and exited 0, prints that error (its output is above) and exits 1.
+// Any other error propagates.
 async function withTerminalCheck<T>(step: () => Promise<T>): Promise<T> {
   try {
     return await step()
   } catch (err) {
     if (err instanceof Error && err.message.startsWith(`${MIGRATION_NEEDS_TERMINAL}: `)) {
       printGuidedError(err.message, NEEDS_TERMINAL_HINT)
+      process.exit(1)
+    }
+    if (err instanceof Error && err.message.startsWith(`${DRIZZLE_KIT_FAILED}: `)) {
+      printGuidedError(err.message)
       process.exit(1)
     }
     throw err

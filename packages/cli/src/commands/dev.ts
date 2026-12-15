@@ -15,6 +15,7 @@ import {
   generateSchemaFile,
   createPostgresAdapter,
   PUSH_NEEDS_TERMINAL,
+  DRIZZLE_KIT_FAILED,
 } from '@bobbykim/manguito-cms-db'
 import { createCmsApp } from '@bobbykim/manguito-cms-api'
 import type { ResolverMap } from '@bobbykim/manguito-cms-api'
@@ -119,6 +120,11 @@ export async function runDev(
     // own catch (onSchemaFileChange), which reports it and keeps serving.
     if (err instanceof Error && err.message.startsWith(`${PUSH_NEEDS_TERMINAL}: `)) {
       printGuidedError(err.message, PUSH_NEEDS_TERMINAL_HINT)
+      process.exit(1)
+    }
+    // drizzle-kit printed an error and exited 0; its output is above.
+    if (err instanceof Error && err.message.startsWith(`${DRIZZLE_KIT_FAILED}: `)) {
+      printGuidedError(err.message)
       process.exit(1)
     }
     throw err
@@ -386,6 +392,8 @@ async function onSchemaFileChange(args: OnSchemaFileChangeArgs): Promise<void> {
   } catch (err) {
     if (err instanceof Error && err.message.startsWith(`${PUSH_NEEDS_TERMINAL}: `)) {
       printGuidedError(err.message, PUSH_NEEDS_TERMINAL_HINT)
+    } else if (err instanceof Error && err.message.startsWith(`${DRIZZLE_KIT_FAILED}: `)) {
+      printGuidedError(err.message)
     } else {
       process.stderr.write(`⚠ drizzle-kit push failed: ${err instanceof Error ? err.message : String(err)}\n`)
     }
