@@ -36,6 +36,8 @@ vi.mock('@bobbykim/manguito-cms-db', () => ({
   }),
   createPostgresAdapter: vi.fn(),
   sql: vi.fn(),
+  MIGRATION_NEEDS_TERMINAL: 'MIGRATION_NEEDS_TERMINAL',
+  PUSH_NEEDS_TERMINAL: 'PUSH_NEEDS_TERMINAL',
 }))
 vi.mock('@bobbykim/manguito-cms-core', () => ({
   walkSchemaDirectory: vi.fn().mockReturnValue({ ok: true, value: [] }),
@@ -314,6 +316,61 @@ describe('runMigrate', () => {
       expect(deps.prompt.confirm).not.toHaveBeenCalled()
       const out = vi.mocked(process.stdout.write).mock.calls.map((c) => String(c[0])).join('')
       expect(out).toContain('DROP COLUMN t.c')
+      exitSpy.mockRestore()
+    })
+  })
+
+  describe('drizzle-kit needs a terminal', () => {
+    const NEEDS_TERMINAL =
+      'MIGRATION_NEEDS_TERMINAL: drizzle-kit needs to ask whether a column or table was renamed, ' +
+      'and there is no terminal to ask in. No migration was written.'
+    const HINT =
+      'If you renamed a field, declare its "column" as the name it had before. Otherwise run ' +
+      '`manguito migrate` once in a terminal, answer the question, and commit the migration it writes.'
+
+    function stderr(): string {
+      return vi.mocked(process.stderr.write).mock.calls.map((c) => String(c[0])).join('')
+    }
+
+    it('prints the no-terminal error with its fixes and exits 1', async () => {
+      // MUTATION: no catch around generateMigration. The coded error then
+      // escapes as a stack trace, without the hint.
+      const exitSpy = vi.spyOn(process, 'exit').mockImplementation(() => { throw new Error('process.exit') })
+      vi.mocked(generateMigration).mockRejectedValue(new Error(NEEDS_TERMINAL))
+
+      await expect(runMigrate({}, makeDeps())).rejects.toThrow('process.exit')
+
+      expect(exitSpy).toHaveBeenCalledWith(1)
+      expect(stderr()).toContain(NEEDS_TERMINAL)
+      expect(stderr()).toContain(HINT)
+      expect(applyMigrations).not.toHaveBeenCalled()
+      exitSpy.mockRestore()
+    })
+
+    it('--dry-run prints the same and exits 1', async () => {
+      // MUTATION: catch only around generateMigration. --dry-run then crashes
+      // with a stack trace instead.
+      const exitSpy = vi.spyOn(process, 'exit').mockImplementation(() => { throw new Error('process.exit') })
+      vi.mocked(previewMigration).mockRejectedValue(new Error(NEEDS_TERMINAL))
+
+      await expect(runMigrate({ dryRun: true }, makeDeps())).rejects.toThrow('process.exit')
+
+      expect(exitSpy).toHaveBeenCalledWith(1)
+      expect(stderr()).toContain(NEEDS_TERMINAL)
+      expect(stderr()).toContain(HINT)
+      exitSpy.mockRestore()
+    })
+
+    it('lets other generate errors propagate', async () => {
+      // MUTATION: treat every error as the coded one. Another drizzle-kit
+      // failure would then print the rename hint, which can't fix it.
+      const exitSpy = vi.spyOn(process, 'exit').mockImplementation(() => { throw new Error('process.exit') })
+      vi.mocked(generateMigration).mockRejectedValue(new Error('drizzle-kit generate exited with status 1'))
+
+      await expect(runMigrate({}, makeDeps())).rejects.toThrow('drizzle-kit generate exited with status 1')
+
+      expect(exitSpy).not.toHaveBeenCalled()
+      expect(stderr()).not.toContain(HINT)
       exitSpy.mockRestore()
     })
   })

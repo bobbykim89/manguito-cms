@@ -14,6 +14,7 @@ import {
   seedSystemTables,
   generateSchemaFile,
   createPostgresAdapter,
+  PUSH_NEEDS_TERMINAL,
 } from '@bobbykim/manguito-cms-db'
 import { createCmsApp } from '@bobbykim/manguito-cms-api'
 import type { ResolverMap } from '@bobbykim/manguito-cms-api'
@@ -109,7 +110,17 @@ export async function runDev(
   await generateDrizzleConfig(config, manguitoDir)
   await writeFile(join(manguitoDir, 'schema.ts'), generateSchemaFile(registry), 'utf8')
   await addLinkConstraints(db.getDb(), registry)
-  await runDevMigration(drizzleConfigPath)
+  try {
+    await runDevMigration(drizzleConfigPath)
+  } catch (err) {
+    // drizzle-kit push needed to ask and had no terminal. A reload keeps its
+    // own catch (onSchemaFileChange), which reports it and keeps serving.
+    if (err instanceof Error && err.message.startsWith(`${PUSH_NEEDS_TERMINAL}: `)) {
+      printGuidedError(err.message, 'Run `manguito dev` in a terminal.')
+      process.exit(1)
+    }
+    throw err
+  }
   printSuccess(needsSeed ? 'Schema tables created' : 'Schema tables up to date')
 
   if (needsSeed) {

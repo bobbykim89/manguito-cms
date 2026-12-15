@@ -24,27 +24,6 @@ or deferral note in the same pull request.
 
 ## 1. Gaps in existing behaviour
 
-### A migration run without a terminal can silently do nothing
-
-Renaming a field's `name` without declaring `column` changes its storage column.
-`drizzle-kit generate` then needs to ask "rename or create?". With no TTY it
-errors, **exits 0**, and writes no migration. `runGenerate` in
-[`packages/db/src/migrations/index.ts`](../../packages/db/src/migrations/index.ts)
-runs it with `execSync` and trusts that exit code, so `manguito migrate` from CI
-or a script reports success while the database and the schema disagree about the
-column. `manguito migrate --dry-run` goes through the same `runGenerate` (via
-`previewMigration`), so in CI it reports "No new migration would be generated"
-for a rename that needs one. `manguito dev`'s `drizzle-kit push`
-(`runDevMigration`) also asks "rename or create?"; dev normally runs in a
-terminal, but the fix should check that path too. The user guide tells authors
-to always declare `column`; the tooling doesn't yet refuse.
-
-**Why first:** it's the only item here where Manguito reports success over a
-broken database.
-
-Recorded in: [column-as-identity design, "Out of scope, recorded"](../superpowers/specs/2026-10-01-column-as-identity-design.md),
-[schema-versioning.md, "Deferred"](schema-versioning.md#deferred).
-
 ### The CLI doesn't normalize `api.prefix`
 
 The CLI reads `config.api.prefix ?? '/api'` (in `commands/version.ts` and
@@ -165,10 +144,9 @@ From [schema-versioning.md, "Deferred"](schema-versioning.md#deferred) and the
 
 ## Suggested order
 
-1. The silent migration no-op (§1), on its own.
-2. One cleanup pull request, with one short spec, for the prefix normalization
+1. One cleanup pull request, with one short spec, for the prefix normalization
    and the "cut" wording from §1, plus the Turborepo inputs from §4.
-3. Then one feature, chosen by need. The two that fit the project's own
+2. Then one feature, chosen by need. The two that fit the project's own
    priorities: the shared programmatic cache (Lambda) and gated media serving
    (privacy).
 

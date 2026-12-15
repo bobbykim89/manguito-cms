@@ -1,7 +1,7 @@
 # Fail, don't succeed silently, when drizzle-kit can't ask without a terminal
 
 **Status:** Approved design (pre-implementation).
-**Size:** Small change. Backlog item: [v2 backlog §1](../../v2/backlog.md#a-migration-run-without-a-terminal-can-silently-do-nothing).
+**Size:** Small change. Was the first item in [the v2 backlog](../../v2/backlog.md) §1, removed when this shipped.
 
 ## Why
 

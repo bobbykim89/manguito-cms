@@ -74,8 +74,13 @@ created before the rename still serves it as `title`.
 > new column is a rename or a new column, in both `manguito dev` and
 > `manguito migrate`:
 > - Answering "new column" drops the old column and its data.
-> - Run without a terminal (in CI, for example), `manguito migrate` cannot
->   ask, writes **no migration**, and still exits successfully.
+> - Run without a terminal (in CI, for example), drizzle-kit cannot ask.
+>   `manguito migrate` and `manguito migrate --dry-run` then stop with
+>   `MIGRATION_NEEDS_TERMINAL` and exit 1, writing no migration, and
+>   `manguito dev` stops with `PUSH_NEEDS_TERMINAL`. To fix it, declare the
+>   field's `column` as the name it had before, or run `manguito migrate`
+>   once in a terminal, answer the question, and commit the migration it
+>   writes.
 >
 > Declaring `column` avoids the question entirely.
 

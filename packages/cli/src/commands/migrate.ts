@@ -11,6 +11,7 @@ import {
   scanMigrationSql,
   seedSystemTables,
   createPostgresAdapter,
+  MIGRATION_NEEDS_TERMINAL,
   type ScanResult,
 } from '@bobbykim/manguito-cms-db'
 import { generateDrizzleConfig } from '../codegen/drizzle-config.js'
@@ -89,6 +90,25 @@ async function readPendingMigrations(
 ): Promise<Array<{ name: string; sql: string }>> {
   const { pending } = await getMigrationStatus(db.getDb(), { migrationsTable, migrationsFolder })
   return Promise.all(pending.map(async (name) => ({ name, sql: await readFile(join(migrationsFolder, name), 'utf-8') })))
+}
+
+const NEEDS_TERMINAL_HINT =
+  'If you renamed a field, declare its "column" as the name it had before. Otherwise run ' +
+  '`manguito migrate` once in a terminal, answer the question, and commit the migration it writes.'
+
+// Runs a step that calls drizzle-kit generate. When drizzle-kit needed to ask
+// and had no terminal, prints how to fix it and exits 1; any other error
+// propagates.
+async function withTerminalCheck<T>(step: () => Promise<T>): Promise<T> {
+  try {
+    return await step()
+  } catch (err) {
+    if (err instanceof Error && err.message.startsWith(`${MIGRATION_NEEDS_TERMINAL}: `)) {
+      printGuidedError(err.message, NEEDS_TERMINAL_HINT)
+      process.exit(1)
+    }
+    throw err
+  }
 }
 
 export async function runMigrate(options: MigrateOptions, deps: MigrateDeps): Promise<void> {
@@ -185,7 +205,7 @@ export async function runMigrate(options: MigrateOptions, deps: MigrateDeps): Pr
   //    is applied.
   if (options.dryRun) {
     const pending = await readPendingMigrations(deps.db, migrationsTable, migrationsFolder)
-    const preview = await previewMigration(deps.configPath, migrationsFolder)
+    const preview = await withTerminalCheck(() => previewMigration(deps.configPath, migrationsFolder))
     const all = [...pending, ...preview]
     if (pending.length > 0) {
       printSuccess(`Generated earlier, not yet applied: ${pending.map((m) => m.name).join(', ')}`)
@@ -211,7 +231,7 @@ export async function runMigrate(options: MigrateOptions, deps: MigrateDeps): Pr
   }
 
   // 6. Generate migration SQL files — returns basenames of newly created files
-  const newFileNames = await generateMigration(deps.configPath, migrationsFolder)
+  const newFileNames = await withTerminalCheck(() => generateMigration(deps.configPath, migrationsFolder))
 
   printSuccess(
     newFileNames.length === 0
