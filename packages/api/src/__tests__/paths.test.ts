@@ -1,5 +1,12 @@
 import { describe, it, expect } from 'vitest'
-import { createAdminPaths, createPublicPaths, createVersionedPaths, normalizePrefix } from '../paths'
+import {
+  assertPrefixesDoNotOverlap,
+  createAdminPaths,
+  createPublicPaths,
+  createVersionedPaths,
+  normalizeAdminPrefix,
+  normalizePrefix,
+} from '../paths'
 
 describe('normalizePrefix', () => {
   it('defaults to /api', () => {
@@ -83,5 +90,58 @@ describe('createAdminPaths', () => {
     expect(p.userItem()).toBe('/admin/api/users/:id')
     expect(p.userResetPassword()).toBe('/admin/api/users/:id/reset-password')
     expect(p.changePassword()).toBe('/admin/api/users/change-password')
+  })
+})
+
+describe('normalizeAdminPrefix', () => {
+  it('defaults to /admin, not the api default', () => {
+    // MUTATION: reuse normalizePrefix, which falls back to /api.
+    expect(normalizeAdminPrefix(undefined)).toBe('/admin')
+    expect(normalizeAdminPrefix('')).toBe('/admin')
+    expect(normalizeAdminPrefix('/')).toBe('/admin')
+  })
+
+  it('adds a leading slash and strips trailing ones', () => {
+    expect(normalizeAdminPrefix('dashboard')).toBe('/dashboard')
+    expect(normalizeAdminPrefix('/dashboard//')).toBe('/dashboard')
+  })
+})
+
+describe('createAdminPaths under a custom prefix', () => {
+  it('roots the admin API at <adminPrefix>/api, and at /admin/api by default', () => {
+    // MUTATION: ignore the argument and keep the fixed /admin/api root.
+    expect(createAdminPaths('/dashboard').contentIndex()).toBe('/dashboard/api/content')
+    expect(createAdminPaths().changePassword()).toBe('/admin/api/users/change-password')
+  })
+})
+
+describe('assertPrefixesDoNotOverlap', () => {
+  it.each([
+    ['/api', '/api'],
+    ['/api', '/api/admin'],
+    ['/cms/api', '/cms'],
+    ['/api', '/graphql'],
+    ['/api', '/graphql/admin'],
+  ])('refuses api.prefix %s with admin.prefix %s, naming both', (api, admin) => {
+    // MUTATION: check equality only, so a nested prefix or /graphql passes.
+    expect(() => assertPrefixesDoNotOverlap(api, admin)).toThrow(api)
+    expect(() => assertPrefixesDoNotOverlap(api, admin)).toThrow(admin)
+  })
+
+  it.each([
+    ['/api', '/dashboard'],
+    ['/api', '/apiary'],
+    ['/api', '/admin'],
+  ])('accepts an admin prefix outside both, as the message says (%s, %s)', (api, admin) => {
+    // MUTATION: a bare startsWith, which rejects /apiary next to /api.
+    expect(() => assertPrefixesDoNotOverlap(api, admin)).not.toThrow()
+  })
+
+  it('suggests "/admin" only when "/admin" itself would not overlap', () => {
+    // MUTATION: always suggest "/admin". With api.prefix /admin/content,
+    // following that suggestion would hit this same error.
+    expect(() => assertPrefixesDoNotOverlap('/api', '/api')).toThrow('such as "/admin"')
+    expect(() => assertPrefixesDoNotOverlap('/admin/content', '/admin/content')).toThrow(/^(?!.*such as).*$/s)
+    expect(() => assertPrefixesDoNotOverlap('/admin', '/admin')).toThrow(/^(?!.*such as).*$/s)
   })
 })

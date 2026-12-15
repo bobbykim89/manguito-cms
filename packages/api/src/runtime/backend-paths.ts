@@ -4,25 +4,21 @@
 // things: the Hono app (REST, admin API, GraphQL) and the admin SPA. Both ask
 // this one predicate, so they can't drift apart. A backend path it misses does
 // not 404 from the API: it reaches the SPA instead.
-
-/** The admin API. Fixed, independent of `api.prefix`. */
-const ADMIN_API = '/admin/api'
-
-/** GraphQL is mounted outside `api.prefix`: `/graphql`, and `/graphql/<version>` per live version. */
-const GRAPHQL = '/graphql'
-
-/** True when `path` is `prefix` itself or lies under it as whole segments. */
-function isUnder(path: string, prefix: string): boolean {
-  return path === prefix || path.startsWith(`${prefix}/`)
-}
+import { GRAPHQL_ROOT, isUnder } from '../paths.js'
 
 /**
  * True when the request belongs to the Hono app rather than the admin SPA.
  *
- * @param url       Request URL or path, which may carry a query string.
- * @param apiPrefix The normalized public API prefix (`normalizePrefix`), e.g. `/api`.
+ * @param url      Request URL or path, which may carry a query string.
+ * @param prefixes The normalized public API prefix (`normalizePrefix`, e.g.
+ *   `/api`) and admin prefix (`normalizeAdminPrefix`, e.g. `/admin`). The
+ *   admin API lives at `<adminPrefix>/api`.
  */
-export function isBackendPath(url: string, apiPrefix: string): boolean {
+export function isBackendPath(url: string, prefixes: { apiPrefix: string; adminPrefix: string }): boolean {
   const path = url.split('?')[0] ?? ''
-  return isUnder(path, apiPrefix) || isUnder(path, ADMIN_API) || isUnder(path, GRAPHQL)
+  return (
+    isUnder(path, prefixes.apiPrefix) ||
+    isUnder(path, `${prefixes.adminPrefix}/api`) ||
+    isUnder(path, GRAPHQL_ROOT)
+  )
 }
