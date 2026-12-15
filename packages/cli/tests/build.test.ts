@@ -133,14 +133,25 @@ describe('runBuild', () => {
       admin: { prefix: '/admin' },
       programmatic: { dir: './src/programmatic' },
     } as never)
+    // Run the real generator on what build passes it, into a temp dir: the
+    // assertion is on the server file a project would actually ship.
+    const { generateServerEntries: realGenerate } = await vi.importActual<
+      typeof import('../src/codegen/server-entries.js')
+    >('../src/codegen/server-entries.js')
+    const outDir = await mkdtemp(join(tmpdir(), 'manguito-build-prefix-'))
+    vi.mocked(generateServerEntries).mockImplementation((options) => realGenerate(options, outDir))
 
-    await runBuild({}, { cwd: FAKE_CWD })
+    try {
+      await runBuild({}, { cwd: FAKE_CWD })
 
-    expect(vi.mocked(generateServerEntries).mock.calls[0]![0]).toEqual({
-      adminPrefix: '/admin',
-      apiPrefix: '/api',
-    })
+      const server = await readFile(join(outDir, 'server.ts'), 'utf8')
+      expect(server).toContain('const API_PREFIX = "/api"')
+      expect(server).toContain('if (isBackendPath(path, API_PREFIX)) {')
+    } finally {
+      await rm(outDir, { recursive: true, force: true })
+    }
     // MUTATION: leave the admin bundle's __API_PREFIX__ define on the raw value.
+    // The admin build is Vite's, so its input is the boundary this test owns.
     expect(vi.mocked(viteBuild).mock.calls[0]![0]!.define).toHaveProperty('__API_PREFIX__', '"/api"')
   })
 
