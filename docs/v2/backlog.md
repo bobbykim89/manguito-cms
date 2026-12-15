@@ -60,6 +60,25 @@ reachable outside `createCmsApp`.
 
 Recorded in: [schema-versioning.md, "Deferred"](schema-versioning.md#deferred).
 
+### A Drizzle schema that doesn't compile is a silent migration no-op
+
+If the `schema.ts` that drizzle-kit reads has a syntax error, `drizzle-kit
+generate` prints "Transform failed", **exits 0** and writes nothing. `manguito
+migrate` then prints "No new migration files generated", and `--dry-run` prints
+"No new migration would be generated". The terminal check from PR #159 doesn't
+catch it, because it watches only for drizzle-kit's no-TTY error.
+
+The CLI writes this file itself (`generateSchemaFile` into `dist/generated/` or
+`.manguito/`), so a user meets this only through a code-generation bug or a
+hand edit of the generated file. Only `generate` was measured; `push` in
+`manguito dev` is likely to behave the same.
+
+A likely fix: watch for "Transform failed" in `runDrizzleKit`
+([`packages/db/src/migrations/index.ts`](../../packages/db/src/migrations/index.ts))
+the way it watches for the no-TTY error, and fail with the schema path.
+
+Recorded in: [PR #159, "Findings left open"](https://github.com/bobbykim89/manguito-cms/pull/159).
+
 ## 2. Security
 
 ### Gated media serving
