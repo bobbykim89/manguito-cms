@@ -150,3 +150,50 @@ describe('without a terminal', () => {
     expect(error!.message).not.toMatch(/^MIGRATION_NEEDS_TERMINAL/)
   })
 })
+
+// drizzle-kit 0.31.10 prints these errors to stderr and exits 0 (measured
+// 2026-12-15).
+const BROKEN_SCHEMA =
+  "import { pgTable, text } from 'drizzle-orm/pg-core'\nexport const t = pgTable('content_no_tty', { a: text( })\n"
+const THROWING_SCHEMA =
+  "import { pgTable, text } from 'drizzle-orm/pg-core'\nthrow new Error('boom from schema')\nexport const t = pgTable('content_no_tty', { a: text() })\n"
+
+describe('when drizzle-kit prints an error', () => {
+  it("generateMigration throws DRIZZLE_KIT_FAILED for a schema that doesn't compile, and writes nothing", async () => {
+    // MUTATION: trust drizzle-kit's exit 0, as runGenerate did. `migrate`
+    // then prints "No new migration files generated".
+    writeFileSync(SCHEMA_PATH, BROKEN_SCHEMA)
+    const before = folderState()
+
+    const error = await generateMigration(CONFIG_PATH, MIGRATIONS_FOLDER).then(
+      () => null,
+      (err: unknown) => err as Error,
+    )
+    expect(error?.message).toMatch(
+      /^DRIZZLE_KIT_FAILED: drizzle-kit generate reported an error\. Its output is above\. First error: Error: Transform failed/,
+    )
+    // Only the first line: the stack stays in the forwarded output.
+    expect(error?.message).not.toContain('\n')
+    expect(folderState()).toEqual(before)
+  })
+
+  it('generateMigration throws DRIZZLE_KIT_FAILED for a schema that throws while loading', async () => {
+    // MUTATION: watch only for "Transform failed". This schema compiles and
+    // then throws, and would pass silently.
+    writeFileSync(SCHEMA_PATH, THROWING_SCHEMA)
+
+    await expect(generateMigration(CONFIG_PATH, MIGRATIONS_FOLDER)).rejects.toThrow(
+      /^DRIZZLE_KIT_FAILED: .*First error: Error: boom from schema$/,
+    )
+  })
+
+  it('previewMigration throws the same', async () => {
+    // MUTATION: preview stops going through runGenerate's detecting path.
+    // `migrate --dry-run` then prints "No new migration would be generated".
+    writeFileSync(SCHEMA_PATH, BROKEN_SCHEMA)
+
+    await expect(previewMigration(CONFIG_PATH, MIGRATIONS_FOLDER)).rejects.toThrow(
+      /^DRIZZLE_KIT_FAILED: drizzle-kit generate /,
+    )
+  })
+})

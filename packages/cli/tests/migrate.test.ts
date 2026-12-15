@@ -38,6 +38,7 @@ vi.mock('@bobbykim/manguito-cms-db', () => ({
   sql: vi.fn(),
   MIGRATION_NEEDS_TERMINAL: 'MIGRATION_NEEDS_TERMINAL',
   PUSH_NEEDS_TERMINAL: 'PUSH_NEEDS_TERMINAL',
+  DRIZZLE_KIT_FAILED: 'DRIZZLE_KIT_FAILED',
 }))
 vi.mock('@bobbykim/manguito-cms-core', () => ({
   walkSchemaDirectory: vi.fn().mockReturnValue({ ok: true, value: [] }),
@@ -320,7 +321,7 @@ describe('runMigrate', () => {
     })
   })
 
-  describe('drizzle-kit needs a terminal', () => {
+  describe('drizzle-kit errors', () => {
     const NEEDS_TERMINAL =
       'MIGRATION_NEEDS_TERMINAL: drizzle-kit needs to ask whether a column or table was renamed, ' +
       'and there is no terminal to ask in. No migration was written.'
@@ -359,6 +360,39 @@ describe('runMigrate', () => {
       expect(exitSpy).toHaveBeenCalledWith(1)
       expect(stderr()).toContain(NEEDS_TERMINAL)
       expect(stderr()).toContain(HINT)
+      exitSpy.mockRestore()
+    })
+
+    const FAILED =
+      'DRIZZLE_KIT_FAILED: drizzle-kit generate reported an error. Its output is above. First error: Error: boom'
+
+    it('prints a drizzle-kit error and exits 1', async () => {
+      // MUTATION: catch only MIGRATION_NEEDS_TERMINAL. The error then escapes
+      // as a stack trace.
+      const exitSpy = vi.spyOn(process, 'exit').mockImplementation(() => { throw new Error('process.exit') })
+      vi.mocked(generateMigration).mockRejectedValue(new Error(FAILED))
+
+      await expect(runMigrate({}, makeDeps())).rejects.toThrow('process.exit')
+
+      expect(exitSpy).toHaveBeenCalledWith(1)
+      expect(stderr()).toContain(FAILED)
+      // No hint: the rename fixes can't fix this.
+      expect(stderr()).not.toContain(HINT)
+      expect(applyMigrations).not.toHaveBeenCalled()
+      exitSpy.mockRestore()
+    })
+
+    it('--dry-run prints a drizzle-kit error and exits 1', async () => {
+      // MUTATION: handle it around generateMigration only. --dry-run then
+      // crashes with a stack trace.
+      const exitSpy = vi.spyOn(process, 'exit').mockImplementation(() => { throw new Error('process.exit') })
+      vi.mocked(previewMigration).mockRejectedValue(new Error(FAILED))
+
+      await expect(runMigrate({ dryRun: true }, makeDeps())).rejects.toThrow('process.exit')
+
+      expect(exitSpy).toHaveBeenCalledWith(1)
+      expect(stderr()).toContain(FAILED)
+      expect(stderr()).not.toContain(HINT)
       exitSpy.mockRestore()
     })
 

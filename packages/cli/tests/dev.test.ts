@@ -17,6 +17,7 @@ vi.mock('@bobbykim/manguito-cms-db', () => ({
   createPostgresAdapter: vi.fn(),
   MIGRATION_NEEDS_TERMINAL: 'MIGRATION_NEEDS_TERMINAL',
   PUSH_NEEDS_TERMINAL: 'PUSH_NEEDS_TERMINAL',
+  DRIZZLE_KIT_FAILED: 'DRIZZLE_KIT_FAILED',
 }))
 vi.mock('@bobbykim/manguito-cms-api', () => ({
   createCmsApp: vi.fn().mockReturnValue({ app: { fetch: vi.fn() } }),
@@ -440,6 +441,48 @@ describe('runDev', () => {
       // MUTATION: report it through the generic "push failed" line, which
       // drops the hint and leaves the developer with no next step.
       expect(process.stderr.write).toHaveBeenCalledWith(expect.stringContaining('Run `manguito dev` in a terminal.'))
+      expect(exitSpy).not.toHaveBeenCalled()
+      expect(createCmsApp).toHaveBeenCalledTimes(1) // startup only: no hot-swap
+    } finally {
+      exitSpy.mockRestore()
+    }
+  })
+
+  const PUSH_FAILED =
+    'DRIZZLE_KIT_FAILED: drizzle-kit push reported an error, and the database may be partly changed. ' +
+    'Its output is above. First error: Error: boom'
+
+  it('exits 1 with a drizzle-kit error at startup', async () => {
+    // MUTATION: catch only PUSH_NEEDS_TERMINAL at startup. dev then crashes
+    // with a stack trace.
+    const exitSpy = vi.spyOn(process, 'exit').mockImplementation(() => { throw new Error('process.exit') })
+    vi.mocked(connectDb).mockResolvedValue(makeDb([{ rows: [{ count: 1 }] }]) as never)
+    vi.mocked(runDevMigration).mockRejectedValueOnce(new Error(PUSH_FAILED))
+
+    await expect(runDev({}, { cwd: FAKE_CWD })).rejects.toThrow('process.exit')
+
+    const stderr = vi.mocked(process.stderr.write).mock.calls.map((c) => String(c[0])).join('')
+    expect(exitSpy).toHaveBeenCalledWith(1)
+    expect(stderr).toContain(PUSH_FAILED)
+    expect(createViteServer).not.toHaveBeenCalled()
+    exitSpy.mockRestore()
+  })
+
+  it("keeps running when a reload's push reports a drizzle-kit error", async () => {
+    // MUTATION: exit on it in the reload path, or report it through the
+    // generic "drizzle-kit push failed:" line.
+    const exitSpy = vi.spyOn(process, 'exit').mockImplementation(() => { throw new Error('process.exit') })
+    vi.mocked(connectDb).mockResolvedValue(makeDb([{ rows: [{ count: 1 }] }]) as never)
+    watchOneSchemaEdit()
+    vi.mocked(runDevMigration).mockResolvedValueOnce(undefined).mockRejectedValueOnce(new Error(PUSH_FAILED))
+
+    try {
+      await runDev({}, { cwd: FAKE_CWD })
+      await vi.waitFor(() =>
+        expect(process.stderr.write).toHaveBeenCalledWith(expect.stringContaining('DRIZZLE_KIT_FAILED')),
+      )
+      const stderr = vi.mocked(process.stderr.write).mock.calls.map((c) => String(c[0])).join('')
+      expect(stderr).not.toContain('drizzle-kit push failed:')
       expect(exitSpy).not.toHaveBeenCalled()
       expect(createCmsApp).toHaveBeenCalledTimes(1) // startup only: no hot-swap
     } finally {

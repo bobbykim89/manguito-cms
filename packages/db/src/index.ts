@@ -24,6 +24,7 @@ export {
   getMigrationStatus,
   MIGRATION_NEEDS_TERMINAL,
   PUSH_NEEDS_TERMINAL,
+  DRIZZLE_KIT_FAILED,
 } from './migrations/index'
 
 export { scanMigrationFiles, scanMigrationSql } from './migrations/scanner'

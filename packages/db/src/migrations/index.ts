@@ -39,6 +39,52 @@ const NEEDS_TERMINAL_MESSAGES = {
     'The database was not changed.',
 } as const
 
+// drizzle-kit (0.31.10) generate and push catch the errors they hit, print
+// them to stderr with console.error and exit 0, so a run that printed one
+// failed whatever its exit code.
+export const DRIZZLE_KIT_FAILED = 'DRIZZLE_KIT_FAILED'
+
+function drizzleKitFailedMessage(command: string | undefined, firstError: string): string {
+  const what =
+    command === 'push'
+      ? 'drizzle-kit push reported an error, and the database may be partly changed.'
+      : `drizzle-kit ${command ?? 'generate'} reported an error.`
+  return `${DRIZZLE_KIT_FAILED}: ${what} Its output is above. First error: ${firstError}`
+}
+
+// A line console.error prints for an Error: its name ("Error", "TypeError",
+// "S3Error", …) followed by ":", whitespace (Node's "Error [ERR_X]: …"), "["
+// or the end of the line (an error with no message). An error with no stack
+// prints as "[Error: msg]". pg's DatabaseError is named "error", so a push
+// statement that fails prints "error: …". Node's own warnings ("(node:123)
+// [DEP0040] DeprecationWarning: …") and esbuild's "…/schema.ts:2:49: ERROR:
+// …" don't start with one.
+const ERROR_LINE = /^\[?(?:[A-Za-z0-9_$]*Error|error)(?:[:\s[\]]|$)/
+
+// Finds the first error line in a stream, holding only the current partial
+// line, so a line split across chunks is still found.
+function createErrorLineWatch(): { push(chunk: string): void; end(): void; first(): string | undefined } {
+  let partial = ''
+  let first: string | undefined
+  const check = (line: string): void => {
+    if (first === undefined && ERROR_LINE.test(line)) first = line.trimEnd()
+  }
+  return {
+    push(chunk) {
+      if (first !== undefined) return
+      const lines = (partial + chunk).split('\n')
+      partial = lines.pop() ?? ''
+      lines.forEach(check)
+    },
+    // The stream closed: its last line may have no newline.
+    end() {
+      check(partial)
+      partial = ''
+    },
+    first: () => first,
+  }
+}
+
 // What drizzle-kit (0.31.10) prints when it must ask "rename or create?" and
 // can't. It then exits 0 and writes nothing, so its exit code can't be trusted.
 export const DRIZZLE_NO_TTY = 'Interactive prompts require a TTY terminal'
@@ -65,10 +111,12 @@ export function createOutputWatch(needle: string): { push(chunk: string): void; 
   }
 }
 
-// Runs `drizzle-kit <args>` from `cwd`. With a terminal it inherits stdio, so
-// drizzle-kit can ask its questions as before. Without one it can't ask: its
-// output is piped, forwarded as it arrives, and watched for the no-TTY error,
-// which throws `code`'s message whatever the exit code.
+// Runs `drizzle-kit <args>` from `cwd`. With a terminal it inherits stdin and
+// stdout, so drizzle-kit can ask its questions as before. Without one it can't
+// ask: its stdout is piped too, forwarded as it arrives, and watched for the
+// no-TTY error, which throws `code`'s message whatever the exit code. Its
+// stderr is always piped, forwarded, and watched for an error line, which
+// throws DRIZZLE_KIT_FAILED whatever the exit code.
 //
 // On Windows, node_modules/.bin/drizzle-kit is a .cmd shim, which Node runs
 // only through a shell; there the command goes as one string, as execSync
@@ -86,27 +134,34 @@ export function runDrizzleKit(
       cwd,
       env: resolvedPathEnv(),
       shell: windows,
-      stdio: terminal ? 'inherit' : ['ignore', 'pipe', 'pipe'],
+      // drizzle-kit's prompts need only stdin and stdout to be a terminal.
+      stdio: terminal ? ['inherit', 'inherit', 'pipe'] : ['ignore', 'pipe', 'pipe'],
     })
     // One watch per stream: chunks of the two interleave, so a line split on
     // one stream may have the other's output land between its halves.
     const watches = [createOutputWatch(DRIZZLE_NO_TTY), createOutputWatch(DRIZZLE_NO_TTY)]
+    const errorLines = createErrorLineWatch()
     const forward = (
       stream: NodeJS.ReadableStream | null,
       to: NodeJS.WritableStream,
-      watch: ReturnType<typeof createOutputWatch>,
+      watchers: Array<{ push(chunk: string): void }>,
     ): void => {
       stream?.setEncoding('utf8')
       stream?.on('data', (chunk: string) => {
         to.write(chunk)
-        watch.push(chunk)
+        for (const watcher of watchers) watcher.push(chunk)
       })
     }
-    forward(child.stdout, process.stdout, watches[0]!)
-    forward(child.stderr, process.stderr, watches[1]!)
+    forward(child.stdout, process.stdout, [watches[0]!])
+    // Only stderr: drizzle-kit writes its own messages to stdout with
+    // console.log, and a table or migration name there can contain "Error".
+    forward(child.stderr, process.stderr, [watches[1]!, errorLines])
     child.on('error', reject)
     child.on('close', (status, signal) => {
+      errorLines.end()
+      const firstError = errorLines.first()
       if (watches.some((w) => w.found())) reject(new Error(NEEDS_TERMINAL_MESSAGES[code]))
+      else if (firstError !== undefined) reject(new Error(drizzleKitFailedMessage(args[0], firstError)))
       else if (status !== 0) {
         reject(new Error(`drizzle-kit ${args[0]} exited with ${signal ?? `status ${String(status)}`}`))
       } else resolve()
