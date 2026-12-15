@@ -32,7 +32,7 @@ The CLI reads `config.api.prefix ?? '/api'` (in `commands/version.ts` and
 without `createAPIAdapter`, for example `prefix: ''`, makes `version:create` and
 `version:list` print paths the server doesn't serve.
 
-Recorded in: [schema-versioning.md, "Deferred"](schema-versioning.md#deferred).
+Recorded in: [schema-versioning.md, "Deferred"](schema-versioning.md#deferred). Tracked in [#162](https://github.com/bobbykim89/manguito-cms/issues/162).
 
 ### Leftover "cut" wording
 
@@ -44,13 +44,13 @@ Versions are now *created*, but two user-facing messages still say *cut*:
 - the api's `Warning: 299` header text in
   [`packages/api/src/versions.ts`](../../packages/api/src/versions.ts).
 
-Recorded in: [schema-versioning.md, "Deferred"](schema-versioning.md#deferred).
+Recorded in: [schema-versioning.md, "Deferred"](schema-versioning.md#deferred). Tracked in [#163](https://github.com/bobbykim89/manguito-cms/issues/163).
 
 ### Public taxonomy collections ignore filter, sort and include
 
 On both REST and GraphQL, unlike content-type collections.
 
-Recorded in: [schema-versioning.md, "Deferred"](schema-versioning.md#deferred).
+Recorded in: [schema-versioning.md, "Deferred"](schema-versioning.md#deferred). Tracked in [#164](https://github.com/bobbykim89/manguito-cms/issues/164).
 
 ### `createGraphQLHandler` used without `createCmsApp`
 
@@ -58,7 +58,7 @@ Called directly with a version projection but no `currentFieldKeyMaps`, it hands
 resolvers that version's field names instead of the working schema's. Only
 reachable outside `createCmsApp`.
 
-Recorded in: [schema-versioning.md, "Deferred"](schema-versioning.md#deferred).
+Recorded in: [schema-versioning.md, "Deferred"](schema-versioning.md#deferred). Tracked in [#165](https://github.com/bobbykim89/manguito-cms/issues/165).
 
 ### A Drizzle schema that doesn't compile is a silent migration no-op
 
@@ -77,7 +77,7 @@ A likely fix: watch for "Transform failed" in `runDrizzleKit`
 ([`packages/db/src/migrations/index.ts`](../../packages/db/src/migrations/index.ts))
 the way it watches for the no-TTY error, and fail with the schema path.
 
-Recorded in: [PR #159, "Findings left open"](https://github.com/bobbykim89/manguito-cms/pull/159).
+Recorded in: [PR #159, "Findings left open"](https://github.com/bobbykim89/manguito-cms/pull/159). Tracked in [#161](https://github.com/bobbykim89/manguito-cms/issues/161).
 
 ## 2. Security
 
@@ -90,6 +90,7 @@ storage URL is public. This is the one open privacy gap.
 Recorded in: [ADR api/0002](../adr/api/0002-public-admin-split.md),
 [graphql-security.md, "Known limitation"](graphql-security.md),
 [GraphQL user guide, "Limitations"](../graphql.md#limitations).
+Tracked in [#166](https://github.com/bobbykim89/manguito-cms/issues/166).
 
 ## 3. Feature candidates
 
@@ -155,11 +156,13 @@ From [schema-versioning.md, "Deferred"](schema-versioning.md#deferred) and the
   `packages/cli/turbo.json`). Keep `$TURBO_DEFAULT$`: `inputs` without it
   replaces the package's own files, and a cli source change would then replay a
   cached pass. Or move the check into the sandbox package. Left open on PR #156.
+  Tracked in [#167](https://github.com/bobbykim89/manguito-cms/issues/167).
 - **The repository throws on an invalid include**, where
   [ADR 0001](../adr/0001-throw-vs-result-boundary.md) asks for a Result on an
   expected condition. The routes now reject invalid includes first, so the
   column-as-identity design judged the throw unreachable from public routes and
   left it. Recorded in: [column-as-identity design, "Out of scope, recorded"](../superpowers/specs/2026-10-01-column-as-identity-design.md).
+  Tracked in [#168](https://github.com/bobbykim89/manguito-cms/issues/168).
 
 ## Suggested order
 
