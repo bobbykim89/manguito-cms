@@ -1,4 +1,4 @@
-import { execSync, spawn, spawnSync } from 'node:child_process'
+import { spawn, spawnSync } from 'node:child_process'
 import crypto from 'node:crypto'
 import path from 'node:path'
 import fs from 'node:fs/promises'
@@ -99,11 +99,7 @@ function runDrizzleKit(
 }
 
 export async function runDevMigration(configPath: string): Promise<void> {
-  execSync(`drizzle-kit push --config=${configPath}`, {
-    stdio: 'inherit',
-    cwd: path.dirname(configPath),
-    env: resolvedPathEnv(),
-  })
+  await runDrizzleKit(['push', `--config=${configPath}`], path.dirname(configPath), PUSH_NEEDS_TERMINAL)
 }
 
 // Runs drizzle-kit generate with `configPath`, from `cwd` (where the config's
