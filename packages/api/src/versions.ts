@@ -171,7 +171,7 @@ export function buildVersionSurface<Row>(input: {
  * made neither mistake and gets nothing.
  *
  * The unversioned path stays silent while only one version is live. The
- * warning would be technically true — cutting v2 later does move it — but it
+ * warning would be technically true — creating v2 later does move it — but it
  * is not yet actionable risk, and emitting it would nag every project that
  * never opted into versioning the moment it rebuilt.
  */
@@ -185,7 +185,7 @@ export function deprecationHeaders(input: {
 
   if (requested === null) {
     // Silent while only one version is live: the warning would be technically
-    // true, since cutting v2 later does move this path, but it is not yet
+    // true, since creating v2 later does move this path, but it is not yet
     // actionable risk and would nag every project that never opted in.
     if (model.live.length <= 1) return null
     return {

@@ -101,8 +101,11 @@ export async function runBuild(
     : []
   await generateProgrammaticRegistry(resolverFiles, generatedDir)
 
+  // The prefix the api's routes actually carry, for the server entry and the admin bundle.
+  const apiPrefix = normalizePrefix(config.api.prefix)
+
   await generateServerEntries(
-    { adminPrefix: config.admin.prefix, apiPrefix: normalizePrefix(config.api.prefix) },
+    { adminPrefix: config.admin.prefix, apiPrefix },
     generatedDir,
   )
 
@@ -128,7 +131,7 @@ export async function runBuild(
       },
       define: {
         __ADMIN_PREFIX__: JSON.stringify(config.admin.prefix),
-        __API_PREFIX__: JSON.stringify(config.api.prefix),
+        __API_PREFIX__: JSON.stringify(apiPrefix),
       },
       logLevel: 'warn',
     })

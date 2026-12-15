@@ -140,6 +140,8 @@ describe('runBuild', () => {
       adminPrefix: '/admin',
       apiPrefix: '/api',
     })
+    // MUTATION: leave the admin bundle's __API_PREFIX__ define on the raw value.
+    expect(vi.mocked(viteBuild).mock.calls[0]![0]!.define).toHaveProperty('__API_PREFIX__', '"/api"')
   })
 
   it('lists all parse errors and calls process.exit(1) without running codegen', async () => {

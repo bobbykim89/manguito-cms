@@ -48,7 +48,7 @@ type VersionContext = {
   registry: SchemaRegistry
   snapshots: VersionSnapshot[]
   model: VersionModel
-  /** `config.api.prefix`, defaulted as `dev` defaults it. */
+  /** `config.api.prefix`, normalized as the api normalizes it (`normalizePrefix`). */
   apiPrefix: string
 }
 
