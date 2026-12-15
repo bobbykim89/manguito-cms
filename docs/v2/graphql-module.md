@@ -1,7 +1,7 @@
 # GraphQL Module — Design Index
 
 **Date:** 2026-07-18
-**Status:** Approved design (pre-implementation)
+**Status:** Delivered. User guide: [`../graphql.md`](../graphql.md). Open items: [backlog](backlog.md).
 **Scope:** Add an **opt-in, query-only GraphQL surface** to the public API as a
 second read-projection over the existing content machinery. REST remains the
 default and reference contract. The admin surface is unaffected.

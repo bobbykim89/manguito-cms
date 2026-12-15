@@ -1,7 +1,7 @@
 # GraphQL Module — Implementation Design
 
 **Date:** 2026-07-19
-**Status:** Approved design (pre-implementation)
+**Status:** Delivered. User guide: [`../graphql.md`](../graphql.md). Open items: [backlog](backlog.md).
 **Depends on:** the locked decisions in [graphql-module.md](./graphql-module.md)
 and its sub-docs ([architecture](./graphql-architecture.md),
 [schema-mapping](./graphql-schema-mapping.md), [security](./graphql-security.md),

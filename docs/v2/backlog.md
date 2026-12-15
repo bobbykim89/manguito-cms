@@ -14,8 +14,9 @@ or deferral note in the same pull request.
 
 ## How the items are grouped
 
-1. **Gaps in existing behaviour** — small fixes to what ships today. No new
-   design needed beyond a short spec.
+1. **Gaps in existing behaviour** — small fixes to what ships today.
+   [schema-versioning.md](schema-versioning.md#deferred) asks that each of its
+   deferrals get its own design if taken up; for these, a short spec is enough.
 2. **Security** — needs a design before any code.
 3. **Feature candidates** — each a design of its own. Taken up when a user
    needs it, not in list order.
@@ -31,8 +32,12 @@ errors, **exits 0**, and writes no migration. `runGenerate` in
 [`packages/db/src/migrations/index.ts`](../../packages/db/src/migrations/index.ts)
 runs it with `execSync` and trusts that exit code, so `manguito migrate` from CI
 or a script reports success while the database and the schema disagree about the
-column. The user guide tells authors to always declare `column`; the tooling
-doesn't yet refuse.
+column. `manguito migrate --dry-run` goes through the same `runGenerate` (via
+`previewMigration`), so in CI it reports "No new migration would be generated"
+for a rename that needs one. `manguito dev`'s `drizzle-kit push`
+(`runDevMigration`) also asks "rename or create?"; dev normally runs in a
+terminal, but the fix should check that path too. The user guide tells authors
+to always declare `column`; the tooling doesn't yet refuse.
 
 **Why first:** it's the only item here where Manguito reports success over a
 broken database.
@@ -112,6 +117,9 @@ From the [GraphQL user guide, "Limitations"](../graphql.md#limitations):
 - Mutations and subscriptions. Writes go through the admin REST API today.
 - Cursor (Relay-style) pagination. Today's is offset pagination.
 - A GraphQL endpoint for the admin API.
+- Structured rich text. `text/rich` is a `String` today; a `JSON` scalar or a
+  dedicated type was deferred in
+  [graphql-implementation-design.md](graphql-implementation-design.md).
 
 ### Schema versioning
 
@@ -143,14 +151,23 @@ From [schema-versioning.md, "Deferred"](schema-versioning.md#deferred) and the
   `packages/cli/tests/sandbox-manguito-env.test.ts` reads the sandbox's schemas
   and its committed `src/manguito-env.d.ts`, so locally a sandbox-only edit can
   replay a cached pass. CI runs uncached, so it still catches a stale file. Fix:
-  declare the sandbox paths as `inputs` for the cli test task in `turbo.json`,
-  or move the check into the sandbox package. Left open on PR #156.
+  give the cli test task `"inputs": ["$TURBO_DEFAULT$",
+  "$TURBO_ROOT$/apps/sandbox/schemas/**",
+  "$TURBO_ROOT$/apps/sandbox/src/manguito-env.d.ts"]` (a `cli#test` entry, or a
+  `packages/cli/turbo.json`). Keep `$TURBO_DEFAULT$`: `inputs` without it
+  replaces the package's own files, and a cli source change would then replay a
+  cached pass. Or move the check into the sandbox package. Left open on PR #156.
+- **The repository throws on an invalid include**, where
+  [ADR 0001](../adr/0001-throw-vs-result-boundary.md) asks for a Result on an
+  expected condition. The routes now reject invalid includes first, so the
+  column-as-identity design judged the throw unreachable from public routes and
+  left it. Recorded in: [column-as-identity design, "Out of scope, recorded"](../superpowers/specs/2026-10-01-column-as-identity-design.md).
 
 ## Suggested order
 
 1. The silent migration no-op (§1), on its own.
-2. One cleanup pull request for the rest of §1 that needs no design: the prefix
-   normalization, the "cut" wording, plus the Turborepo inputs from §4.
+2. One cleanup pull request, with one short spec, for the prefix normalization
+   and the "cut" wording from §1, plus the Turborepo inputs from §4.
 3. Then one feature, chosen by need. The two that fit the project's own
    priorities: the shared programmatic cache (Lambda) and gated media serving
    (privacy).
