@@ -166,7 +166,7 @@ export function buildVersionSurface<Row>(input: {
  * The headers a response carries, or null for none.
  *
  * Two different mistakes get two different messages: the unversioned path
- * FLOATS and will change under the consumer when a version is cut; an older
+ * FLOATS and will change under the consumer when a version is created; an older
  * live version is BEHIND. A consumer on the current version's own path has
  * made neither mistake and gets nothing.
  *
@@ -193,7 +193,7 @@ export function deprecationHeaders(input: {
       Link: link,
       Warning:
         `299 - "Unversioned path resolves to the latest version (${model.current}) and will ` +
-        `change when a new version is cut. Pin a version."`,
+        `change when a new version is created. Pin a version."`,
     }
   }
 

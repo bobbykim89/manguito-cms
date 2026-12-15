@@ -90,6 +90,20 @@ describe('VERSION_COLUMN_MISSING', () => {
     expect(err!.message).toContain('content--old_thing')
   })
 
+  it('says "newest created version" when it names the retire fix for a deleted type', () => {
+    // MUTATION: keep the old "newest cut version" wording (#163).
+    const errors = errorsOf(
+      makeRegistry([makeContentType('content--blog_post', [{ name: 'title' }])]),
+      [snapshot('v1', [
+        makeContentType('content--blog_post', [{ name: 'title' }]),
+        makeContentType('content--old_thing', [{ name: 'x' }]),
+      ])]
+    )
+    const err = errors.find((e) => e.code === 'VERSION_COLUMN_MISSING')
+    expect(err!.message).toContain('which will refuse if v1 is the newest created version.')
+    expect(err!.message).not.toMatch(/\bcut\b/)
+  })
+
   it('does not fire for a field no live version ever exposed', () => {
     // A field added to current only. Nothing older exposes it, so there is
     // nothing to be complete about.
@@ -165,6 +179,22 @@ describe('VERSION_COLUMN_MISSING — paragraph types', () => {
       (e) => e.code === 'VERSION_COLUMN_MISSING' && e.message.includes('paragraph--old_card')
     )
     expect(err).toBeDefined()
+  })
+
+  it('says "newest created version" when it names the retire fix for a deleted paragraph type', () => {
+    // MUTATION: keep the old "newest cut version" wording in the paragraph arm (#163).
+    const errors = errorsOf(
+      makeRegistry([makeContentType('content--blog_post', [{ name: 'title' }])]),
+      [snapshot('v1', [
+        makeContentType('content--blog_post', [{ name: 'title' }]),
+        makeParagraphType('paragraph--old_card', [{ name: 'x' }]),
+      ])]
+    )
+    const err = errors.find(
+      (e) => e.code === 'VERSION_COLUMN_MISSING' && e.message.includes('paragraph--old_card')
+    )
+    expect(err!.message).toContain('which will refuse if v1 is the newest created version.')
+    expect(err!.message).not.toMatch(/\bcut\b/)
   })
 
   it('does not fire for a paragraph field no live version ever exposed', () => {
