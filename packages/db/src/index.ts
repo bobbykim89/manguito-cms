@@ -22,6 +22,8 @@ export {
   previewMigration,
   applyMigrations,
   getMigrationStatus,
+  MIGRATION_NEEDS_TERMINAL,
+  PUSH_NEEDS_TERMINAL,
 } from './migrations/index'
 
 export { scanMigrationFiles, scanMigrationSql } from './migrations/scanner'
