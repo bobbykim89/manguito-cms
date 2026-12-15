@@ -36,15 +36,29 @@ const TMP_DIR = path.resolve(__dirname, '..', '..', '..', 'tests', '.tmp-push-no
 const SCHEMA_PATH = path.join(TMP_DIR, 'schema.ts')
 const CONFIG_PATH = path.join(TMP_DIR, 'drizzle.config.ts')
 
-function writeSchema(column: string): void {
+function writeSchema(...columns: string[]): void {
+  const fields = columns.map((c) => `${c}: text('${c}')`).join(', ')
   writeFileSync(
     SCHEMA_PATH,
     [
       "import { pgTable, text } from 'drizzle-orm/pg-core'",
-      `export const posts = pgTable('posts', { id: text('id').primaryKey(), ${column}: text('${column}') })`,
+      `export const posts = pgTable('posts', { id: text('id').primaryKey()${fields ? `, ${fields}` : ''} })`,
       '',
     ].join('\n'),
   )
+}
+
+const PUSH_NEEDS_TERMINAL_MESSAGE =
+  /^PUSH_NEEDS_TERMINAL: drizzle-kit push needs to ask a question, such as whether a column or table was renamed or whether to drop data, and there is no terminal to ask in\. The database was not changed\.$/
+
+async function onPushDb(statement: string): Promise<void> {
+  const db = createPostgresAdapter({ url: PUSH_DB_URL })
+  await db.connect()
+  try {
+    await db.getDb().execute(sql.raw(statement))
+  } finally {
+    await db.disconnect()
+  }
 }
 
 async function postsColumns(): Promise<string[]> {
@@ -93,9 +107,21 @@ describe('runDevMigration without a terminal', () => {
     expect(await postsColumns()).toEqual(['id', 'title'])
 
     writeSchema('headline')
-    await expect(runDevMigration(CONFIG_PATH)).rejects.toThrow(
-      /^PUSH_NEEDS_TERMINAL: drizzle-kit push needs to ask whether a column or table was renamed, and there is no terminal to ask in\. The database was not changed\.$/,
-    )
+    await expect(runDevMigration(CONFIG_PATH)).rejects.toThrow(PUSH_NEEDS_TERMINAL_MESSAGE)
     expect(await postsColumns()).toEqual(['id', 'title'])
+  })
+
+  it('throws PUSH_NEEDS_TERMINAL when dropping a column with data, and keeps the data', async () => {
+    // drizzle-kit push also asks "Do you still want to push changes?" before
+    // dropping a column that holds rows, through the same prompt renderer.
+    // MUTATION: a message that names only renames. Nothing was renamed here,
+    // so it would send the developer looking for the wrong problem.
+    writeSchema('title', 'summary')
+    await runDevMigration(CONFIG_PATH)
+    await onPushDb(`INSERT INTO posts (id, title, summary) VALUES ('1', 'Hello', 'kept')`)
+
+    writeSchema('title')
+    await expect(runDevMigration(CONFIG_PATH)).rejects.toThrow(PUSH_NEEDS_TERMINAL_MESSAGE)
+    expect(await postsColumns()).toEqual(['id', 'summary', 'title'])
   })
 })

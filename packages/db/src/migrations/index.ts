@@ -32,8 +32,11 @@ const NEEDS_TERMINAL_MESSAGES = {
     `${MIGRATION_NEEDS_TERMINAL}: drizzle-kit needs to ask whether a column or table was renamed, ` +
     'and there is no terminal to ask in. No migration was written.',
   [PUSH_NEEDS_TERMINAL]:
-    `${PUSH_NEEDS_TERMINAL}: drizzle-kit push needs to ask whether a column or table was renamed, ` +
-    'and there is no terminal to ask in. The database was not changed.',
+    // Push also asks before dropping data ("Do you still want to push
+    // changes?"), through the same prompt renderer.
+    `${PUSH_NEEDS_TERMINAL}: drizzle-kit push needs to ask a question, such as whether a column or ` +
+    'table was renamed or whether to drop data, and there is no terminal to ask in. ' +
+    'The database was not changed.',
 } as const
 
 // What drizzle-kit (0.31.10) prints when it must ask "rename or create?" and
@@ -66,16 +69,23 @@ export function createOutputWatch(needle: string): { push(chunk: string): void; 
 // drizzle-kit can ask its questions as before. Without one it can't ask: its
 // output is piped, forwarded as it arrives, and watched for the no-TTY error,
 // which throws `code`'s message whatever the exit code.
-function runDrizzleKit(
+//
+// On Windows, node_modules/.bin/drizzle-kit is a .cmd shim, which Node runs
+// only through a shell; there the command goes as one string, as execSync
+// sent it before. Elsewhere the arguments stay an array, so paths with spaces
+// survive.
+export function runDrizzleKit(
   args: string[],
   cwd: string,
   code: typeof MIGRATION_NEEDS_TERMINAL | typeof PUSH_NEEDS_TERMINAL,
 ): Promise<void> {
   const terminal = hasTerminal(process.stdin, process.stdout)
   return new Promise((resolve, reject) => {
-    const child = spawn('drizzle-kit', args, {
+    const windows = process.platform === 'win32'
+    const child = spawn(windows ? ['drizzle-kit', ...args].join(' ') : 'drizzle-kit', windows ? [] : args, {
       cwd,
       env: resolvedPathEnv(),
+      shell: windows,
       stdio: terminal ? 'inherit' : ['ignore', 'pipe', 'pipe'],
     })
     const watch = createOutputWatch(DRIZZLE_NO_TTY)

@@ -1,6 +1,6 @@
 # Fail, don't succeed silently, when drizzle-kit can't ask without a terminal
 
-**Status:** Approved design (pre-implementation).
+**Status:** Approved and implemented (branch fix/migrate-no-terminal). The push message names data-loss questions too: the final review found drizzle-kit push asks "Do you still want to push changes?" through the same prompt.
 **Size:** Small change. Was the first item in [the v2 backlog](../../v2/backlog.md) §1, removed when this shipped.
 
 ## Why
