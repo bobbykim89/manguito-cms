@@ -14,6 +14,7 @@ import {
   seedSystemTables,
   generateSchemaFile,
   createPostgresAdapter,
+  PUSH_NEEDS_TERMINAL,
 } from '@bobbykim/manguito-cms-db'
 import { createCmsApp } from '@bobbykim/manguito-cms-api'
 import type { ResolverMap } from '@bobbykim/manguito-cms-api'
@@ -58,6 +59,8 @@ const UPLOAD_MIME_MAP: Record<string, string> = {
   mov: 'video/quicktime',
   pdf: 'application/pdf',
 }
+
+const PUSH_NEEDS_TERMINAL_HINT = 'Run `manguito dev` in a terminal.'
 
 export function registerDev(program: Command): void {
   program
@@ -109,7 +112,17 @@ export async function runDev(
   await generateDrizzleConfig(config, manguitoDir)
   await writeFile(join(manguitoDir, 'schema.ts'), generateSchemaFile(registry), 'utf8')
   await addLinkConstraints(db.getDb(), registry)
-  await runDevMigration(drizzleConfigPath)
+  try {
+    await runDevMigration(drizzleConfigPath)
+  } catch (err) {
+    // drizzle-kit push needed to ask and had no terminal. A reload keeps its
+    // own catch (onSchemaFileChange), which reports it and keeps serving.
+    if (err instanceof Error && err.message.startsWith(`${PUSH_NEEDS_TERMINAL}: `)) {
+      printGuidedError(err.message, PUSH_NEEDS_TERMINAL_HINT)
+      process.exit(1)
+    }
+    throw err
+  }
   printSuccess(needsSeed ? 'Schema tables created' : 'Schema tables up to date')
 
   if (needsSeed) {
@@ -371,7 +384,11 @@ async function onSchemaFileChange(args: OnSchemaFileChangeArgs): Promise<void> {
   try {
     await runDevMigration(drizzleConfigPath)
   } catch (err) {
-    process.stderr.write(`⚠ drizzle-kit push failed: ${err instanceof Error ? err.message : String(err)}\n`)
+    if (err instanceof Error && err.message.startsWith(`${PUSH_NEEDS_TERMINAL}: `)) {
+      printGuidedError(err.message, PUSH_NEEDS_TERMINAL_HINT)
+    } else {
+      process.stderr.write(`⚠ drizzle-kit push failed: ${err instanceof Error ? err.message : String(err)}\n`)
+    }
     return
   }
 

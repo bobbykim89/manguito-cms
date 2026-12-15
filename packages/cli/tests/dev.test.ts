@@ -15,6 +15,8 @@ vi.mock('@bobbykim/manguito-cms-db', () => ({
   }),
   generateSchemaFile: vi.fn().mockReturnValue('// generated'),
   createPostgresAdapter: vi.fn(),
+  MIGRATION_NEEDS_TERMINAL: 'MIGRATION_NEEDS_TERMINAL',
+  PUSH_NEEDS_TERMINAL: 'PUSH_NEEDS_TERMINAL',
 }))
 vi.mock('@bobbykim/manguito-cms-api', () => ({
   createCmsApp: vi.fn().mockReturnValue({ app: { fetch: vi.fn() } }),
@@ -398,6 +400,51 @@ describe('runDev', () => {
 
     expect(mockPrompt.input).not.toHaveBeenCalled()
     expect(mockPrompt.password).not.toHaveBeenCalled()
+  })
+
+  it('exits 1 with the push error and its hint at startup', async () => {
+    // MUTATION: no catch around the startup push. The coded error then
+    // escapes as a stack trace, without the hint.
+    const PUSH_ERROR =
+      'PUSH_NEEDS_TERMINAL: drizzle-kit push needs to ask whether a column or table was renamed, ' +
+      'and there is no terminal to ask in. The database was not changed.'
+    const exitSpy = vi.spyOn(process, 'exit').mockImplementation(() => { throw new Error('process.exit') })
+    vi.mocked(connectDb).mockResolvedValue(makeDb([{ rows: [{ count: 1 }] }]) as never)
+    vi.mocked(runDevMigration).mockRejectedValueOnce(new Error(PUSH_ERROR))
+
+    await expect(runDev({}, { cwd: FAKE_CWD })).rejects.toThrow('process.exit')
+
+    const stderr = vi.mocked(process.stderr.write).mock.calls.map((c) => String(c[0])).join('')
+    expect(exitSpy).toHaveBeenCalledWith(1)
+    expect(stderr).toContain(PUSH_ERROR)
+    expect(stderr).toContain('Run `manguito dev` in a terminal.')
+    expect(createViteServer).not.toHaveBeenCalled()
+    exitSpy.mockRestore()
+  })
+
+  it("keeps running when a reload's push needs a terminal", async () => {
+    // MUTATION: exit on the coded error in the reload path too. A rename saved
+    // while dev runs without a terminal would then stop the dev server.
+    const exitSpy = vi.spyOn(process, 'exit').mockImplementation(() => { throw new Error('process.exit') })
+    vi.mocked(connectDb).mockResolvedValue(makeDb([{ rows: [{ count: 1 }] }]) as never)
+    watchOneSchemaEdit()
+    vi.mocked(runDevMigration)
+      .mockResolvedValueOnce(undefined)
+      .mockRejectedValueOnce(new Error('PUSH_NEEDS_TERMINAL: drizzle-kit push needs to ask'))
+
+    try {
+      await runDev({}, { cwd: FAKE_CWD })
+      await vi.waitFor(() =>
+        expect(process.stderr.write).toHaveBeenCalledWith(expect.stringContaining('PUSH_NEEDS_TERMINAL')),
+      )
+      // MUTATION: report it through the generic "push failed" line, which
+      // drops the hint and leaves the developer with no next step.
+      expect(process.stderr.write).toHaveBeenCalledWith(expect.stringContaining('Run `manguito dev` in a terminal.'))
+      expect(exitSpy).not.toHaveBeenCalled()
+      expect(createCmsApp).toHaveBeenCalledTimes(1) // startup only: no hot-swap
+    } finally {
+      exitSpy.mockRestore()
+    }
   })
 
   it('exits with guided error and does not start the server when schema parse fails', async () => {

@@ -44,10 +44,6 @@ Each of these was deliberately left out. Each needs its own design if taken up.
 - **Paragraph types are not versioned.** Their columns are not retained for older
   versions, projections do not cover them, and `version:diff` still lists
   paragraph field changes that no version serves differently.
-- **Non-interactive migrations can do nothing silently.** When a rename does not
-  declare `column`, `drizzle-kit generate` has to ask "rename or create?". With
-  no TTY it errors, exits 0, and writes no migration. The user guide tells
-  authors to always declare `column`; the tooling does not yet refuse.
 - **The CLI does not normalize `api.prefix` the way the server does.** It reads
   `config.api.prefix ?? '/api'`, while api uses `normalizePrefix` in
   `packages/api/src/paths.ts`. A config built without `createAPIAdapter` (for

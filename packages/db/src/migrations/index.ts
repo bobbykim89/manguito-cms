@@ -1,4 +1,4 @@
-import { execSync, spawnSync } from 'node:child_process'
+import { spawn, spawnSync } from 'node:child_process'
 import crypto from 'node:crypto'
 import path from 'node:path'
 import fs from 'node:fs/promises'
@@ -24,12 +24,98 @@ function resolvedPathEnv(): NodeJS.ProcessEnv {
   return { ...process.env, PATH: [localBin, ...existing].join(path.delimiter) }
 }
 
-export async function runDevMigration(configPath: string): Promise<void> {
-  execSync(`drizzle-kit push --config=${configPath}`, {
-    stdio: 'inherit',
-    cwd: path.dirname(configPath),
-    env: resolvedPathEnv(),
+export const MIGRATION_NEEDS_TERMINAL = 'MIGRATION_NEEDS_TERMINAL'
+export const PUSH_NEEDS_TERMINAL = 'PUSH_NEEDS_TERMINAL'
+
+const NEEDS_TERMINAL_MESSAGES = {
+  [MIGRATION_NEEDS_TERMINAL]:
+    `${MIGRATION_NEEDS_TERMINAL}: drizzle-kit needs to ask whether a column or table was renamed, ` +
+    'and there is no terminal to ask in. No migration was written.',
+  [PUSH_NEEDS_TERMINAL]:
+    // Push also asks before dropping data ("Do you still want to push
+    // changes?"), through the same prompt renderer.
+    `${PUSH_NEEDS_TERMINAL}: drizzle-kit push needs to ask a question, such as whether a column or ` +
+    'table was renamed or whether to drop data, and there is no terminal to ask in. ' +
+    'The database was not changed.',
+} as const
+
+// What drizzle-kit (0.31.10) prints when it must ask "rename or create?" and
+// can't. It then exits 0 and writes nothing, so its exit code can't be trusted.
+export const DRIZZLE_NO_TTY = 'Interactive prompts require a TTY terminal'
+
+// drizzle-kit prompts only when both are terminals (its `render10` checks
+// `process.stdin.isTTY` and `process.stdout.isTTY`), so Manguito uses the same test.
+export function hasTerminal(stdin: { isTTY?: boolean }, stdout: { isTTY?: boolean }): boolean {
+  return stdin.isTTY === true && stdout.isTTY === true
+}
+
+// Searches everything pushed so far, so text split across chunks is found.
+export function createOutputWatch(needle: string): { push(chunk: string): void; found(): boolean } {
+  let seen = ''
+  let hit = false
+  return {
+    push(chunk) {
+      if (hit) return
+      seen += chunk
+      if (seen.includes(needle)) hit = true
+      // Keep only the tail that could still start the needle.
+      else seen = seen.slice(-(needle.length - 1))
+    },
+    found: () => hit,
+  }
+}
+
+// Runs `drizzle-kit <args>` from `cwd`. With a terminal it inherits stdio, so
+// drizzle-kit can ask its questions as before. Without one it can't ask: its
+// output is piped, forwarded as it arrives, and watched for the no-TTY error,
+// which throws `code`'s message whatever the exit code.
+//
+// On Windows, node_modules/.bin/drizzle-kit is a .cmd shim, which Node runs
+// only through a shell; there the command goes as one string, as execSync
+// sent it before. Elsewhere the arguments stay an array, so paths with spaces
+// survive.
+export function runDrizzleKit(
+  args: string[],
+  cwd: string,
+  code: typeof MIGRATION_NEEDS_TERMINAL | typeof PUSH_NEEDS_TERMINAL,
+): Promise<void> {
+  const terminal = hasTerminal(process.stdin, process.stdout)
+  return new Promise((resolve, reject) => {
+    const windows = process.platform === 'win32'
+    const child = spawn(windows ? ['drizzle-kit', ...args].join(' ') : 'drizzle-kit', windows ? [] : args, {
+      cwd,
+      env: resolvedPathEnv(),
+      shell: windows,
+      stdio: terminal ? 'inherit' : ['ignore', 'pipe', 'pipe'],
+    })
+    // One watch per stream: chunks of the two interleave, so a line split on
+    // one stream may have the other's output land between its halves.
+    const watches = [createOutputWatch(DRIZZLE_NO_TTY), createOutputWatch(DRIZZLE_NO_TTY)]
+    const forward = (
+      stream: NodeJS.ReadableStream | null,
+      to: NodeJS.WritableStream,
+      watch: ReturnType<typeof createOutputWatch>,
+    ): void => {
+      stream?.setEncoding('utf8')
+      stream?.on('data', (chunk: string) => {
+        to.write(chunk)
+        watch.push(chunk)
+      })
+    }
+    forward(child.stdout, process.stdout, watches[0]!)
+    forward(child.stderr, process.stderr, watches[1]!)
+    child.on('error', reject)
+    child.on('close', (status, signal) => {
+      if (watches.some((w) => w.found())) reject(new Error(NEEDS_TERMINAL_MESSAGES[code]))
+      else if (status !== 0) {
+        reject(new Error(`drizzle-kit ${args[0]} exited with ${signal ?? `status ${String(status)}`}`))
+      } else resolve()
+    })
   })
+}
+
+export async function runDevMigration(configPath: string): Promise<void> {
+  await runDrizzleKit(['push', `--config=${configPath}`], path.dirname(configPath), PUSH_NEEDS_TERMINAL)
 }
 
 // Runs drizzle-kit generate with `configPath`, from `cwd` (where the config's
@@ -43,11 +129,7 @@ async function runGenerate(configPath: string, outFolder: string, cwd: string): 
     // folder doesn't exist yet — no prior migrations
   }
 
-  execSync(`drizzle-kit generate --config=${configPath}`, {
-    stdio: 'inherit',
-    cwd,
-    env: resolvedPathEnv(),
-  })
+  await runDrizzleKit(['generate', `--config=${configPath}`], cwd, MIGRATION_NEEDS_TERMINAL)
 
   let afterFiles: string[] = []
   try {
