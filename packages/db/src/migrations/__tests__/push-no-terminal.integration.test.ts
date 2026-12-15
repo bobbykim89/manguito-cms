@@ -124,4 +124,18 @@ describe('runDevMigration without a terminal', () => {
     await expect(runDevMigration(CONFIG_PATH)).rejects.toThrow(PUSH_NEEDS_TERMINAL_MESSAGE)
     expect(await postsColumns()).toEqual(['id', 'summary', 'title'])
   })
+
+  it("throws DRIZZLE_KIT_FAILED for a schema that doesn't compile", async () => {
+    // drizzle-kit push prints the error and exits 0 (measured 2026-12-15).
+    // MUTATION: detect printed errors only in runGenerate. `manguito dev`
+    // then starts on a database that doesn't match the schema.
+    writeFileSync(
+      SCHEMA_PATH,
+      "import { pgTable, text } from 'drizzle-orm/pg-core'\nexport const posts = pgTable('posts', { id: text( })\n",
+    )
+
+    await expect(runDevMigration(CONFIG_PATH)).rejects.toThrow(
+      /^DRIZZLE_KIT_FAILED: drizzle-kit push reported an error, and the database may be partly changed\. Its output is above\. First error: Error: Transform failed/,
+    )
+  })
 })
