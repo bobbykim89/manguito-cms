@@ -257,15 +257,14 @@ describe('runDev', () => {
     expect(httpCreateServer).toHaveBeenCalled()
   })
 
-  it('sends admin pages to Vite, not the API, when the prefix is empty', async () => {
-    // MUTATION: read `config.api.prefix ?? '/api'` instead of the api's
-    // normalizePrefix (#162). '' is not nullish, and every path starts with '',
-    // so the admin page would be bridged to Hono.
-    vi.mocked(resolveConfig).mockResolvedValue({ ...MOCK_CONFIG, api: { prefix: '' } } as never)
+  // Starts dev with `prefix` and sends one GET through its HTTP handler. Returns
+  // which side answered: the Hono app's fetch or the Vite middleware.
+  async function routeInDev(prefix: string, url: string) {
+    vi.mocked(resolveConfig).mockResolvedValue({ ...MOCK_CONFIG, api: { prefix } } as never)
     vi.mocked(connectDb).mockResolvedValue(makeDb([{ rows: [{ count: 1 }] }]) as never)
     const middlewares = vi.fn()
     vi.mocked(createViteServer).mockResolvedValue({ middlewares } as never)
-    const fetch = vi.fn()
+    const fetch = vi.fn().mockResolvedValue(new Response('{}'))
     vi.mocked(createCmsApp).mockReturnValue({ app: { fetch } } as never)
 
     await runDev({}, { cwd: FAKE_CWD })
@@ -274,12 +273,23 @@ describe('runDev', () => {
       res: { statusCode: number; end: () => void; setHeader: () => void },
     ) => Promise<void>
     await handler(
-      { url: '/admin/content', method: 'GET', headers: {} },
+      { url, method: 'GET', headers: {} },
       { statusCode: 200, end: vi.fn(), setHeader: vi.fn() },
     )
+    return { hono: fetch.mock.calls.length, vite: middlewares.mock.calls.length }
+  }
 
-    expect(middlewares).toHaveBeenCalledTimes(1)
-    expect(fetch).not.toHaveBeenCalled()
+  it('sends admin pages to Vite, not the API, when the prefix is empty', async () => {
+    // MUTATION: read `config.api.prefix ?? '/api'` instead of the api's
+    // normalizePrefix (#162). '' is not nullish, and every path starts with '',
+    // so the admin page would be bridged to Hono.
+    expect(await routeInDev('', '/admin/content')).toEqual({ hono: 0, vite: 1 })
+  })
+
+  it('sends a versioned GraphQL endpoint to the API', async () => {
+    // MUTATION: bridge only an exact /graphql, as dev did before.
+    // /graphql/v1 then got the admin shell from Vite.
+    expect(await routeInDev('/api', '/graphql/v1')).toEqual({ hono: 1, vite: 0 })
   })
 
   it('adds link constraints before the startup push', async () => {

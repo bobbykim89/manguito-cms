@@ -53,7 +53,7 @@ import { createServer } from 'node:http'
 import { resolve, extname } from 'node:path'
 import { readFile, stat } from 'node:fs/promises'
 import { fileURLToPath } from 'node:url'
-import { resolveStaticFile, SAFE_INLINE_MIME, ADMIN_MIME } from '@bobbykim/manguito-cms-api/runtime'
+import { resolveStaticFile, SAFE_INLINE_MIME, ADMIN_MIME, isBackendPath } from '@bobbykim/manguito-cms-api/runtime'
 ${appSetup()}
 
 const __dist = fileURLToPath(new URL('.', import.meta.url))
@@ -69,8 +69,8 @@ createServer(async (req, res) => {
   const url = req.url ?? '/'
   const path = url.split('?')[0] ?? '/'
 
-  // ── API (Hono) ──────────────────────────────────────────────────────────────
-  if (path.startsWith(API_PREFIX) || path.startsWith('/admin/api')) {
+  // ── API (Hono): public API, admin API and GraphQL ───────────────────────────
+  if (isBackendPath(path, API_PREFIX)) {
     const headers = new Headers()
     for (const [k, v] of Object.entries(req.headers)) {
       if (typeof v === 'string') headers.set(k, v)
