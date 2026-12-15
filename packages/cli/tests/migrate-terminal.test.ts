@@ -214,16 +214,19 @@ describe.skipIf(process.platform !== 'linux')('drizzle-kit generate, with and wi
       "import { pgTable, text } from 'drizzle-orm/pg-core'\nexport const posts = pgTable('posts', { id: text( })\n",
     )
 
-    const inTerminal = await runInTerminal()
-    expect(inTerminal.status, shown(inTerminal)).toBe(1)
-    expect(inTerminal.output).toContain('ERROR DRIZZLE_KIT_FAILED: ')
+    try {
+      const inTerminal = await runInTerminal()
+      expect(inTerminal.status, shown(inTerminal)).toBe(1)
+      expect(inTerminal.output).toContain('ERROR DRIZZLE_KIT_FAILED: ')
 
-    const piped = await runPiped()
-    expect(piped.status, shown(piped)).toBe(1)
-    expect(piped.output).toContain('ERROR DRIZZLE_KIT_FAILED: ')
-
-    writeSchema('headline') // the state the test above left
+      const piped = await runPiped()
+      expect(piped.status, shown(piped)).toBe(1)
+      expect(piped.output).toContain('ERROR DRIZZLE_KIT_FAILED: ')
+    } finally {
+      writeSchema('headline') // the state the test above left
+    }
   }, 60_000)
+
   describe('drizzle-kit push (manguito dev)', () => {
     const ADMIN_URL = DB_URL ? withDatabase(DB_URL, 'postgres') : ''
 

@@ -21,7 +21,7 @@
   - generate: `DRIZZLE_KIT_FAILED: drizzle-kit generate reported an error. Its output is above. First error: <line>`
   - push: `DRIZZLE_KIT_FAILED: drizzle-kit push reported an error, and the database may be partly changed. Its output is above. First error: <line>`
   - Which message is used depends on `args[0]` (`'push'` or anything else).
-- **Error line rule:** a stderr line matching `/^(?:[A-Za-z]*Error|error)[:\s[]/`. The lowercase `error` is pg's `DatabaseError`, added after the final review. Only stderr is checked, never stdout.
+- **Error line rule:** a stderr line matching `/^\[?(?:[A-Za-z0-9_$]*Error|error)(?:[:\s[\]]|$)/`. The lowercase `error` is pg's `DatabaseError`, added after the final review. The bare `Error` and `[Error: msg]` shapes were added after the pre-PR `/code-review`. Only stderr is checked, never stdout.
 - **Precedence:**
   1. the no-TTY sentinel on either stream (today's coded messages, unchanged)
   2. an error line on stderr gives `DRIZZLE_KIT_FAILED`, whatever the exit code

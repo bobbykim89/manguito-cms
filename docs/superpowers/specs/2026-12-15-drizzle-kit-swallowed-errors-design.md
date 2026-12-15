@@ -98,7 +98,10 @@ changes its stdio:
 
 A line on drizzle-kit's **stderr** fails the run if it starts with an error
 name: `Error`, a name ending in `Error` (`TypeError`, `AggregateError`), or
-pg's lowercase `error`, followed by `:`, a space or `[`. pg-protocol's
+pg's lowercase `error`, followed by `:`, a space, `[`, `]` or the end of the
+line, optionally after a leading `[`. Node prints an error with no message as
+a bare `Error` line and one with no stack as `[Error: msg]`; the
+pre-PR `/code-review` found these shapes. pg-protocol's
 `DatabaseError` is named `error`, so when a push statement fails (for example
 a type change the existing data can't be cast to), drizzle-kit prints
 `error: column "title" cannot be cast automatically to type integer` and exits

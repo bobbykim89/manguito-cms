@@ -146,6 +146,18 @@ describe('runDrizzleKit: errors drizzle-kit prints', () => {
     )
   })
 
+  it.each([
+    ['an error with no message', 'Error\n    at x\n', 'Error'],
+    ['an error with no stack', '[Error: no stack]\n', '[Error: no stack]'],
+    ['a class name with a digit', 'S3Error: denied\n', 'S3Error: denied'],
+  ])('finds %s', async (_, printed, quoted) => {
+    // console.error prints these shapes too (checked on Node 24).
+    // MUTATION: require ":", whitespace or "[" after the name, a letters-only
+    // name, or the name at the very start. These errors then pass silently.
+    childWriting([['stderr', printed]])
+    expect((await run())?.message).toBe(`${GENERATE}${quoted}`)
+  })
+
   it('ignores a Node warning on stderr', async () => {
     // MUTATION: fail on any stderr output. Node's own warnings would then
     // fail a migration that succeeded.
