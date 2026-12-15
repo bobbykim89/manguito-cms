@@ -1,0 +1,17 @@
+{
+  "$schema": "https://turbo.build/schema.json",
+  "extends": ["//"],
+  "tasks": {
+    "test": {
+      // tests/sandbox-manguito-env.test.ts reads the sandbox's schemas and its
+      // committed manguito-env.d.ts, so a change to either must invalidate the
+      // cached pass. $TURBO_DEFAULT$ keeps the package's own files as inputs:
+      // without it, `inputs` replaces them.
+      "inputs": [
+        "$TURBO_DEFAULT$",
+        "$TURBO_ROOT$/apps/sandbox/schemas/**",
+        "$TURBO_ROOT$/apps/sandbox/src/manguito-env.d.ts"
+      ]
+    }
+  }
+}
