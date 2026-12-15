@@ -94,7 +94,8 @@ async function readPendingMigrations(
 
 const NEEDS_TERMINAL_HINT =
   'If you renamed a field, declare its "column" as the name it had before. Otherwise run ' +
-  '`manguito migrate` once in a terminal, answer the question, and commit the migration it writes.'
+  '`manguito migrate` once in a terminal, against a development database, answer the question, ' +
+  'and commit the migration it writes.'
 
 // Runs a step that calls drizzle-kit generate. When drizzle-kit needed to ask
 // and had no terminal, prints how to fix it and exits 1; any other error

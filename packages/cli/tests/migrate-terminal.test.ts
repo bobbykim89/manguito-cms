@@ -38,7 +38,10 @@ const PUSH_DB_URL = DB_URL ? withDatabase(DB_URL, PUSH_DB) : ''
 const RUNNER = [
   'const db = await import(process.env.DB_DIST)',
   'try {',
-  "  if (process.env.FN === 'push') {",
+  "  if (process.env.FN === 'preview') {",
+  '    const preview = await db.previewMigration(process.env.CONFIG, process.env.OUT)',
+  "    console.log('PREVIEW ' + JSON.stringify(preview.map((m) => m.name)))",
+  "  } else if (process.env.FN === 'push') {",
   '    await db.runDevMigration(process.env.CONFIG)',
   "    console.log('PUSHED')",
   '  } else {',
@@ -192,6 +195,14 @@ describe.skipIf(process.platform !== 'linux')('drizzle-kit generate, with and wi
     const clean = await runPiped()
     expect(clean.status, shown(clean)).toBe(0)
     expect(filesFrom(clean)).toEqual([])
+
+    // The same committed answer clears `migrate --dry-run` (previewMigration).
+    // MUTATION: preview into an empty folder instead of a copy of migrations/.
+    // drizzle-kit then diffs against nothing, asks again, and the dry run
+    // still stops, so the hint's fix wouldn't clear it.
+    const preview = await runPiped({ ...ENV, FN: 'preview' })
+    expect(preview.status, shown(preview)).toBe(0)
+    expect(preview.output).toContain('PREVIEW []')
   }, 60_000)
   describe('drizzle-kit push (manguito dev)', () => {
     const ADMIN_URL = DB_URL ? withDatabase(DB_URL, 'postgres') : ''

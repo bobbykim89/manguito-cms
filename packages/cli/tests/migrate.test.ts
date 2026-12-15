@@ -326,7 +326,8 @@ describe('runMigrate', () => {
       'and there is no terminal to ask in. No migration was written.'
     const HINT =
       'If you renamed a field, declare its "column" as the name it had before. Otherwise run ' +
-      '`manguito migrate` once in a terminal, answer the question, and commit the migration it writes.'
+      '`manguito migrate` once in a terminal, against a development database, answer the question, ' +
+      'and commit the migration it writes.'
 
     function stderr(): string {
       return vi.mocked(process.stderr.write).mock.calls.map((c) => String(c[0])).join('')

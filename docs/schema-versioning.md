@@ -80,8 +80,8 @@ created before the rename still serves it as `title`.
 >   `manguito dev` stops at startup with `PUSH_NEEDS_TERMINAL`; a schema
 >   reload reports it and keeps serving the last good schema. To fix it, declare the
 >   field's `column` as the name it had before, or run `manguito migrate`
->   once in a terminal, answer the question, and commit the migration it
->   writes.
+>   once in a terminal, against a development database, answer the
+>   question, and commit the migration it writes.
 >
 > Declaring `column` avoids the question entirely.
 

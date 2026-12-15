@@ -437,6 +437,9 @@ describe('runDev', () => {
       await vi.waitFor(() =>
         expect(process.stderr.write).toHaveBeenCalledWith(expect.stringContaining('PUSH_NEEDS_TERMINAL')),
       )
+      // MUTATION: report it through the generic "push failed" line, which
+      // drops the hint and leaves the developer with no next step.
+      expect(process.stderr.write).toHaveBeenCalledWith(expect.stringContaining('Run `manguito dev` in a terminal.'))
       expect(exitSpy).not.toHaveBeenCalled()
       expect(createCmsApp).toHaveBeenCalledTimes(1) // startup only: no hot-swap
     } finally {

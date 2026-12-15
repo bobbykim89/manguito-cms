@@ -60,6 +60,8 @@ const UPLOAD_MIME_MAP: Record<string, string> = {
   pdf: 'application/pdf',
 }
 
+const PUSH_NEEDS_TERMINAL_HINT = 'Run `manguito dev` in a terminal.'
+
 export function registerDev(program: Command): void {
   program
     .command('dev')
@@ -116,7 +118,7 @@ export async function runDev(
     // drizzle-kit push needed to ask and had no terminal. A reload keeps its
     // own catch (onSchemaFileChange), which reports it and keeps serving.
     if (err instanceof Error && err.message.startsWith(`${PUSH_NEEDS_TERMINAL}: `)) {
-      printGuidedError(err.message, 'Run `manguito dev` in a terminal.')
+      printGuidedError(err.message, PUSH_NEEDS_TERMINAL_HINT)
       process.exit(1)
     }
     throw err
@@ -382,7 +384,11 @@ async function onSchemaFileChange(args: OnSchemaFileChangeArgs): Promise<void> {
   try {
     await runDevMigration(drizzleConfigPath)
   } catch (err) {
-    process.stderr.write(`⚠ drizzle-kit push failed: ${err instanceof Error ? err.message : String(err)}\n`)
+    if (err instanceof Error && err.message.startsWith(`${PUSH_NEEDS_TERMINAL}: `)) {
+      printGuidedError(err.message, PUSH_NEEDS_TERMINAL_HINT)
+    } else {
+      process.stderr.write(`⚠ drizzle-kit push failed: ${err instanceof Error ? err.message : String(err)}\n`)
+    }
     return
   }
 
