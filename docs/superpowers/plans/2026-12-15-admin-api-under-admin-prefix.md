@@ -36,12 +36,14 @@
 ### Task 1: Prefix helpers and `isBackendPath`
 
 **Files:**
+
 - Modify: `packages/api/src/paths.ts`
 - Modify: `packages/api/src/index.ts` (export `normalizeAdminPrefix`)
 - Modify: `packages/api/src/runtime/backend-paths.ts`
 - Test: `packages/api/src/__tests__/paths.test.ts`, `packages/api/src/runtime/__tests__/backend-paths.test.ts`
 
 **Interfaces:**
+
 - Produces:
   - `normalizeAdminPrefix(prefix: string | undefined): string`, exported from `paths.ts` and from the api's root `index.ts`;
   - `createAdminPaths(adminPrefix?: string): AdminPaths`, root `` `${adminPrefix ?? '/admin'}/api` ``;
@@ -76,6 +78,7 @@
 ### Task 2: `createCmsApp({ adminPrefix })`
 
 **Files:**
+
 - Modify: `packages/api/src/app.ts`
 - Modify:
   - `packages/api/src/routes/admin/auth.ts`, `config.ts`, `schema.ts`, `content.ts`, `media.ts`, `users.ts`;
@@ -84,6 +87,7 @@
 - Create: `packages/api/src/__tests__/admin-prefix.integration.test.ts`
 
 **Interfaces:**
+
 - Consumes: Task 1's `normalizeAdminPrefix`, `createAdminPaths`, `assertPrefixesDoNotOverlap`.
 - Produces:
   - `CreateCmsAppOptions.adminPrefix?: string`;
@@ -123,10 +127,12 @@
 ### Task 3: Admin OpenAPI document under a custom prefix
 
 **Files:**
+
 - Modify: `packages/api/src/openapi/document-parts.ts` (`DocumentInput`), `admin-document.ts`, `app.ts` (pass it in)
 - Test: `packages/api/src/openapi/__tests__/admin-document.test.ts`
 
 **Interfaces:**
+
 - Consumes: Task 2's `adminPrefix` inside `createCmsApp`.
 - Produces:
   - `DocumentInput.adminPrefix?: string` (normalized; absent means `/admin`);
@@ -146,10 +152,12 @@
 ### Task 4: The CLI passes the admin prefix everywhere
 
 **Files:**
+
 - Modify: `packages/cli/src/commands/dev.ts`, `build.ts`, `start.ts`, `packages/cli/src/codegen/server-entries.ts`
 - Test: `packages/cli/tests/dev.test.ts`, `build.test.ts`, `server-entries.test.ts`
 
 **Interfaces:**
+
 - Consumes:
   - `normalizeAdminPrefix` from `@bobbykim/manguito-cms-api`;
   - `isBackendPath(url, { apiPrefix, adminPrefix })` from `@bobbykim/manguito-cms-api/runtime`.
@@ -187,6 +195,7 @@
 ### Task 5: Docs, ADR and changesets
 
 **Files:**
+
 - Create: `docs/adr/api/0015-admin-api-under-admin-prefix.md` (front matter `status: accepted`, the format of `0014-media-reference-count-derived.md`)
 - Modify:
   - `docs/adr/api/0002-public-admin-split.md` (a line pointing to 0015);
