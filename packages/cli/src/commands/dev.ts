@@ -17,7 +17,7 @@ import {
   PUSH_NEEDS_TERMINAL,
   DRIZZLE_KIT_FAILED,
 } from '@bobbykim/manguito-cms-db'
-import { createCmsApp } from '@bobbykim/manguito-cms-api'
+import { createCmsApp, normalizePrefix } from '@bobbykim/manguito-cms-api'
 import type { ResolverMap } from '@bobbykim/manguito-cms-api'
 import {
   findSchemaDeprecations,
@@ -33,7 +33,7 @@ import { reduceVersionModel } from '../codegen/version-model.js'
 import { writeManguitoEnv } from '../utils/manguito-env-file.js'
 import { loadEnvFile } from '../utils/env.js'
 import { loadProjectVersionModel } from '../utils/project-version-model.js'
-import { shouldBridgeToHono } from './dev-routing.js'
+import { isBackendPath } from '@bobbykim/manguito-cms-api/runtime'
 import { resolveConfig } from '../utils/config.js'
 import { resolveSchemaConfig } from '../utils/schema-config.js'
 import { checkRegistry } from '../utils/schema-checks.js'
@@ -222,7 +222,7 @@ export async function runDev(
   })
 
   // 10. Start Hono + Vite HTTP server
-  const apiPrefix = config.api.prefix ?? '/api'
+  const apiPrefix = normalizePrefix(config.api.prefix)
   const port = Number(process.env['PORT'] ?? 3000)
 
   const httpServer = createHttpServer(async (req, res) => {
@@ -230,8 +230,9 @@ export async function runDev(
       const url = req.url ?? '/'
       // Backend routes → Hono (public API, admin API, and the GraphQL endpoint,
       // which is mounted at an absolute path outside the /api prefix).
-      // Everything else falls through to Vite; see dev-routing.ts.
-      if (shouldBridgeToHono(url, apiPrefix)) {
+      // Everything else falls through to Vite. The built server routes with
+      // the same predicate.
+      if (isBackendPath(url, apiPrefix)) {
         await bridgeToHono(req, res, honoFetch)
         return
       }

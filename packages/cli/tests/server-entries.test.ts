@@ -43,3 +43,17 @@ describe('static serving hardening (codegen)', () => {
     }
   })
 })
+
+describe('node server routing (codegen)', () => {
+  const node = serverEntry({ adminPrefix: '/admin', apiPrefix: '/api' })
+
+  it("routes to the API with the api runtime's isBackendPath, so GraphQL is reachable", () => {
+    // MUTATION: keep the hand-written `path.startsWith(API_PREFIX) ||
+    // path.startsWith('/admin/api')` check. /graphql and /graphql/<version>
+    // then never reach the API and return 404 under `manguito start`.
+    // isBackendPath's own cases are in the api's backend-paths.test.ts.
+    expect(node).toMatch(/import \{[^}]*\bisBackendPath\b[^}]*\} from '@bobbykim\/manguito-cms-api\/runtime'/)
+    expect(node).toContain('if (isBackendPath(path, API_PREFIX)) {')
+    expect(node).not.toContain('path.startsWith(API_PREFIX)')
+  })
+})

@@ -6,6 +6,9 @@ import type {
 } from '@bobbykim/manguito-cms-core'
 import { normalizePrefix } from './paths.js'
 
+// The CLI prints and routes on the same prefix the server serves (#162).
+export { normalizePrefix }
+
 export { createCmsApp } from './app.js'
 export type { CreateCmsAppOptions } from './app.js'
 

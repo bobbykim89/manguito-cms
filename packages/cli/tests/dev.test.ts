@@ -19,9 +19,13 @@ vi.mock('@bobbykim/manguito-cms-db', () => ({
   PUSH_NEEDS_TERMINAL: 'PUSH_NEEDS_TERMINAL',
   DRIZZLE_KIT_FAILED: 'DRIZZLE_KIT_FAILED',
 }))
-vi.mock('@bobbykim/manguito-cms-api', () => ({
-  createCmsApp: vi.fn().mockReturnValue({ app: { fetch: vi.fn() } }),
-}))
+vi.mock('@bobbykim/manguito-cms-api', async (importOriginal) => {
+  const { normalizePrefix } = await importOriginal<typeof import('@bobbykim/manguito-cms-api')>()
+  return {
+    createCmsApp: vi.fn().mockReturnValue({ app: { fetch: vi.fn() } }),
+    normalizePrefix,
+  }
+})
 vi.mock('@bobbykim/manguito-cms-core', async (importOriginal) => {
   const { normalizeEmail, isValidEmail } = await importOriginal<typeof import('@bobbykim/manguito-cms-core')>()
   return {
@@ -251,6 +255,50 @@ describe('runDev', () => {
     // (e.g. @fontsource fonts) that live outside the admin package root.
     expect(vi.mocked(createViteServer).mock.calls[0]?.[0]?.server?.fs?.allow).toContain(FAKE_CWD)
     expect(httpCreateServer).toHaveBeenCalled()
+  })
+
+  // Starts dev with `prefix` and sends one GET through its HTTP handler. The two
+  // backends answer differently — Hono with 418 "hono", Vite with 200 "vite" —
+  // so the returned status and body show which one the client actually got.
+  async function routeInDev(prefix: string, url: string) {
+    vi.mocked(resolveConfig).mockResolvedValue({ ...MOCK_CONFIG, api: { prefix } } as never)
+    vi.mocked(connectDb).mockResolvedValue(makeDb([{ rows: [{ count: 1 }] }]) as never)
+    const middlewares = vi.fn((_req: unknown, res: { statusCode: number; end: (b: string) => void }) => {
+      res.statusCode = 200
+      res.end('vite')
+    })
+    vi.mocked(createViteServer).mockResolvedValue({ middlewares } as never)
+    const fetch = vi.fn(async () => new Response('hono', { status: 418 }))
+    vi.mocked(createCmsApp).mockReturnValue({ app: { fetch } } as never)
+
+    await runDev({}, { cwd: FAKE_CWD })
+    const handler = vi.mocked(httpCreateServer).mock.calls[0]![0] as unknown as (
+      req: { url: string; method: string; headers: Record<string, string> },
+      res: unknown,
+    ) => Promise<void>
+    const res = {
+      statusCode: 0,
+      body: '',
+      setHeader: vi.fn(),
+      end(chunk?: string | Buffer) {
+        this.body = chunk === undefined ? '' : chunk.toString()
+      },
+    }
+    await handler({ url, method: 'GET', headers: {} }, res)
+    return { status: res.statusCode, body: res.body }
+  }
+
+  it('sends admin pages to Vite, not the API, when the prefix is empty', async () => {
+    // MUTATION: read `config.api.prefix ?? '/api'` instead of the api's
+    // normalizePrefix (#162). '' is not nullish, and every path starts with '',
+    // so the admin page would be bridged to Hono.
+    expect(await routeInDev('', '/admin/content')).toEqual({ status: 200, body: 'vite' })
+  })
+
+  it('sends a versioned GraphQL endpoint to the API', async () => {
+    // MUTATION: bridge only an exact /graphql, as dev did before.
+    // /graphql/v1 then got the admin shell from Vite.
+    expect(await routeInDev('/api', '/graphql/v1')).toEqual({ status: 418, body: 'hono' })
   })
 
   it('adds link constraints before the startup push', async () => {

@@ -24,28 +24,6 @@ or deferral note in the same pull request.
 
 ## 1. Gaps in existing behaviour
 
-### The CLI doesn't normalize `api.prefix`
-
-The CLI reads `config.api.prefix ?? '/api'` (in `commands/version.ts` and
-`commands/dev.ts`), while the api uses `normalizePrefix` from
-[`packages/api/src/paths.ts`](../../packages/api/src/paths.ts). A config built
-without `createAPIAdapter`, for example `prefix: ''`, makes `version:create` and
-`version:list` print paths the server doesn't serve.
-
-Recorded in: [schema-versioning.md, "Deferred"](schema-versioning.md#deferred). Tracked in [#162](https://github.com/bobbykim89/manguito-cms/issues/162).
-
-### Leftover "cut" wording
-
-Versions are now *created*, but two user-facing messages still say *cut*:
-
-- core's version-model message "newest cut version" in
-  [`packages/core/src/versions/validate.ts`](../../packages/core/src/versions/validate.ts),
-  which `validate` and `build` print;
-- the api's `Warning: 299` header text in
-  [`packages/api/src/versions.ts`](../../packages/api/src/versions.ts).
-
-Recorded in: [schema-versioning.md, "Deferred"](schema-versioning.md#deferred). Tracked in [#163](https://github.com/bobbykim89/manguito-cms/issues/163).
-
 ### Public taxonomy collections ignore filter, sort and include
 
 On both REST and GraphQL, unlike content-type collections.
@@ -127,17 +105,6 @@ From [schema-versioning.md, "Deferred"](schema-versioning.md#deferred) and the
 
 ## 4. Housekeeping
 
-- **Turborepo inputs for the cli `test` task** don't include `apps/sandbox`.
-  `packages/cli/tests/sandbox-manguito-env.test.ts` reads the sandbox's schemas
-  and its committed `src/manguito-env.d.ts`, so locally a sandbox-only edit can
-  replay a cached pass. CI runs uncached, so it still catches a stale file. Fix:
-  give the cli test task `"inputs": ["$TURBO_DEFAULT$",
-  "$TURBO_ROOT$/apps/sandbox/schemas/**",
-  "$TURBO_ROOT$/apps/sandbox/src/manguito-env.d.ts"]` (a `cli#test` entry, or a
-  `packages/cli/turbo.json`). Keep `$TURBO_DEFAULT$`: `inputs` without it
-  replaces the package's own files, and a cli source change would then replay a
-  cached pass. Or move the check into the sandbox package. Left open on PR #156.
-  Tracked in [#167](https://github.com/bobbykim89/manguito-cms/issues/167).
 - **The repository throws on an invalid include**, where
   [ADR 0001](../adr/0001-throw-vs-result-boundary.md) asks for a Result on an
   expected condition. The routes now reject invalid includes first, so the
@@ -147,8 +114,9 @@ From [schema-versioning.md, "Deferred"](schema-versioning.md#deferred) and the
 
 ## Suggested order
 
-1. One cleanup pull request, with one short spec, for the prefix normalization
-   and the "cut" wording from §1, plus the Turborepo inputs from §4.
+1. One pull request for the taxonomy collection options from §1 and the
+   repository's invalid-include throw from §4: both concern how `include`
+   reaches the repository.
 2. Then one feature, chosen by need. The two that fit the project's own
    priorities: the shared programmatic cache (Lambda) and gated media serving
    (privacy).

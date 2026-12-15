@@ -1,7 +1,7 @@
 import { describe, it, expect } from 'vitest'
 import { parseSchema, buildSchemaRegistry } from '@bobbykim/manguito-cms-core'
 import type { ParsedSchema, ParsedRoutes, ParsedRoles, SchemaRegistry } from '@bobbykim/manguito-cms-core'
-import { classifyVersion, buildVersionSurface, type BakedVersionModel } from '../versions.js'
+import { classifyVersion, buildVersionSurface, deprecationHeaders, type BakedVersionModel } from '../versions.js'
 
 /** Live v1 and v3 (v2 retired), working schema v4. */
 const MODEL: BakedVersionModel = {
@@ -242,5 +242,14 @@ describe('classifyVersion', () => {
     const solo: BakedVersionModel = { current: 'v1', live: ['v1'], projections: {} }
     expect(classifyVersion('v1', solo)).toBe('live')
     expect(classifyVersion('v2', solo)).toBe('unknown')
+  })
+})
+
+describe('deprecationHeaders', () => {
+  it("says a new version is created, not cut, in the unversioned path's warning", () => {
+    // MUTATION: keep the old "when a new version is cut" wording (#163).
+    const headers = deprecationHeaders({ requested: null, model: MODEL, successor: '/api/v4/posts' })
+    expect(headers?.Warning).toContain('will change when a new version is created. Pin a version.')
+    expect(headers?.Warning).not.toMatch(/\bcut\b/)
   })
 })

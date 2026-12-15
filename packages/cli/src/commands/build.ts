@@ -7,6 +7,7 @@ import { build as viteBuild } from 'vite'
 import { build as tsupBuild } from 'tsup'
 import { findSchemaDeprecations } from '@bobbykim/manguito-cms-core'
 import { generateSchemaFile } from '@bobbykim/manguito-cms-db'
+import { normalizePrefix } from '@bobbykim/manguito-cms-api'
 import { generateSchemaRegistry } from '../codegen/registry.js'
 import { generateForms } from '../codegen/forms.js'
 import { generateServerEntries } from '../codegen/server-entries.js'
@@ -100,8 +101,11 @@ export async function runBuild(
     : []
   await generateProgrammaticRegistry(resolverFiles, generatedDir)
 
+  // The prefix the api's routes actually carry, for the server entry and the admin bundle.
+  const apiPrefix = normalizePrefix(config.api.prefix)
+
   await generateServerEntries(
-    { adminPrefix: config.admin.prefix, apiPrefix: config.api.prefix },
+    { adminPrefix: config.admin.prefix, apiPrefix },
     generatedDir,
   )
 
@@ -127,7 +131,7 @@ export async function runBuild(
       },
       define: {
         __ADMIN_PREFIX__: JSON.stringify(config.admin.prefix),
-        __API_PREFIX__: JSON.stringify(config.api.prefix),
+        __API_PREFIX__: JSON.stringify(apiPrefix),
       },
       logLevel: 'warn',
     })

@@ -93,7 +93,7 @@ function checkUnionCompleteness(input: {
             `Live version ${version} exposes type "${typeName}", which the current schema no longer ` +
             `defines. Every column a live version serves must still exist. Keep "${typeName}" in the ` +
             `current schema with its fields marked "removed": true, or retire it with ` +
-            `\`manguito version:retire ${version}\` — which will refuse if ${version} is the newest cut version.`,
+            `\`manguito version:retire ${version}\` — which will refuse if ${version} is the newest created version.`,
         })
         continue
       }
@@ -146,7 +146,7 @@ function checkUnionCompleteness(input: {
             `schema no longer defines. Every column a live version serves must still exist. Keep ` +
             `"${typeName}" in the current schema with its fields marked "removed": true, or retire it ` +
             `with \`manguito version:retire ${snap.version}\` — which will refuse if ${snap.version} is ` +
-            `the newest cut version.`,
+            `the newest created version.`,
         })
         continue
       }
