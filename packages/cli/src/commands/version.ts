@@ -11,6 +11,7 @@ import {
   type ResolvedSchemaConfig,
   type ParseError,
 } from '@bobbykim/manguito-cms-core'
+import { normalizePrefix } from '@bobbykim/manguito-cms-api'
 import { loadEnvFile } from '../utils/env.js'
 import { resolveConfig } from '../utils/config.js'
 import { loadProjectVersionModel } from '../utils/project-version-model.js'
@@ -78,8 +79,8 @@ async function loadVersionContext(
     registry,
     snapshots: versions.value.snapshots,
     model: versions.value.model,
-    // Same default `dev` uses: the prefix the served routes actually carry.
-    apiPrefix: config.api.prefix ?? '/api',
+    // The prefix the served routes actually carry, normalized as the api does.
+    apiPrefix: normalizePrefix(config.api.prefix),
   }
 }
 

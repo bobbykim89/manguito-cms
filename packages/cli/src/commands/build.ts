@@ -7,6 +7,7 @@ import { build as viteBuild } from 'vite'
 import { build as tsupBuild } from 'tsup'
 import { findSchemaDeprecations } from '@bobbykim/manguito-cms-core'
 import { generateSchemaFile } from '@bobbykim/manguito-cms-db'
+import { normalizePrefix } from '@bobbykim/manguito-cms-api'
 import { generateSchemaRegistry } from '../codegen/registry.js'
 import { generateForms } from '../codegen/forms.js'
 import { generateServerEntries } from '../codegen/server-entries.js'
@@ -101,7 +102,7 @@ export async function runBuild(
   await generateProgrammaticRegistry(resolverFiles, generatedDir)
 
   await generateServerEntries(
-    { adminPrefix: config.admin.prefix, apiPrefix: config.api.prefix },
+    { adminPrefix: config.admin.prefix, apiPrefix: normalizePrefix(config.api.prefix) },
     generatedDir,
   )
 

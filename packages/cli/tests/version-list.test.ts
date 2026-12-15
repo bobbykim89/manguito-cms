@@ -114,6 +114,30 @@ describe('version:list', () => {
     expect(result.stdout).toContain('  v2  /content/v2  current — also /content')
   })
 
+  it('prints the paths the server serves for an empty prefix', async () => {
+    // MUTATION: read `config.api.prefix ?? '/api'` instead of the api's
+    // normalizePrefix (#162). '' is not nullish, so the paths would read /v1.
+    apiPrefix = ''
+    project.writeType('content--blog_post', [field('title')])
+    await create()
+
+    const result = await list()
+
+    expect(result.stdout).toContain('  v1  /api/v1  identical to current')
+    expect(result.stdout).toContain('  v2  /api/v2  current — also /api')
+  })
+
+  it('prints the paths the server serves for a prefix written without its slashes in place', async () => {
+    // MUTATION: as above. 'content/' would print as content//v1.
+    apiPrefix = 'content/'
+    project.writeType('content--blog_post', [field('title')])
+    await create()
+
+    const result = await list()
+
+    expect(result.stdout).toContain('  v1  /content/v1  identical to current')
+  })
+
   it('exits with the model errors when the model is invalid', async () => {
     // Same preamble as diff/create/retire. MUTATION: catch the model error and
     // print the table anyway.

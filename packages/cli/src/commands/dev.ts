@@ -17,7 +17,7 @@ import {
   PUSH_NEEDS_TERMINAL,
   DRIZZLE_KIT_FAILED,
 } from '@bobbykim/manguito-cms-db'
-import { createCmsApp } from '@bobbykim/manguito-cms-api'
+import { createCmsApp, normalizePrefix } from '@bobbykim/manguito-cms-api'
 import type { ResolverMap } from '@bobbykim/manguito-cms-api'
 import {
   findSchemaDeprecations,
@@ -222,7 +222,7 @@ export async function runDev(
   })
 
   // 10. Start Hono + Vite HTTP server
-  const apiPrefix = config.api.prefix ?? '/api'
+  const apiPrefix = normalizePrefix(config.api.prefix)
   const port = Number(process.env['PORT'] ?? 3000)
 
   const httpServer = createHttpServer(async (req, res) => {

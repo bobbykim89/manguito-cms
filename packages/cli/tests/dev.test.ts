@@ -19,9 +19,13 @@ vi.mock('@bobbykim/manguito-cms-db', () => ({
   PUSH_NEEDS_TERMINAL: 'PUSH_NEEDS_TERMINAL',
   DRIZZLE_KIT_FAILED: 'DRIZZLE_KIT_FAILED',
 }))
-vi.mock('@bobbykim/manguito-cms-api', () => ({
-  createCmsApp: vi.fn().mockReturnValue({ app: { fetch: vi.fn() } }),
-}))
+vi.mock('@bobbykim/manguito-cms-api', async (importOriginal) => {
+  const { normalizePrefix } = await importOriginal<typeof import('@bobbykim/manguito-cms-api')>()
+  return {
+    createCmsApp: vi.fn().mockReturnValue({ app: { fetch: vi.fn() } }),
+    normalizePrefix,
+  }
+})
 vi.mock('@bobbykim/manguito-cms-core', async (importOriginal) => {
   const { normalizeEmail, isValidEmail } = await importOriginal<typeof import('@bobbykim/manguito-cms-core')>()
   return {
@@ -251,6 +255,31 @@ describe('runDev', () => {
     // (e.g. @fontsource fonts) that live outside the admin package root.
     expect(vi.mocked(createViteServer).mock.calls[0]?.[0]?.server?.fs?.allow).toContain(FAKE_CWD)
     expect(httpCreateServer).toHaveBeenCalled()
+  })
+
+  it('sends admin pages to Vite, not the API, when the prefix is empty', async () => {
+    // MUTATION: read `config.api.prefix ?? '/api'` instead of the api's
+    // normalizePrefix (#162). '' is not nullish, and every path starts with '',
+    // so the admin page would be bridged to Hono.
+    vi.mocked(resolveConfig).mockResolvedValue({ ...MOCK_CONFIG, api: { prefix: '' } } as never)
+    vi.mocked(connectDb).mockResolvedValue(makeDb([{ rows: [{ count: 1 }] }]) as never)
+    const middlewares = vi.fn()
+    vi.mocked(createViteServer).mockResolvedValue({ middlewares } as never)
+    const fetch = vi.fn()
+    vi.mocked(createCmsApp).mockReturnValue({ app: { fetch } } as never)
+
+    await runDev({}, { cwd: FAKE_CWD })
+    const handler = vi.mocked(httpCreateServer).mock.calls[0]![0] as unknown as (
+      req: { url: string; method: string; headers: Record<string, string> },
+      res: { statusCode: number; end: () => void; setHeader: () => void },
+    ) => Promise<void>
+    await handler(
+      { url: '/admin/content', method: 'GET', headers: {} },
+      { statusCode: 200, end: vi.fn(), setHeader: vi.fn() },
+    )
+
+    expect(middlewares).toHaveBeenCalledTimes(1)
+    expect(fetch).not.toHaveBeenCalled()
   })
 
   it('adds link constraints before the startup push', async () => {

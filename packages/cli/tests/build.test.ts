@@ -62,6 +62,7 @@ import { generateSchemaRegistry } from '../src/codegen/registry.js'
 import { generateForms } from '../src/codegen/forms.js'
 import { generateVersionModel } from '../src/codegen/version-model.js'
 import { generateProgrammaticRegistry } from '../src/codegen/programmatic-registry.js'
+import { generateServerEntries } from '../src/codegen/server-entries.js'
 import { build as viteBuild } from 'vite'
 import { build as tsupBuild } from 'tsup'
 import { resolveConfig } from '../src/utils/config.js'
@@ -117,6 +118,28 @@ describe('runBuild', () => {
     await runBuild({}, { cwd: FAKE_CWD })
 
     expect(callOrder).toEqual(['registry', 'forms', 'vite', 'tsup'])
+  })
+
+  it('gives the generated server the prefix the api serves', async () => {
+    // MUTATION: pass config.api.prefix through unnormalized (#162). An empty
+    // prefix then makes the built server send every request, admin pages
+    // included, to the API.
+    vi.mocked(resolveConfig).mockResolvedValue({
+      schema: { base_path: 'schemas', dir: '/fake/schemas' },
+      db: {},
+      storage: {},
+      server: {},
+      api: { prefix: '', media: undefined },
+      admin: { prefix: '/admin' },
+      programmatic: { dir: './src/programmatic' },
+    } as never)
+
+    await runBuild({}, { cwd: FAKE_CWD })
+
+    expect(vi.mocked(generateServerEntries).mock.calls[0]![0]).toEqual({
+      adminPrefix: '/admin',
+      apiPrefix: '/api',
+    })
   })
 
   it('lists all parse errors and calls process.exit(1) without running codegen', async () => {
