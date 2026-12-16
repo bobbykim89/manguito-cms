@@ -204,7 +204,8 @@ describe('admin API under a custom admin prefix — integration', () => {
 
   it('lets a user who must change their password reach only the change-password route', async () => {
     // MUTATION: keep the exemption at /admin/api/users/change-password. The
-    // user is then refused everywhere, including where they must go.
+    // user is then refused everywhere, including where they must go. Or make
+    // the change-password handler answer any error: the change must succeed.
     const app = makeApp()
     const token = extractCookie(await login(app, CHANGER_EMAIL, ADMIN_PW), 'auth_token')
     expect(token).toBeTruthy()
@@ -220,7 +221,8 @@ describe('admin API under a custom admin prefix — integration', () => {
       body: JSON.stringify({ current_password: ADMIN_PW, new_password: 'a-new-password-1' }),
     })
     const body = await change.json() as { ok: boolean; error?: { code: string } }
-    expect(body.error?.code).not.toBe('PASSWORD_CHANGE_REQUIRED')
+    expect(change.status, JSON.stringify(body)).toBe(200)
+    expect(body.ok).toBe(true)
   })
 
   it('clears the refresh cookie at <adminPrefix>/api/auth on logout', async () => {
