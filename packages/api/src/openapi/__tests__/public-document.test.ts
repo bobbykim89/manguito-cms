@@ -99,6 +99,16 @@ describe('buildPublicDocument', () => {
     expect(param(`${contentList}/{slug}`, 'slug')).toEqual({ type: 'string' })
   })
 
+  it("spells out the filter value formats the list routes accept", () => {
+    // MUTATION: describe dates only as "ISO 8601". The validator refuses
+    // valid ISO 8601 forms (a +0530 offset, 9 fraction digits), so a reader
+    // couldn't tell which ones it takes.
+    for (const path of [contentList, taxonomyList]) {
+      const filter = getOf(doc, path).parameters!.find((p) => p.name === 'filter')
+      expect(JSON.stringify(filter), path).toContain('YYYY-MM-DD[(T| )HH:MM[:SS[.ffffff]]][Z|±HH:MM]')
+    }
+  })
+
   it('documents only GET operations', () => {
     // MUTATION: copy an admin write route (a POST on the post's collection)
     // into the public document.

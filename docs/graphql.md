@@ -138,10 +138,12 @@ query {
 - `filter` supports `eq` and `in` on most fields, plus `gt` / `gte` / `lt` /
   `lte` on numbers and dates.
 - Filter values must fit the field. IDs and references take a UUID
-  (`3f2504e0-4f89-41d3-9a0c-0305e82c3301`), dates take an ISO 8601 date or
-  date-time (`2026-01-31`, `2026-01-31T09:30:00Z`, or the
-  `2026-01-31 09:30:00` form dates read back in), and booleans take `true` or
-  `false`.
+  (`3f2504e0-4f89-41d3-9a0c-0305e82c3301`), and booleans take `true` or
+  `false`. Dates take an ISO 8601 date or date-time written
+  `YYYY-MM-DD[(T| )HH:MM[:SS[.ffffff]]][Z|±HH:MM]`: for example `2026-01-31`,
+  `2026-01-31T09:30:00Z`, or the `2026-01-31 09:30:00` form dates read back
+  in. Other ISO 8601 forms, such as a `+0530` offset or more than six
+  fraction digits, are refused.
 
 Programmatic, paragraph, and media fields are not filterable — they have no
 column to filter on.
