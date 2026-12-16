@@ -46,15 +46,15 @@ function responses(ok: z.ZodType, errors: Partial<Record<ErrorStatus, Codes>>, r
 
 // ─── Parameters ───────────────────────────────────────────────────────────────
 
-// The content list's own query surface, as its handler builds it for the
-// unversioned pass: the shared list parameters, with the live relation fields
-// to include after the pagination ones.
-function contentListQuery(type: ParsedContentType) {
+// A content or taxonomy list's query surface, as createPublicQueryParser
+// reads it for the unversioned pass: the shared list parameters, with the live
+// relation fields to include after the pagination ones.
+function listQuery(type: ParsedContentType | ParsedTaxonomyType) {
   const { page, per_page, ...sortAndFilter } = listQueryParams(type)
   return z.object({ page, per_page, include: includeParam(type), ...sortAndFilter })
 }
 
-function includeParam(type: ParsedContentType) {
+function includeParam(type: ParsedContentType | ParsedTaxonomyType) {
   const relations = type.fields.filter((f) => f.removed !== true && RELATION_FIELD_TYPES.has(f.field_type)).map((f) => f.name)
   return z
     .string()
@@ -92,7 +92,7 @@ export function buildPublicDocument(input: DocumentInput): OpenApiDocument {
       continue
     }
     get(paths.collection(base), type.label, `List published ${type.label}`, {
-      request: { query: contentListQuery(type) },
+      request: { query: listQuery(type) },
       responses: responses(
         listEnvelope(typeResponseSchema(type, registry, 'public-list', programmaticReturns)),
         { 400: ['INVALID_PAGINATION', 'INVALID_SORT_FIELD', 'INVALID_FILTER_FIELD', 'INVALID_INCLUDE_FIELD'] },
@@ -107,16 +107,19 @@ export function buildPublicDocument(input: DocumentInput): OpenApiDocument {
 
   for (const type of Object.values(registry.taxonomy_types) as ParsedTaxonomyType[]) {
     get(paths.taxonomyCollection(type.name), type.label, `List published ${type.label}`, {
-      request: { query: z.object(pagination) },
+      request: { query: listQuery(type) },
       responses: responses(
         listEnvelope(typeResponseSchema(type, registry, 'public-list', programmaticReturns)),
-        { 400: ['INVALID_PAGINATION'] },
+        { 400: ['INVALID_PAGINATION', 'INVALID_SORT_FIELD', 'INVALID_FILTER_FIELD', 'INVALID_INCLUDE_FIELD'] },
         rateLimited
       ),
     })
     get(paths.taxonomyItem(type.name), type.label, `Get a published ${type.label} by id`, {
-      request: { params: idParams },
-      responses: responses(itemEnvelope(typeResponseSchema(type, registry, 'public-item', programmaticReturns)), { 404: ['NOT_FOUND'] }),
+      request: { params: idParams, query: z.object({ include: includeParam(type) }) },
+      responses: responses(
+        itemEnvelope(typeResponseSchema(type, registry, 'public-item', programmaticReturns)),
+        { 400: ['INVALID_INCLUDE_FIELD'], 404: ['NOT_FOUND'] }
+      ),
     })
   }
 

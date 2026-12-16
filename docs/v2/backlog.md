@@ -24,12 +24,6 @@ or deferral note in the same pull request.
 
 ## 1. Gaps in existing behaviour
 
-### Public taxonomy collections ignore filter, sort and include
-
-On both REST and GraphQL, unlike content-type collections.
-
-Recorded in: [schema-versioning.md, "Deferred"](schema-versioning.md#deferred). Tracked in [#164](https://github.com/bobbykim89/manguito-cms/issues/164).
-
 ### `createGraphQLHandler` used without `createCmsApp`
 
 Called directly with a version projection but no `currentFieldKeyMaps`, it hands
@@ -105,19 +99,12 @@ From [schema-versioning.md, "Deferred"](schema-versioning.md#deferred) and the
 
 ## 4. Housekeeping
 
-- **The repository throws on an invalid include**, where
-  [ADR 0001](../adr/0001-throw-vs-result-boundary.md) asks for a Result on an
-  expected condition. The routes now reject invalid includes first, so the
-  column-as-identity design judged the throw unreachable from public routes and
-  left it. Recorded in: [column-as-identity design, "Out of scope, recorded"](../superpowers/specs/2026-10-01-column-as-identity-design.md).
-  Tracked in [#168](https://github.com/bobbykim89/manguito-cms/issues/168).
+Nothing open. The repository's invalid-include throw (#168) was recorded as
+conforming in [ADR 0001](../adr/0001-throw-vs-result-boundary.md).
 
 ## Suggested order
 
-1. One pull request for the taxonomy collection options from §1 and the
-   repository's invalid-include throw from §4: both concern how `include`
-   reaches the repository.
-2. Then one feature, chosen by need. The two that fit the project's own
+1. One feature, chosen by need. The two that fit the project's own
    priorities: the shared programmatic cache (Lambda) and gated media serving
    (privacy).
 

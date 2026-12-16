@@ -80,7 +80,8 @@ query {
 
 - **Content types** get `<type>s(...)` and `<type>(slug: String!)`.
 - **`only_one` content types** get just the singular query, with no arguments.
-- **Taxonomy types** get `<type>s(page, perPage)` and `<type>(id: ID!)`.
+- **Taxonomy types** get `<type>s(...)`, with the same arguments as content lists,
+  and `<type>(id: ID!)`.
 
 Only **published** content is ever returned, on every query and at every level of
 nesting.
