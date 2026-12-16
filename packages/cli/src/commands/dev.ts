@@ -2,12 +2,11 @@
 import { createServer as createHttpServer } from 'node:http'
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import { existsSync } from 'node:fs'
-import { resolve, join, dirname, extname } from 'node:path'
+import { resolve, join, extname } from 'node:path'
 import { mkdir, writeFile, watch, readFile } from 'node:fs/promises'
-import { createRequire } from 'node:module'
 import type { Command } from 'commander'
 import { sql } from '@bobbykim/manguito-cms-db'
-import { createServer as createViteServer, searchForWorkspaceRoot } from 'vite'
+import { createServer as createViteServer } from 'vite'
 import {
   runDevMigration,
   ensureLinkConstraints,
@@ -35,6 +34,7 @@ import { loadEnvFile } from '../utils/env.js'
 import { loadProjectVersionModel } from '../utils/project-version-model.js'
 import { isBackendPath } from '@bobbykim/manguito-cms-api/runtime'
 import { resolveConfig } from '../utils/config.js'
+import { createDevViteConfig } from '../utils/dev-vite-config.js'
 import { resolveSchemaConfig } from '../utils/schema-config.js'
 import { checkRegistry } from '../utils/schema-checks.js'
 import { parseProjectSchemas } from '../utils/registry.js'
@@ -212,26 +212,7 @@ export async function runDev(
   let honoFetch: HonoFetch = (req) => adapter.app.fetch(req)
 
   // 9. Mount Vite dev server as Hono middleware for admin routes
-  const vite = await createViteServer({
-    root: resolveAdminRoot(cwd),
-    server: {
-      middlewareMode: true,
-      // The admin package (Vite root) lives deep in node_modules/.pnpm, so Vite's
-      // default file-serving allow list does not cover sibling deps like the
-      // @fontsource font files. Allow the project root (covers cwd/node_modules
-      // in installed projects) and the workspace root (covers hoisted deps +
-      // packages/admin in the monorepo).
-      fs: { allow: [searchForWorkspaceRoot(cwd), cwd] },
-    },
-    appType: 'spa',
-    // As `manguito build` does: the SPA composes every route and admin API call
-    // from these, so they must match what the server serves.
-    define: {
-      __ADMIN_PREFIX__: JSON.stringify(adminPrefix),
-      __API_PREFIX__: JSON.stringify(apiPrefix),
-    },
-    logLevel: 'warn',
-  })
+  const vite = await createViteServer(createDevViteConfig(cwd, { adminPrefix, apiPrefix }))
 
   // 10. Start Hono + Vite HTTP server
   const port = Number(process.env['PORT'] ?? 3000)
@@ -477,15 +458,6 @@ function loadValidatedSchema(
 }
 
 // ─── Admin root resolver ──────────────────────────────────────────────────────
-
-// Resolves the admin package's source directory from the project being served.
-// Uses package.json resolution (exported via ./package.json) so it works both
-// in pnpm workspaces (symlinked) and real installs.
-function resolveAdminRoot(cwd: string): string {
-  const cwdRequire = createRequire(join(cwd, 'package.json'))
-  const adminPkgJson = cwdRequire.resolve('@bobbykim/manguito-cms-admin/package.json')
-  return dirname(adminPkgJson)
-}
 
 // ─── Node.js → Hono bridge ────────────────────────────────────────────────────
 

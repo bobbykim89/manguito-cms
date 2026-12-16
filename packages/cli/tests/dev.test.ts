@@ -308,9 +308,10 @@ describe('runDev', () => {
     expect(await routeInDev('/api', '/dashboard/content', '/dashboard')).toEqual({ status: 200, body: 'vite' })
   })
 
-  it('compiles the admin SPA with the normalized prefixes', async () => {
-    // MUTATION: give createViteServer no define, so the SPA keeps the admin
-    // package's own '/admin' and '/api'; or pass the raw 'dashboard/'.
+  it('hands Vite the normalized prefixes', async () => {
+    // MUTATION: pass the raw 'dashboard/' to createDevViteConfig. That the
+    // served SPA then uses these is shown against real Vite in
+    // dev-vite-config.test.ts.
     vi.mocked(resolveConfig).mockResolvedValue({
       ...MOCK_CONFIG,
       api: { prefix: '/api' },
