@@ -160,7 +160,8 @@ export function buildGraphQLSchema(
   }
   for (const name of Object.keys(registry.taxonomy_types)) {
     registerTypeName(name)
-    registerOwnedName(`${graphqlTypeName(name)}List`, name)
+    const base = graphqlTypeName(name)
+    for (const suffix of ['List', 'Filter', 'SortField']) registerOwnedName(base + suffix, name)
   }
   for (const name of Object.keys(registry.paragraph_types)) registerTypeName(name)
 
