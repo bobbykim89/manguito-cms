@@ -18,4 +18,5 @@ CLAUDE.md says "never throw for expected conditions — use Result type." That r
 
 - The existing throws in `db` (`createPostgresAdapter`, `seedSystemTables`) and `core` (auth/config preconditions) are **conforming**, not violations — they are setup/lifecycle, not control flow.
 - A reviewer should reach for `Result` the moment a failure is something a caller routinely handles and keeps going from; reach for `throw` only when the right response is "stop and tell the developer."
+- The content repository's coded throws for an invalid `include`, sort or filter (`INVALID_INCLUDE_FIELD`, `INVALID_SORT_FIELD`, `INVALID_FILTER_FIELD`) are **conforming** backstops, not control flow. Every public REST route checks those options first through `createPublicQueryParser` and answers a bad one with the envelope, and GraphQL checks them through its enum and input types. A throw that still reaches `errorHandler` becomes the same 400 envelope (#168).
 - CLAUDE.md's one-line rule should be read through this ADR; consider updating it to reference this boundary.

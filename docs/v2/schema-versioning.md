@@ -46,7 +46,6 @@ Each of these was deliberately left out. Each needs its own design if taken up.
   paragraph field changes that no version serves differently.
 - **The OpenAPI document is not versioned.** It lists only the unversioned paths
   of the working schema, so it does not describe an older version's contract.
-- **Public taxonomy collections** ignore filter, sort and include, on both APIs.
 - **`createGraphQLHandler` called directly**, without `createCmsApp` and with a
   version projection but no `currentFieldKeyMaps`, hands resolvers that
   version's names.
