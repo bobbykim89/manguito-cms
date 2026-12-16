@@ -97,7 +97,7 @@ const HIERARCHY =
 
 // INVALID_INCLUDE_FIELD too (ruling R5): the list refuses a non-empty `include`
 // with this code (#102), so the parameter is undocumented but the code is listed.
-const LIST_400 = ['INVALID_PAGINATION', 'INVALID_SORT_FIELD', 'INVALID_FILTER_FIELD', 'INVALID_INCLUDE_FIELD']
+const LIST_400 = ['INVALID_PAGINATION', 'INVALID_SORT_FIELD', 'INVALID_FILTER_FIELD', 'INVALID_FILTER_VALUE', 'INVALID_INCLUDE_FIELD']
 const UPLOAD_ERRORS: ErrorCodes = {
   413: ['FILE_TOO_LARGE'],
   415: ['UNSUPPORTED_MIME_TYPE'],

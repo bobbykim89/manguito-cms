@@ -114,10 +114,10 @@ describe('buildPublicDocument', () => {
   const ERRORS: Record<string, Record<string, string[]>> = {
     '/api/content': {},
     '/api/taxonomy': {},
-    [contentList]: { 400: ['INVALID_PAGINATION', 'INVALID_SORT_FIELD', 'INVALID_FILTER_FIELD', 'INVALID_INCLUDE_FIELD'] },
+    [contentList]: { 400: ['INVALID_PAGINATION', 'INVALID_SORT_FIELD', 'INVALID_FILTER_FIELD', 'INVALID_FILTER_VALUE', 'INVALID_INCLUDE_FIELD'] },
     [`${contentList}/{slug}`]: { 400: ['INVALID_INCLUDE_FIELD'], 404: ['SLUG_NOT_FOUND'] },
     [singleton]: { 404: ['NOT_FOUND'] },
-    [taxonomyList]: { 400: ['INVALID_PAGINATION', 'INVALID_SORT_FIELD', 'INVALID_FILTER_FIELD', 'INVALID_INCLUDE_FIELD'] },
+    [taxonomyList]: { 400: ['INVALID_PAGINATION', 'INVALID_SORT_FIELD', 'INVALID_FILTER_FIELD', 'INVALID_FILTER_VALUE', 'INVALID_INCLUDE_FIELD'] },
     [`${taxonomyList}/{id}`]: { 400: ['INVALID_INCLUDE_FIELD'], 404: ['NOT_FOUND'] },
     [mediaList]: { 400: ['INVALID_PAGINATION'], 422: ['VALIDATION_ERROR'] },
     '/api/media/{id}': { 404: ['NOT_FOUND'] },

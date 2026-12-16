@@ -38,6 +38,7 @@ import {
 import type { createPermissionMiddleware } from '../../middleware/permission.js'
 import type { ContentRepos } from '../content.js'
 import { isColumnBacked } from '../../field-keys.js'
+import { createColumnTypeLookup, filterValueMessage, type ColumnTypeOf } from '../../filter-values.js'
 import { projectRow, type Projectors } from '../../projector.js'
 import { createAdminPaths, type AdminPaths } from '../../paths.js'
 import { requireUuidParam } from '../../middleware/uuid-param.js'
@@ -367,7 +368,8 @@ function parseListQuery(
   url: string,
   schemaFieldNames: Set<string>,
   itemPath: string,
-  columnFor: (label: string) => string | undefined
+  columnFor: (label: string) => string | undefined,
+  columnTypeOf: ColumnTypeOf
 ): ListQueryResult {
   const searchParams = new URL(url).searchParams
 
@@ -407,7 +409,15 @@ function parseListQuery(
     }
   }
 
-  const filtersResult = parseFilters(url, schemaFieldNames, columnFor)
+  const filtersResult = parseFilters(url, schemaFieldNames, columnFor, columnTypeOf)
+  if (!filtersResult.ok && 'invalidValue' in filtersResult) {
+    const { field, columnType } = filtersResult.invalidValue
+    return {
+      ok: false,
+      response: { code: 'INVALID_FILTER_VALUE', message: filterValueMessage(field, columnType) },
+      status: 400,
+    }
+  }
   if (!filtersResult.ok) {
     return {
       ok: false,
@@ -468,6 +478,7 @@ export function registerAdminContentRoutes(
       ...contentType.fields.map((f) => f.name),
       ...contentType.system_fields.map((f) => f.name),
     ])
+    const columnTypeOf = createColumnTypeLookup(contentType)
 
     const itemPath = paths.contentItem(typeName)
 
@@ -491,7 +502,7 @@ export function registerAdminContentRoutes(
       paths.contentCollection(typeName),
       requirePermission('content:read'),
       async (c) => {
-        const parsed = parseListQuery(c.req.url, schemaFieldNames, itemPath, fieldKeys.columnFor)
+        const parsed = parseListQuery(c.req.url, schemaFieldNames, itemPath, fieldKeys.columnFor, columnTypeOf)
         if (!parsed.ok) {
           return c.json({ ok: false, error: parsed.response }, parsed.status)
         }
@@ -907,6 +918,7 @@ export function registerAdminContentRoutes(
       ...taxonomyType.fields.map((f) => f.name),
       ...taxonomyType.system_fields.map((f) => f.name),
     ])
+    const columnTypeOf = createColumnTypeLookup(taxonomyType)
 
     const itemPath = paths.taxonomyItem(typeName)
 
@@ -927,7 +939,7 @@ export function registerAdminContentRoutes(
       paths.taxonomyCollection(typeName),
       requirePermission('content:read'),
       async (c) => {
-        const parsed = parseListQuery(c.req.url, schemaFieldNames, itemPath, fieldKeys.columnFor)
+        const parsed = parseListQuery(c.req.url, schemaFieldNames, itemPath, fieldKeys.columnFor, columnTypeOf)
         if (!parsed.ok) {
           return c.json({ ok: false, error: parsed.response }, parsed.status)
         }

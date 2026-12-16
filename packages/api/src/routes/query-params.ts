@@ -1,4 +1,5 @@
-import type { FilterValue, FilterOperator } from '@bobbykim/manguito-cms-core'
+import type { DbColumnType, FilterValue, FilterOperator } from '@bobbykim/manguito-cms-core'
+import { isValidFilterValue, type ColumnTypeOf } from '../filter-values.js'
 
 // Query-param parsing shared by the public and admin content/taxonomy list routes.
 
@@ -47,8 +48,12 @@ export function parseInclude(includeParam: string | undefined): string[] {
 export function parseFilters(
   url: string,
   validFields: Set<string>,
-  columnFor?: (label: string) => string | undefined
-): { ok: true; filters: Record<string, FilterValue> } | { ok: false; invalidField: string } {
+  columnFor?: (label: string) => string | undefined,
+  columnTypeOf?: ColumnTypeOf
+):
+  | { ok: true; filters: Record<string, FilterValue> }
+  | { ok: false; invalidField: string }
+  | { ok: false; invalidValue: { field: string; columnType: DbColumnType } } {
   const { searchParams } = new URL(url)
   const filters: Record<string, FilterValue> = {}
 
@@ -56,6 +61,14 @@ export function parseFilters(
   // storage keys (what the repository queries). Without a mapper the two are
   // the same, which is the pre-versioning behavior.
   const toKey = (label: string): string => columnFor?.(label) ?? label
+  // A value is typed by its STORAGE column, not the label the client sent: a
+  // version's label can differ from the column it maps to (#173).
+  const badValue = (field: string, storageKey: string, value: string) => {
+    const columnType = columnTypeOf?.(storageKey)
+    return columnType !== undefined && !isValidFilterValue(columnType, value)
+      ? { ok: false as const, invalidValue: { field, columnType } }
+      : undefined
+  }
 
   for (const [key, value] of searchParams.entries()) {
     const simpleMatch = /^filter\[([^\]]+)\]$/.exec(key)
@@ -65,6 +78,8 @@ export function parseFilters(
       const field = simpleMatch[1]!
       if (!validFields.has(field)) return { ok: false, invalidField: field }
       const storageKey = toKey(field)
+      const bad = badValue(field, storageKey, value)
+      if (bad) return bad
       const existing = filters[storageKey]
       if (existing !== undefined) {
         filters[storageKey] = Array.isArray(existing)
@@ -79,6 +94,8 @@ export function parseFilters(
       if (!validFields.has(field)) return { ok: false, invalidField: field }
       if (!['gt', 'gte', 'lt', 'lte'].includes(operator)) continue
       const storageKey = toKey(field)
+      const bad = badValue(field, storageKey, value)
+      if (bad) return bad
       const existing = (filters[storageKey] as FilterOperator | undefined) ?? {}
       filters[storageKey] = { ...(existing as FilterOperator), [operator]: value }
     }

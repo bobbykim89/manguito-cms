@@ -150,7 +150,7 @@ describe('buildAdminDocument: role filtering', () => {
 describe('buildAdminDocument: what each route documents', () => {
   const AUTH = ['TOKEN_EXPIRED', 'TOKEN_INVALID', 'UNAUTHORIZED']
   // INVALID_INCLUDE_FIELD although include is undocumented (ruling R5).
-  const LIST_400 = ['INVALID_FILTER_FIELD', 'INVALID_INCLUDE_FIELD', 'INVALID_PAGINATION', 'INVALID_SORT_FIELD']
+  const LIST_400 = ['INVALID_FILTER_FIELD', 'INVALID_FILTER_VALUE', 'INVALID_INCLUDE_FIELD', 'INVALID_PAGINATION', 'INVALID_SORT_FIELD']
   const UPLOAD = { 413: ['FILE_TOO_LARGE'], 415: ['UNSUPPORTED_MIME_TYPE'], 422: ['VALIDATION_ERROR'], 502: ['STORAGE_ERROR'] }
   const open = { 401: AUTH, 403: ['PASSWORD_CHANGE_REQUIRED'] }
   const gated = (errors: Record<number, string[]> = {}) => ({
