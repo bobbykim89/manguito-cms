@@ -1,6 +1,6 @@
 # Filter values are checked against their column type
 
-**Status:** Draft, awaiting approval (branch fix/filter-value-validation).
+**Status:** Approved (branch fix/filter-value-validation).
 **Size:** Small change. Fixes [#173](https://github.com/bobbykim89/manguito-cms/issues/173).
 
 ## Why
