@@ -1,4 +1,4 @@
-import type { DbColumn, ParsedField } from '@bobbykim/manguito-cms-core'
+import type { DbColumn, ParsedField, SchemaRegistry } from '@bobbykim/manguito-cms-core'
 
 // ─── Label ↔ storage key mapping ──────────────────────────────────────────────
 //
@@ -263,6 +263,22 @@ export function createFieldKeyMap(fields: ParsedField[]): FieldKeyMap {
     })),
     droppedColumns,
     droppedLabels
+  )
+}
+
+// Current's maps: one per content, taxonomy AND paragraph type, built from the
+// working schema's own fields. A programmatic resolver reads its record in
+// these labels on every version, and paragraph types count because
+// graphql/schema.ts and buildProjectors both walk them. createCmsApp and
+// createGraphQLHandler both build them here, so a direct handler call can't be
+// handed a version's maps in their place (#165).
+export function createCurrentFieldKeyMaps(registry: SchemaRegistry): Record<string, FieldKeyMap> {
+  return Object.fromEntries(
+    [
+      ...Object.entries(registry.content_types),
+      ...Object.entries(registry.taxonomy_types),
+      ...Object.entries(registry.paragraph_types),
+    ].map(([typeName, type]) => [typeName, createFieldKeyMap(type.fields)])
   )
 }
 

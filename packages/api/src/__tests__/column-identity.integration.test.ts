@@ -7,7 +7,11 @@ import { programmaticField } from '@bobbykim/manguito-cms-core'
 import { createCmsApp } from '../app'
 import { createLocalAdapter } from '../storage/adapters/local'
 import type { BakedVersionModel } from '../versions'
-import { resolverKey, type ResolverMap } from '../programmatic/resolve'
+import { createProgrammaticResolver, resolverKey, type ResolverMap } from '../programmatic/resolve'
+import { Hono } from 'hono'
+import { buildVersionSurface } from '../versions'
+import { createDrizzleContentRepository } from '../repositories/content'
+import { createGraphQLHandler } from '../graphql/handler'
 
 const DB_URL = process.env['DB_URL']
 if (!DB_URL) throw new Error('DB_URL must be set in .env.test before running integration tests')
@@ -272,8 +276,36 @@ describe("column as identity — programmatic resolvers read current's labels (#
   })
 
   it('GraphQL: a resolver written against current works on v1', async () => {
-    // MUTATION: drop currentFieldKeyMaps from app.ts's createGraphQLHandler call.
+    // MUTATION: createCurrentFieldKeyMaps builds from anything but the
+    // registry's current fields, or the handler passes its fieldKeyMaps
+    // argument in their place.
     const body = await gql('/graphql/v1', '{ colidBlogs { data { heroUrl catEcho } } }')
+
+    expect(body.errors).toBeUndefined()
+    expect(rowsOf(body)[0]).toEqual({ heroUrl: 'https://x/hero.png', catEcho: `got:${CAT_ID}` })
+  })
+
+  it("GraphQL: a direct createGraphQLHandler call on v1 gives resolvers current's labels (#165)", async () => {
+    // MUTATION: the handler falls back to the version's own fieldKeyMaps for
+    // current's (master's `?? fieldKeyMaps`). hero_url is then 'none' and
+    // cat_echo 'got:undefined'.
+    const surface = buildVersionSurface<unknown>({
+      version: 'v1', projectionVersion: 'v1', prefix: '/api', registry: PROG_REGISTRY, model: MODEL,
+      makeRepo: (_t, tableName, sortableColumns) => createDrizzleContentRepository(db, tableName, { sortableColumns }),
+    })
+    const handler = createGraphQLHandler(
+      PROG_REGISTRY, surface.repos, surface.fieldKeyMaps, createProgrammaticResolver(RESOLVERS), db,
+      { enabled: true, maxDepth: 8, maxComplexity: 1000, graphiql: false, introspection: true },
+      { endpoint: '/graphql/v1', currentVersion: MODEL.current, projection: MODEL.projections['v1']!, currentProjection: MODEL.projections['v3']! }
+    )
+    const app = new Hono()
+    app.all('/graphql/v1', handler)
+    const res = await app.request('/graphql/v1', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ query: '{ colidBlogs { data { heroUrl catEcho } } }' }),
+    })
+    const body = (await res.json()) as { data?: Record<string, unknown> | null; errors?: unknown[] }
 
     expect(body.errors).toBeUndefined()
     expect(rowsOf(body)[0]).toEqual({ heroUrl: 'https://x/hero.png', catEcho: `got:${CAT_ID}` })
