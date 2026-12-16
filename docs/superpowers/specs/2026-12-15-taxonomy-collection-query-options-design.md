@@ -1,6 +1,6 @@
 # Taxonomy collections take filter, sort and include
 
-**Status:** Draft, awaiting approval.
+**Status:** Approved.
 **Size:** Small change. Fixes [#164](https://github.com/bobbykim89/manguito-cms/issues/164)
 and closes [#168](https://github.com/bobbykim89/manguito-cms/issues/168) as conforming.
 Both are listed in [the v2 backlog](../../v2/backlog.md), §1 and §4, which suggests
