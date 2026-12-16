@@ -418,14 +418,24 @@ export function buildGraphQLSchema(
         meta: { type: new GraphQLNonNull(PAGE_META), resolve: (r) => r.meta },
       },
     })
+    // As for content types above: the version's own labels plus system
+    // fields, so a filter on createdAt reaches its column.
+    const visible = viewFieldsFor(name, tt)
+    const nameMap = buildFieldNameMap([
+      ...visible.map((v) => v.exposedAs),
+      ...tt.system_fields.map((s) => s.name),
+    ])
+    const filterType = buildFilterInputType(tt, visible)
     queryFields[collectionQueryName(name)] = {
       type: new GraphQLNonNull(listType),
-      args: { page: { type: GraphQLInt }, perPage: { type: GraphQLInt } },
-      resolve: collectionResolver(
-        name,
-        buildFieldNameMap(viewFieldsFor(name, tt).map((v) => v.exposedAs)),
-        fieldKeyMaps[name]
-      ),
+      args: {
+        page: { type: GraphQLInt },
+        perPage: { type: GraphQLInt },
+        sortBy: { type: buildSortFieldEnum(graphqlTypeName(name), fieldKeyMaps[name]) },
+        sortOrder: { type: SortOrderEnum },
+        ...(filterType ? { filter: { type: filterType } } : {}),
+      },
+      resolve: collectionResolver(name, nameMap, fieldKeyMaps[name]),
     }
     queryFields[singleQueryName(name)] = {
       type: objType,

@@ -6,6 +6,7 @@ import { createCmsApp } from '../app'
 import { createLocalAdapter } from '../storage/adapters/local'
 import { isColumnBacked } from '../field-keys'
 import type { BakedVersionModel } from '../versions'
+import { collectionQueryName } from '../graphql/naming'
 import {
   createOpenApiTables,
   dropOpenApiTables,
@@ -150,5 +151,52 @@ describe('public taxonomy query options', () => {
     const current = await get(`${v1}?filter[name]=tag-b`, versioned)
     expect(current.status).toBe(400)
     expect(current.body.error?.code).toBe('INVALID_FILTER_FIELD')
+  })
+})
+
+describe('graphql taxonomy query options', () => {
+  const field = collectionQueryName(fx.names.tag)
+  let gqlApp: ReturnType<typeof createCmsApp>['app']
+
+  beforeAll(() => {
+    gqlApp = createCmsApp({
+      registry: fx.registry, db, storage: createLocalAdapter(), resolvers: fx.resolvers,
+      graphql: { enabled: true, maxDepth: 8, maxComplexity: 1000, graphiql: false, introspection: true },
+    }).app
+  })
+
+  async function tags(args: string): Promise<{ names: unknown[] | undefined; total: number | undefined; errors: unknown }> {
+    const res = await gqlApp.request('/graphql', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ query: `{ ${field}(${args}) { data { name } meta { total } } }` }),
+    })
+    const body = (await res.json()) as {
+      data?: Record<string, { data: Array<{ name: unknown }>; meta: { total: number } }>
+      errors?: unknown
+    }
+    const result = body.data?.[field]
+    return { names: result?.data.map((d) => d.name), total: result?.meta.total, errors: body.errors }
+  }
+
+  it('sorts by sortBy and sortOrder', async () => {
+    // MUTATION: the args are not declared, so the query fails validation.
+    expect(await tags('sortBy: updatedAt')).toMatchObject({ names: ['tag-b', 'tag-a'], errors: undefined })
+    expect(await tags('sortOrder: DESC')).toMatchObject({ names: ['tag-b', 'tag-a'], errors: undefined })
+  })
+
+  it('filters by a field', async () => {
+    // MUTATION: `filter` is not declared.
+    expect(await tags('filter: { name: { eq: "tag-b" } }')).toEqual({ names: ['tag-b'], total: 1, errors: undefined })
+  })
+
+  it('filters by a system field', async () => {
+    // MUTATION: the nameMap is built without system fields, so createdAt
+    // reaches SQL as a column named "createdAt".
+    expect(await tags('filter: { createdAt: { gt: "2026-01-15T00:00:00.000Z" } }')).toEqual({
+      names: ['tag-b'],
+      total: 1,
+      errors: undefined,
+    })
   })
 })
