@@ -375,6 +375,15 @@ SPA into the static output directory:
 "build:vercel": "manguito build && rm -rf public && mkdir -p public/admin && cp -r dist/admin/. public/admin/"
 ```
 
+These paths assume the default `admin.prefix` (`/admin`) and `api.prefix`
+(`/api`). With a custom admin prefix such as `/dashboard`, use it in all three
+places: the `/dashboard/api/(.*)` rewrite (still listed before the SPA
+fallback), the `/dashboard/(.*)` and `/dashboard` SPA rewrites pointing at
+`/dashboard/index.html`, and the staging directory (`public/dashboard`).
+The panel calls its API at `<admin.prefix>/api`, so a rewrite left on
+`/admin/api` sends every sign-in to the SPA. A custom `api.prefix` likewise
+replaces the two `/api` rewrites.
+
 No `--env .env` here, unlike the other `build`/`dev`/`start` scripts — on
 Vercel, env vars are injected directly into `process.env` by the platform.
 

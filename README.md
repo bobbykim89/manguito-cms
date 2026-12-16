@@ -396,7 +396,7 @@ dist/generated/    ← never hand-edited
     └── forms.ts       (Vue form component definitions)
 ```
 
-The OpenAPI documents are not generated at build time: the running app builds them on first request and serves them at `/api/openapi.json` (public) and `/admin/api/openapi.json` (admin, filtered by the reader's role).
+The OpenAPI documents are not generated at build time: the running app builds them on first request and serves them at `/api/openapi.json` (public, under `api.prefix`) and `/admin/api/openapi.json` (admin, under `admin.prefix`, filtered by the reader's role).
 
 The **Field Type Registry** is the architectural keystone. Every supported field type registers three things simultaneously: a Drizzle column definition, an API serialization shape, and a Vue form component. All three are always in sync because they derive from the same registry entry.
 
