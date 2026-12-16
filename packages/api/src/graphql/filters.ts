@@ -16,7 +16,9 @@ import type {
   FilterValue,
   FilterOperator,
   FieldType,
+  DbColumnType,
 } from '@bobbykim/manguito-cms-core'
+import { isValidFilterValue, type ColumnTypeOf } from '../filter-values.js'
 import { graphqlTypeName, buildFieldNameMap } from './naming.js'
 import { scalarOutputType } from './type-mapping.js'
 import { DateTimeScalar } from './scalars.js'
@@ -164,30 +166,43 @@ export function buildFilterInputType(
 export function translateFilters(
   input: Record<string, unknown> | undefined,
   nameMap: { toSchema(g: string): string },
-  columnFor?: (label: string) => string | undefined
-): Record<string, FilterValue> {
+  columnFor?: (label: string) => string | undefined,
+  columnTypeOf?: ColumnTypeOf
+):
+  | { ok: true; value: Record<string, FilterValue> }
+  | { ok: false; error: { field: string; columnType: DbColumnType } } {
   const out: Record<string, FilterValue> = {}
-  if (!input) return out
+  if (!input) return { ok: true, value: out }
 
   for (const [gqlField, raw] of Object.entries(input)) {
     if (raw === null || typeof raw !== 'object') continue
     const label = nameMap.toSchema(gqlField)
     const column = columnFor?.(label) ?? label
     const spec = raw as Record<string, unknown>
+    // Every value this emits is typed by its STORAGE column (#173). graphql-js
+    // has already typed integer, float and boolean values; ids, references
+    // and dates arrive as unchecked strings.
+    const columnType = columnTypeOf?.(column)
+    const fits = (v: unknown) => columnType === undefined || isValidFilterValue(columnType, v)
+    const refuse = { ok: false as const, error: { field: gqlField, columnType: columnType! } }
 
     // eq/in take priority over range operators (gt/gte/lt/lte) when a client sends
     // both in one field filter — the range operators are silently dropped.
     if (spec['eq'] !== undefined) {
+      if (!fits(spec['eq'])) return refuse
       out[column] = spec['eq'] as FilterValue
     } else if (Array.isArray(spec['in'])) {
+      if (!spec['in'].every(fits)) return refuse
       out[column] = spec['in'] as FilterValue
     } else {
       const op: FilterOperator = {}
       for (const k of ['gt', 'gte', 'lt', 'lte'] as const) {
-        if (spec[k] !== undefined) op[k] = spec[k] as number | string
+        if (spec[k] === undefined) continue
+        if (!fits(spec[k])) return refuse
+        op[k] = spec[k] as number | string
       }
       if (Object.keys(op).length > 0) out[column] = op
     }
   }
-  return out
+  return { ok: true, value: out }
 }

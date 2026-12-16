@@ -8,6 +8,7 @@ import { createLocalAdapter } from '../storage/adapters/local'
 import { isColumnBacked } from '../field-keys'
 import { filterValueMessage as msg } from '../filter-values'
 import type { BakedVersionModel } from '../versions'
+import { collectionQueryName } from '../graphql/naming'
 import { parseOrThrow, tableSql } from './relation-cardinality.fixture'
 
 // #173: a filter value that can't fit its column gets a 400
@@ -198,5 +199,66 @@ describe('REST filter values', () => {
     })
     const good = await get(`/api/v1/${BASE_PATH}?filter[item_count]=3`, versioned)
     expect({ status: good.status, slugs: good.body.data.map((r) => r['slug']) }).toEqual({ status: 200, slugs: ['one'] })
+  })
+})
+
+describe('GraphQL filter values', () => {
+  let gqlApp: ReturnType<typeof createCmsApp>['app']
+
+  beforeAll(() => {
+    gqlApp = createCmsApp({
+      registry, db, storage: createLocalAdapter(),
+      graphql: { enabled: true, maxDepth: 8, maxComplexity: 1000, graphiql: false, introspection: true },
+    }).app
+  })
+
+  type GqlBody = {
+    data?: Record<string, { data: Row[] } | null> | null
+    errors?: Array<{ message: string; extensions?: { code?: string } }>
+  }
+
+  async function query(typeName: string, filter: string, select: string): Promise<GqlBody> {
+    const field = collectionQueryName(typeName)
+    const res = await gqlApp.request('/graphql', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ query: `{ ${field}(filter: { ${filter} }) { data { ${select} } } }` }),
+    })
+    return (await res.json()) as GqlBody
+  }
+
+  it('refuses a malformed value with INVALID_FILTER_VALUE', async () => {
+    // MUTATION: collectionResolver ignores translateFilters' failure, or
+    // schema.ts passes no column-type lookup. The query then fails in SQL as
+    // INTERNAL_ERROR.
+    const cases: Array<[string, string, string]> = [
+      [names.item, 'id: { eq: "x" }', msg('id', 'uuid')],
+      [names.item, 'owner: { in: ["bad"] }', msg('owner', 'uuid')],
+      [names.item, 'startsOn: { gt: "2026-02-30" }', msg('startsOn', 'timestamp')],
+      [names.item, 'createdAt: { lt: "yesterday" }', msg('createdAt', 'timestamp')],
+      [names.tag, 'id: { eq: "x" }', msg('id', 'uuid')],
+    ]
+    for (const [typeName, filter, message] of cases) {
+      const body = await query(typeName, filter, 'id')
+      expect({ filter, error: body.errors?.[0] }).toMatchObject({
+        filter,
+        error: { message, extensions: { code: 'INVALID_FILTER_VALUE' } },
+      })
+    }
+  })
+
+  it('finds the row with a documented value', async () => {
+    // Proves the suggested formats clear the error.
+    const filters = [
+      `id: { eq: "${itemId.toUpperCase()}" }`,
+      `owner: { eq: "${tagId}" }`,
+      'startsOn: { gte: "2026-01-31 00:00:00" }',
+      'createdAt: { gt: "2020-01-01T00:00:00Z" }',
+    ]
+    for (const filter of filters) {
+      const body = await query(names.item, filter, 'title')
+      expect({ filter, errors: body.errors, titles: body.data?.[collectionQueryName(names.item)]?.data.map((r) => r['title']) })
+        .toEqual({ filter, errors: undefined, titles: ['One'] })
+    }
   })
 })

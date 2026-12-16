@@ -4,6 +4,7 @@ import type { GraphQLContext } from './context.js'
 import { translateFilters } from './filters.js'
 import { isColumnBacked, type FieldKeyMap } from '../field-keys.js'
 import { isUuid } from '../uuid.js'
+import { filterValueMessage, type ColumnTypeOf } from '../filter-values.js'
 import { graphqlTypeName, toCamelCase } from './naming.js'
 
 type Row = Record<string, unknown>
@@ -140,7 +141,8 @@ type CollectionArgs = {
 export function collectionResolver(
   typeName: string,
   nameMap: { toSchema(g: string): string },
-  fieldKeys?: FieldKeyMap
+  fieldKeys?: FieldKeyMap,
+  columnTypeOf?: ColumnTypeOf
 ) {
   return async (_root: unknown, args: CollectionArgs, ctx: GraphQLContext) => {
     const page = args.page ?? 1
@@ -150,6 +152,10 @@ export function collectionResolver(
     }
     if (!Number.isInteger(perPage) || perPage < 1 || perPage > 100) {
       throw codeError('INVALID_PAGINATION', 'perPage must be between 1 and 100')
+    }
+    const filters = translateFilters(args.filter, nameMap, fieldKeys?.columnFor, columnTypeOf)
+    if (!filters.ok) {
+      throw codeError('INVALID_FILTER_VALUE', filterValueMessage(filters.error.field, filters.error.columnType))
     }
     const repo = ctx.repos[typeName]!
     // `ORDER BY` takes a storage column, never a label. `columnFor` resolves a
@@ -164,7 +170,7 @@ export function collectionResolver(
       per_page: perPage,
       sort_by: sortColumn as 'title' | 'created_at' | 'updated_at',
       sort_order: args.sortOrder ?? 'asc',
-      filters: translateFilters(args.filter, nameMap, fieldKeys?.columnFor),
+      filters: filters.value,
     })
     return { data: result.data as Row[], meta: result.meta }
   }
