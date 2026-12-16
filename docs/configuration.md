@@ -170,7 +170,12 @@ Required. The result of `createAdminAdapter()` from
 admin: createAdminAdapter({ prefix: '/admin' })
 ```
 
-- `prefix` — admin panel route prefix. Defaults to `'/admin'`.
+- `prefix` — admin panel route prefix. Defaults to `'/admin'`. The admin API
+  moves with it, to `<prefix>/api` (`/admin/api` by default), and so does the
+  refresh cookie's path. It must not overlap `api.prefix` or `/graphql`: for
+  example, `prefix: '/api'` next to `api.prefix: '/api'` is refused at startup.
+  Changing it needs a rebuild (`manguito build`), since the admin panel is
+  compiled with it.
 
 ## Adapters
 
