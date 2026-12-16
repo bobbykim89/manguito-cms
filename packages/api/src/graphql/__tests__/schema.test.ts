@@ -295,6 +295,26 @@ describe('buildGraphQLSchema — programmatic returns', () => {
     )
   })
 
+  it("names a schema whose type name matches a taxonomy list's filter, and renaming it clears the error", () => {
+    // MUTATION: drop the taxonomy Filter claim, so graphql-js's generic
+    // "uniquely named types" error replaces the named one; or give advice
+    // that does not clear it.
+    const pair = (contentName: string) =>
+      ({
+        ...registry,
+        content_types: {
+          [contentName]: { schema_type: 'content-type', name: contentName, label: 'x', only_one: true, fields: [], system_fields: [] },
+        },
+        taxonomy_types: {
+          'taxonomy--tag': { schema_type: 'taxonomy-type', name: 'taxonomy--tag', label: 'Tag', fields: [], system_fields: [] },
+        },
+      }) as unknown as SchemaRegistry
+    expect(() => buildGraphQLSchema(pair('content--tag_filter'), {}, undefined, {})).toThrow(
+      /GraphQL type name collision: 'TagFilter'[\s\S]*Rename one schema's machine name segment/
+    )
+    expect(() => buildGraphQLSchema(pair('content--tag_filters'), {}, undefined, {})).not.toThrow()
+  })
+
   it('accepts the taxonomy field once renamed, as the collision message says', () => {
     expect(() => buildGraphQLSchema(withTaxonomyField('tag', 'seo'), {}, undefined, {}, typed)).not.toThrow()
   })
