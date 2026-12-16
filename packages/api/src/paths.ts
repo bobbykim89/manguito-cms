@@ -94,6 +94,16 @@ export function createVersionedPaths(prefix: string, version: string | null): Ve
  * versioned, independent of api.prefix.
  */
 export type AdminPaths = {
+  /** `<adminPrefix>/api`, the root every admin route and middleware sits under. */
+  root(): string
+  authLogin(): string
+  authRefresh(): string
+  authLogout(): string
+  /** The refresh cookie's Path: the browser sends it only to the auth routes. */
+  authCookiePath(): string
+  config(): string
+  schema(): string
+  openapi(): string
   contentIndex(): string
   taxonomyIndex(): string
   contentCollection(typeName: string): string
@@ -114,6 +124,14 @@ export type AdminPaths = {
 export function createAdminPaths(adminPrefix = '/admin'): AdminPaths {
   const root = `${adminPrefix}/api`
   return {
+    root: () => root,
+    authLogin: () => `${root}/auth/login`,
+    authRefresh: () => `${root}/auth/refresh`,
+    authLogout: () => `${root}/auth/logout`,
+    authCookiePath: () => `${root}/auth`,
+    config: () => `${root}/config`,
+    schema: () => `${root}/schema`,
+    openapi: () => `${root}/openapi.json`,
     contentIndex: () => `${root}/content`,
     taxonomyIndex: () => `${root}/taxonomy`,
     contentCollection: (typeName) => `${root}/content/${typeName}`,

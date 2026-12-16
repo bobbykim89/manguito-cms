@@ -2,6 +2,7 @@ import { sql } from 'drizzle-orm'
 import type { Hono } from 'hono'
 import type { DrizzlePostgresInstance } from '@bobbykim/manguito-cms-db'
 import type { RolesRegistry } from '../../auth/registry.js'
+import { createAdminPaths, type AdminPaths } from '../../paths.js'
 
 // ─── Version — injected by tsup at build time; falls back in test/dev ─────────
 
@@ -28,8 +29,9 @@ export function registerConfigRoute(
   config: ConfigOptions,
   registry: RolesRegistry,
   db: DrizzlePostgresInstance,
+  paths: AdminPaths = createAdminPaths(),
 ): void {
-  app.get('/admin/api/config', async (c) => {
+  app.get(paths.config(), async (c) => {
     const actingUser = (c as unknown as { get(k: 'user'): ActingUser }).get('user')
     const actingRole = registry[actingUser.role]
     const actingLevel = actingRole?.hierarchy_level ?? Infinity

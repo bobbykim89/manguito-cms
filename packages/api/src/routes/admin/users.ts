@@ -6,7 +6,7 @@ import type { DrizzlePostgresInstance } from '@bobbykim/manguito-cms-db'
 import { hashPassword, verifyPassword } from '../../auth/password.js'
 import type { createPermissionMiddleware } from '../../middleware/permission.js'
 import type { createHierarchyMiddleware } from '../../middleware/hierarchy.js'
-import { createAdminPaths } from '../../paths.js'
+import { createAdminPaths, type AdminPaths } from '../../paths.js'
 import { requireUuidParam } from '../../middleware/uuid-param.js'
 import { hasSqlState } from '../../sql-state.js'
 import { NOW } from '../../db-now.js'
@@ -65,8 +65,8 @@ export function registerUserRoutes(
   db: DrizzlePostgresInstance,
   requirePermission: ReturnType<typeof createPermissionMiddleware>,
   requireHierarchy: ReturnType<typeof createHierarchyMiddleware>,
+  paths: AdminPaths = createAdminPaths(),
 ): void {
-  const paths = createAdminPaths()
 
   // POST /admin/api/users/change-password
   // Registered first — exempt from mustChangePasswordCheck (enforced by path check in that middleware).

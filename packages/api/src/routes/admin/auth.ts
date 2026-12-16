@@ -14,6 +14,7 @@ import {
 } from '../../auth/jwt.js'
 import { createAuthMiddleware } from '../../middleware/auth.js'
 import { readJsonObject } from '../../json-body.js'
+import { createAdminPaths, type AdminPaths } from '../../paths.js'
 
 // ─── Rate limiting ────────────────────────────────────────────────────────────
 
@@ -82,14 +83,18 @@ type RefreshRow = {
 
 // ─── Register ─────────────────────────────────────────────────────────────────
 
-export function registerAuthRoutes(app: Hono, db: DrizzlePostgresInstance): void {
+export function registerAuthRoutes(
+  app: Hono,
+  db: DrizzlePostgresInstance,
+  paths: AdminPaths = createAdminPaths(),
+): void {
   const invalidCredentials = {
     ok: false,
     error: { code: 'INVALID_CREDENTIALS', message: 'Invalid email or password.' },
   } as const
 
-  // POST /admin/api/auth/login
-  app.post('/admin/api/auth/login', async (c) => {
+  // POST <admin root>/auth/login
+  app.post(paths.authLogin(), async (c) => {
     const body = await readJsonObject(c)
     if (!body) return c.json(invalidCredentials, 401)
 
@@ -167,7 +172,7 @@ export function registerAuthRoutes(app: Hono, db: DrizzlePostgresInstance): void
     ])
 
     setAuthCookie(c, 'auth_token', authToken, { path: '/' })
-    setAuthCookie(c, 'refresh_token', refreshToken, { path: '/admin/api/auth' })
+    setAuthCookie(c, 'refresh_token', refreshToken, { path: paths.authCookiePath() })
 
     return c.json({
       ok: true,
@@ -180,8 +185,8 @@ export function registerAuthRoutes(app: Hono, db: DrizzlePostgresInstance): void
     })
   })
 
-  // POST /admin/api/auth/refresh
-  app.post('/admin/api/auth/refresh', async (c) => {
+  // POST <admin root>/auth/refresh
+  app.post(paths.authRefresh(), async (c) => {
     const token = getCookie(c, 'refresh_token')
     if (!token) {
       return c.json(
@@ -232,9 +237,9 @@ export function registerAuthRoutes(app: Hono, db: DrizzlePostgresInstance): void
     return c.json({ ok: true })
   })
 
-  // POST /admin/api/auth/logout
+  // POST <admin root>/auth/logout
   const authMiddleware = createAuthMiddleware(db)
-  app.post('/admin/api/auth/logout', authMiddleware, async (c) => {
+  app.post(paths.authLogout(), authMiddleware, async (c) => {
     const user = (c as unknown as { get(k: 'user'): { id: string; role: string } }).get('user')
 
     await db.execute(
@@ -242,7 +247,7 @@ export function registerAuthRoutes(app: Hono, db: DrizzlePostgresInstance): void
     )
 
     clearAuthCookie(c, 'auth_token')
-    clearAuthCookie(c, 'refresh_token', '/admin/api/auth')
+    clearAuthCookie(c, 'refresh_token', paths.authCookiePath())
 
     return c.json({ ok: true })
   })

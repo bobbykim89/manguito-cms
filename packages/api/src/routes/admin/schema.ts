@@ -2,7 +2,7 @@ import { sql } from 'drizzle-orm'
 import type { Hono } from 'hono'
 import type { ParsedField, SchemaRegistry } from '@bobbykim/manguito-cms-core'
 import type { DrizzlePostgresInstance } from '@bobbykim/manguito-cms-db'
-import { createAdminPaths } from '../../paths.js'
+import { createAdminPaths, type AdminPaths } from '../../paths.js'
 
 // A tombstone (`removed: true`) keeps its column alive for older live
 // versions but must not be exposed by the CURRENT version — which is all
@@ -20,13 +20,13 @@ export function registerSchemaRoute(
   app: Hono,
   registry: SchemaRegistry,
   db: DrizzlePostgresInstance,
+  paths: AdminPaths = createAdminPaths(),
 ): void {
-  const paths = createAdminPaths()
 
   // Full schema — used by the admin panel for form rendering, validation, and navigation.
   // Returns complete ParsedField objects (validation, ui_component) so the admin
   // forms can render inputs and run client-side validation without extra round-trips.
-  app.get('/admin/api/schema', (c) => {
+  app.get(paths.schema(), (c) => {
     const content_types = Object.values(registry.content_types).map((ct) => ({
       name: ct.name,
       label: ct.label,
