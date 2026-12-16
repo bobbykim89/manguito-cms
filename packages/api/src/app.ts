@@ -1,7 +1,7 @@
 import { Hono } from 'hono'
 import type { Handler, MiddlewareHandler } from 'hono'
 import { sql } from 'drizzle-orm'
-import type { StorageAdapter, SchemaRegistry, ParsedContentType, ParsedTaxonomyType, ParsedParagraphType, ResolvedRateLimitConfig, CorsConfig, ResolvedGraphQLConfig } from '@bobbykim/manguito-cms-core'
+import type { StorageAdapter, SchemaRegistry, ParsedContentType, ParsedTaxonomyType, ResolvedRateLimitConfig, CorsConfig, ResolvedGraphQLConfig } from '@bobbykim/manguito-cms-core'
 import type { DrizzlePostgresInstance } from '@bobbykim/manguito-cms-db'
 import { createCorsMiddleware } from './middleware/cors.js'
 import { createSecurityHeadersMiddleware } from './middleware/security-headers.js'
@@ -25,7 +25,7 @@ import { createDrizzleContentRepository } from './repositories/content.js'
 import { buildRelationsMap } from './relations.js'
 import { createMediaRepository } from './repositories/media.js'
 import { createMediaReferenceCounter } from './media-usage.js'
-import { createFieldKeyMap, type FieldKeyMap } from './field-keys.js'
+import { createCurrentFieldKeyMaps, type FieldKeyMap } from './field-keys.js'
 import { SORTABLE_FIELDS } from './routes/query-params.js'
 import { buildProjectors, type Projectors } from './projector.js'
 import {
@@ -194,20 +194,7 @@ export function createCmsApp(options: CreateCmsAppOptions): ManguitoCmsAPIAdapte
   // map here to be handed a label-keyed record, exactly like one on a content
   // type. Every other GraphQL field resolves per field by column and is
   // indifferent to this map.
-  const fieldKeyMaps: Record<string, FieldKeyMap> = Object.fromEntries([
-    ...Object.entries(registry.content_types).map(([typeName, ct]) => [
-      typeName,
-      createFieldKeyMap((ct as ParsedContentType).fields),
-    ]),
-    ...Object.entries(registry.taxonomy_types).map(([typeName, tt]) => [
-      typeName,
-      createFieldKeyMap((tt as ParsedTaxonomyType).fields),
-    ]),
-    ...Object.entries(registry.paragraph_types).map(([typeName, pt]) => [
-      typeName,
-      createFieldKeyMap((pt as ParsedParagraphType).fields),
-    ]),
-  ])
+  const fieldKeyMaps: Record<string, FieldKeyMap> = createCurrentFieldKeyMaps(registry)
 
   // Recursive outbound projection. Every read response is projected through
   // this rather than through a bare toLabels.
@@ -549,7 +536,6 @@ export function createCmsApp(options: CreateCmsAppOptions): ManguitoCmsAPIAdapte
                 currentVersion: model.current,
                 ...(projection !== undefined && { projection }),
                 ...(currentProjection !== undefined && { currentProjection }),
-                currentFieldKeyMaps: fieldKeyMaps,
               }
             )
           } catch (err) {

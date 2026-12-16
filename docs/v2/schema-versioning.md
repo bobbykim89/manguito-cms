@@ -46,9 +46,6 @@ Each of these was deliberately left out. Each needs its own design if taken up.
   paragraph field changes that no version serves differently.
 - **The OpenAPI document is not versioned.** It lists only the unversioned paths
   of the working schema, so it does not describe an older version's contract.
-- **`createGraphQLHandler` called directly**, without `createCmsApp` and with a
-  version projection but no `currentFieldKeyMaps`, hands resolvers that
-  version's names.
 - **A union `/graphql`** exposing every live version's fields, and a `Sunset`
   header with a support window, are both deferred until someone asks.
 - **A smoke test** that creates a version in `apps/sandbox` and exercises both

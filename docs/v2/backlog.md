@@ -24,13 +24,9 @@ or deferral note in the same pull request.
 
 ## 1. Gaps in existing behaviour
 
-### `createGraphQLHandler` used without `createCmsApp`
-
-Called directly with a version projection but no `currentFieldKeyMaps`, it hands
-resolvers that version's field names instead of the working schema's. Only
-reachable outside `createCmsApp`.
-
-Recorded in: [schema-versioning.md, "Deferred"](schema-versioning.md#deferred). Tracked in [#165](https://github.com/bobbykim89/manguito-cms/issues/165).
+Nothing open. #165 was fixed by building current's field-key maps inside
+`createGraphQLHandler`, so a direct call can no longer be handed a version's
+maps in their place.
 
 ## 2. Security
 

@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest'
-import type { ParsedField } from '@bobbykim/manguito-cms-core'
-import { createFieldKeyMap, createFieldKeyMapFromProjection, isColumnBacked } from '../field-keys'
+import type { ParsedField, SchemaRegistry } from '@bobbykim/manguito-cms-core'
+import { createCurrentFieldKeyMaps, createFieldKeyMap, createFieldKeyMapFromProjection, isColumnBacked } from '../field-keys'
 import {
   divergentTextField,
   divergentMediaField,
@@ -455,5 +455,25 @@ describe('split drop-sets', () => {
     // output key `foo` is `bar`'s own column, so `bar`'s value still lands
     // there under it.
     expect(m.toStorage({ bar: 'v', foo: 'nope' })).toEqual({ foo: 'v' })
+  })
+})
+
+describe('createCurrentFieldKeyMaps', () => {
+  it('maps every content, taxonomy and paragraph type by its current fields (#165)', () => {
+    // MUTATION: leave out paragraph types (a programmatic field on a paragraph
+    // then reads storage keys), or build from anything but type.fields.
+    // Hand-built registry: only each type's `fields` is read. Invariant of
+    // createFieldKeyMap: only isColumnBacked fields get a pair, and
+    // divergentTextField maps label 'title' to column 'blog_title'.
+    const registry = {
+      content_types: { 'content--post': { fields: [divergentTextField] } },
+      taxonomy_types: { 'taxonomy--tag': { fields: [divergentTextField] } },
+      paragraph_types: { 'paragraph--card': { fields: [divergentTextField] } },
+    } as unknown as SchemaRegistry
+
+    const maps = createCurrentFieldKeyMaps(registry)
+
+    expect(Object.keys(maps).sort()).toEqual(['content--post', 'paragraph--card', 'taxonomy--tag'])
+    for (const name of Object.keys(maps)) expect(maps[name]!.columnFor('title'), name).toBe('blog_title')
   })
 })

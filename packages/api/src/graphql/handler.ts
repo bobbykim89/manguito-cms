@@ -3,7 +3,7 @@ import type { Handler } from 'hono'
 import type { SchemaRegistry, ContentRepository, VersionProjection } from '@bobbykim/manguito-cms-core'
 import type { DrizzlePostgresInstance } from '@bobbykim/manguito-cms-db'
 import type { ProgrammaticResolver } from '../programmatic/resolve.js'
-import type { FieldKeyMap } from '../field-keys.js'
+import { createCurrentFieldKeyMaps, type FieldKeyMap } from '../field-keys.js'
 import type { GraphQLContext } from './context.js'
 import { buildGraphQLSchema } from './schema.js'
 import { buildVersionView, type VersionView } from './version-view.js'
@@ -74,9 +74,6 @@ export function createGraphQLHandler(
     projection?: VersionProjection
     currentProjection?: VersionProjection
     currentVersion?: string
-    // Current's field-key maps. A programmatic resolver reads its record in
-    // current's labels on every version; omitted, it reads `fieldKeyMaps`.
-    currentFieldKeyMaps?: Record<string, FieldKeyMap>
   } = {}
 ): Handler {
   let view: VersionView | undefined
@@ -94,7 +91,10 @@ export function createGraphQLHandler(
       currentVersion: versioning.currentVersion,
     })
   }
-  const schema = buildGraphQLSchema(registry, fieldKeyMaps, view, versioning.currentFieldKeyMaps ?? fieldKeyMaps, resolver.definition)
+  // Current's field-key maps, built here from the registry, never taken from
+  // the caller: a programmatic resolver reads its record in current's labels
+  // on every version, and `fieldKeyMaps` is the served version's own (#165).
+  const schema = buildGraphQLSchema(registry, fieldKeyMaps, view, createCurrentFieldKeyMaps(registry), resolver.definition)
   const { plugins } = buildArmorPlugin({
     maxDepth: options.maxDepth,
     maxComplexity: options.maxComplexity,
