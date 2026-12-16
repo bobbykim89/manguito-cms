@@ -378,19 +378,54 @@ describe('runDev', () => {
     )
   })
 
-  it('gives createCmsApp the admin prefix at startup and on a schema reload', async () => {
-    // MUTATION: pass adminPrefix only in the startup call. After the first
-    // schema edit, the admin API silently moves back to /admin/api.
+  it('serves the admin API under the custom prefix from the reloaded app after a schema edit', async () => {
+    // MUTATION: pass adminPrefix only in the startup call, so the reloaded
+    // app serves /admin/api again; or never install the reloaded app, so the
+    // startup app keeps answering.
     vi.mocked(resolveConfig).mockResolvedValue({ ...MOCK_CONFIG, admin: { prefix: '/dashboard' } } as never)
     vi.mocked(connectDb).mockResolvedValue(makeDb([{ rows: [{ count: 1 }] }]) as never)
+    vi.mocked(createViteServer).mockResolvedValue({
+      middlewares: (_req: unknown, res: { statusCode: number; end: (b: string) => void }) => {
+        res.statusCode = 200
+        res.end('vite')
+      },
+    } as never)
+    // Each app stands in for Hono: it answers only under the admin prefix it
+    // was given, and says which build it is.
+    let built = 0
+    vi.mocked(createCmsApp).mockImplementation(((options: { adminPrefix?: string }) => {
+      const label = built++ === 0 ? 'startup app' : 'reloaded app'
+      const root = `${options.adminPrefix ?? '/admin'}/api`
+      return {
+        app: {
+          fetch: async (req: Request) =>
+            new URL(req.url).pathname.startsWith(`${root}/`)
+              ? new Response(label, { status: 200 })
+              : new Response('not found', { status: 404 }),
+        },
+      }
+    }) as never)
     watchOneSchemaEdit()
 
     await runDev({}, { cwd: FAKE_CWD })
-    await vi.waitFor(() => expect(createCmsApp).toHaveBeenCalledTimes(2))
+    // The swap follows the build: wait for the reload to report it finished.
+    await vi.waitFor(() => expect(process.stdout.write).toHaveBeenCalledWith('✔ Schema updated\n'))
 
-    for (const [options] of vi.mocked(createCmsApp).mock.calls) {
-      expect(options).toHaveProperty('adminPrefix', '/dashboard')
+    const handler = vi.mocked(httpCreateServer).mock.calls[0]![0] as unknown as (
+      req: { url: string; method: string; headers: Record<string, string> },
+      res: unknown,
+    ) => Promise<void>
+    const res = {
+      statusCode: 0,
+      body: '',
+      setHeader: vi.fn(),
+      end(chunk?: string | Buffer) {
+        this.body = chunk === undefined ? '' : chunk.toString()
+      },
     }
+    await handler({ url: '/dashboard/api/config', method: 'GET', headers: { host: 'localhost' } }, res)
+
+    expect({ status: res.statusCode, body: res.body }).toEqual({ status: 200, body: 'reloaded app' })
   })
 
   it('keeps the previous app when ensureLinkConstraints throws on reload', async () => {
