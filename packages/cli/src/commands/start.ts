@@ -6,6 +6,7 @@ import {
   getMigrationStatus,
   seedSystemTables,
 } from '@bobbykim/manguito-cms-db'
+import { normalizeAdminPrefix } from '@bobbykim/manguito-cms-api'
 import { loadEnvFile } from '../utils/env.js'
 import { parseProjectSchemas } from '../utils/registry.js'
 import { resolveConfig } from '../utils/config.js'
@@ -88,5 +89,5 @@ export async function runStart(
   // 9. Print server info
   const port = Number(process.env['PORT'] ?? 3000)
   printSuccess(`Server running at http://localhost:${port}`)
-  printSuccess(`Admin panel at http://localhost:${port}${config.admin.prefix}`)
+  printSuccess(`Admin panel at http://localhost:${port}${normalizeAdminPrefix(config.admin.prefix)}`)
 }

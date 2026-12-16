@@ -20,10 +20,11 @@ vi.mock('@bobbykim/manguito-cms-db', () => ({
   DRIZZLE_KIT_FAILED: 'DRIZZLE_KIT_FAILED',
 }))
 vi.mock('@bobbykim/manguito-cms-api', async (importOriginal) => {
-  const { normalizePrefix } = await importOriginal<typeof import('@bobbykim/manguito-cms-api')>()
+  const { normalizePrefix, normalizeAdminPrefix } = await importOriginal<typeof import('@bobbykim/manguito-cms-api')>()
   return {
     createCmsApp: vi.fn().mockReturnValue({ app: { fetch: vi.fn() } }),
     normalizePrefix,
+    normalizeAdminPrefix,
   }
 })
 vi.mock('@bobbykim/manguito-cms-core', async (importOriginal) => {
@@ -260,8 +261,12 @@ describe('runDev', () => {
   // Starts dev with `prefix` and sends one GET through its HTTP handler. The two
   // backends answer differently — Hono with 418 "hono", Vite with 200 "vite" —
   // so the returned status and body show which one the client actually got.
-  async function routeInDev(prefix: string, url: string) {
-    vi.mocked(resolveConfig).mockResolvedValue({ ...MOCK_CONFIG, api: { prefix } } as never)
+  async function routeInDev(prefix: string, url: string, adminPrefix = '/admin') {
+    vi.mocked(resolveConfig).mockResolvedValue({
+      ...MOCK_CONFIG,
+      api: { prefix },
+      admin: { prefix: adminPrefix },
+    } as never)
     vi.mocked(connectDb).mockResolvedValue(makeDb([{ rows: [{ count: 1 }] }]) as never)
     const middlewares = vi.fn((_req: unknown, res: { statusCode: number; end: (b: string) => void }) => {
       res.statusCode = 200
@@ -293,6 +298,32 @@ describe('runDev', () => {
     // normalizePrefix (#162). '' is not nullish, and every path starts with '',
     // so the admin page would be bridged to Hono.
     expect(await routeInDev('', '/admin/content')).toEqual({ status: 200, body: 'vite' })
+  })
+
+  it('sends the admin API under a custom admin prefix to the API, and its pages to Vite', async () => {
+    // MUTATION: call isBackendPath without the admin prefix, so only
+    // /admin/api reaches Hono (#171).
+    expect(await routeInDev('/api', '/dashboard/api/config', '/dashboard')).toEqual({ status: 418, body: 'hono' })
+    vi.mocked(httpCreateServer).mockClear()
+    expect(await routeInDev('/api', '/dashboard/content', '/dashboard')).toEqual({ status: 200, body: 'vite' })
+  })
+
+  it('compiles the admin SPA with the normalized prefixes', async () => {
+    // MUTATION: give createViteServer no define, so the SPA keeps the admin
+    // package's own '/admin' and '/api'; or pass the raw 'dashboard/'.
+    vi.mocked(resolveConfig).mockResolvedValue({
+      ...MOCK_CONFIG,
+      api: { prefix: '/api' },
+      admin: { prefix: 'dashboard/' },
+    } as never)
+    vi.mocked(connectDb).mockResolvedValue(makeDb([{ rows: [{ count: 1 }] }]) as never)
+
+    await runDev({}, { cwd: FAKE_CWD })
+
+    expect(vi.mocked(createViteServer).mock.calls[0]![0]!.define).toEqual({
+      __ADMIN_PREFIX__: '"/dashboard"',
+      __API_PREFIX__: '"/api"',
+    })
   })
 
   it('sends a versioned GraphQL endpoint to the API', async () => {
@@ -344,6 +375,21 @@ describe('runDev', () => {
     expect(vi.mocked(ensureLinkConstraints).mock.invocationCallOrder[1]!).toBeLessThan(
       vi.mocked(runDevMigration).mock.invocationCallOrder[1]!,
     )
+  })
+
+  it('gives createCmsApp the admin prefix at startup and on a schema reload', async () => {
+    // MUTATION: pass adminPrefix only in the startup call. After the first
+    // schema edit, the admin API silently moves back to /admin/api.
+    vi.mocked(resolveConfig).mockResolvedValue({ ...MOCK_CONFIG, admin: { prefix: '/dashboard' } } as never)
+    vi.mocked(connectDb).mockResolvedValue(makeDb([{ rows: [{ count: 1 }] }]) as never)
+    watchOneSchemaEdit()
+
+    await runDev({}, { cwd: FAKE_CWD })
+    await vi.waitFor(() => expect(createCmsApp).toHaveBeenCalledTimes(2))
+
+    for (const [options] of vi.mocked(createCmsApp).mock.calls) {
+      expect(options).toHaveProperty('adminPrefix', '/dashboard')
+    }
   })
 
   it('keeps the previous app when ensureLinkConstraints throws on reload', async () => {

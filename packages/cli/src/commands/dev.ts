@@ -17,7 +17,7 @@ import {
   PUSH_NEEDS_TERMINAL,
   DRIZZLE_KIT_FAILED,
 } from '@bobbykim/manguito-cms-db'
-import { createCmsApp, normalizePrefix } from '@bobbykim/manguito-cms-api'
+import { createCmsApp, normalizePrefix, normalizeAdminPrefix } from '@bobbykim/manguito-cms-api'
 import type { ResolverMap } from '@bobbykim/manguito-cms-api'
 import {
   findSchemaDeprecations,
@@ -188,6 +188,11 @@ export async function runDev(
 
   // 8. Create Hono app via createCmsApp
   const resolverMap = await loadProgrammaticResolvers(cwd, config.programmatic.dir)
+  // The prefixes the server serves, as the api normalizes them. The admin API
+  // lives at <adminPrefix>/api (#171).
+  const apiPrefix = normalizePrefix(config.api.prefix)
+  const adminPrefix = normalizeAdminPrefix(config.admin.prefix)
+
   const adapter = createCmsApp({
     name: config.name,
     registry,
@@ -196,6 +201,7 @@ export async function runDev(
     resolvers: resolverMap,
     versions: versionModel,
     ...(config.api.prefix ? { prefix: config.api.prefix } : {}),
+    adminPrefix: config.admin.prefix,
     ...(config.api.media?.max_file_size ? { media: { max_file_size: config.api.media.max_file_size } } : {}),
     ...(config.api.rateLimit ? { rateLimit: config.api.rateLimit } : {}),
     ...(config.api.graphql ? { graphql: config.api.graphql } : {}),
@@ -218,11 +224,16 @@ export async function runDev(
       fs: { allow: [searchForWorkspaceRoot(cwd), cwd] },
     },
     appType: 'spa',
+    // As `manguito build` does: the SPA composes every route and admin API call
+    // from these, so they must match what the server serves.
+    define: {
+      __ADMIN_PREFIX__: JSON.stringify(adminPrefix),
+      __API_PREFIX__: JSON.stringify(apiPrefix),
+    },
     logLevel: 'warn',
   })
 
   // 10. Start Hono + Vite HTTP server
-  const apiPrefix = normalizePrefix(config.api.prefix)
   const port = Number(process.env['PORT'] ?? 3000)
 
   const httpServer = createHttpServer(async (req, res) => {
@@ -232,7 +243,7 @@ export async function runDev(
       // which is mounted at an absolute path outside the /api prefix).
       // Everything else falls through to Vite. The built server routes with
       // the same predicate.
-      if (isBackendPath(url, apiPrefix)) {
+      if (isBackendPath(url, { apiPrefix, adminPrefix })) {
         await bridgeToHono(req, res, honoFetch)
         return
       }
@@ -286,7 +297,7 @@ export async function runDev(
 
   httpServer.listen(port, () => {
     printSuccess(`Dev server running at http://localhost:${port}`)
-    printSuccess(`Admin panel at http://localhost:${port}${config.admin.prefix}`)
+    printSuccess(`Admin panel at http://localhost:${port}${adminPrefix}`)
   })
 
   // 11. Start fs.watch on schemas/ directory
@@ -411,6 +422,7 @@ async function onSchemaFileChange(args: OnSchemaFileChangeArgs): Promise<void> {
     resolvers: resolverMap,
     versions: versionModel,
     ...(config.api.prefix ? { prefix: config.api.prefix } : {}),
+    adminPrefix: config.admin.prefix,
     ...(config.api.media?.max_file_size ? { media: { max_file_size: config.api.media.max_file_size } } : {}),
     ...(config.api.rateLimit ? { rateLimit: config.api.rateLimit } : {}),
     ...(config.api.graphql ? { graphql: config.api.graphql } : {}),

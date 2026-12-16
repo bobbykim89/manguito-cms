@@ -146,13 +146,49 @@ describe('runBuild', () => {
 
       const server = await readFile(join(outDir, 'server.ts'), 'utf8')
       expect(server).toContain('const API_PREFIX = "/api"')
-      expect(server).toContain('if (isBackendPath(path, API_PREFIX)) {')
+      expect(server).toContain('if (isBackendPath(path, { apiPrefix: API_PREFIX, adminPrefix: ADMIN_PREFIX })) {')
     } finally {
       await rm(outDir, { recursive: true, force: true })
     }
     // MUTATION: leave the admin bundle's __API_PREFIX__ define on the raw value.
     // The admin build is Vite's, so its input is the boundary this test owns.
     expect(vi.mocked(viteBuild).mock.calls[0]![0]!.define).toHaveProperty('__API_PREFIX__', '"/api"')
+  })
+
+  it('serves the admin panel and its API under the normalized admin prefix', async () => {
+    // MUTATION: pass config.admin.prefix raw. 'dashboard/' then becomes Vite's
+    // base 'dashboard//', and the server's ADMIN_PREFIX disagrees with the
+    // prefix createCmsApp normalizes (#171).
+    vi.mocked(resolveConfig).mockResolvedValue({
+      schema: { base_path: 'schemas', dir: '/fake/schemas' },
+      db: {},
+      storage: {},
+      server: {},
+      api: { prefix: '/api', media: undefined },
+      admin: { prefix: 'dashboard/' },
+      programmatic: { dir: './src/programmatic' },
+    } as never)
+    const { generateServerEntries: realGenerate } = await vi.importActual<
+      typeof import('../src/codegen/server-entries.js')
+    >('../src/codegen/server-entries.js')
+    const outDir = await mkdtemp(join(tmpdir(), 'manguito-build-admin-prefix-'))
+    vi.mocked(generateServerEntries).mockImplementation((options) => realGenerate(options, outDir))
+
+    try {
+      await runBuild({}, { cwd: FAKE_CWD })
+
+      const server = await readFile(join(outDir, 'server.ts'), 'utf8')
+      expect(server).toContain('const ADMIN_PREFIX = "/dashboard"')
+      // Lambda and Vercel reach createCmsApp only through appSetup's options.
+      for (const entry of ['server.ts', 'handler.ts', 'vercel.ts']) {
+        expect(await readFile(join(outDir, entry), 'utf8'), entry).toContain('adminPrefix: config.admin.prefix,')
+      }
+    } finally {
+      await rm(outDir, { recursive: true, force: true })
+    }
+    const vite = vi.mocked(viteBuild).mock.calls[0]![0]!
+    expect(vite.base).toBe('/dashboard/')
+    expect(vite.define).toHaveProperty('__ADMIN_PREFIX__', '"/dashboard"')
   })
 
   it('lists all parse errors and calls process.exit(1) without running codegen', async () => {
