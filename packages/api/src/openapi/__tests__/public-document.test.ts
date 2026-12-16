@@ -66,14 +66,14 @@ describe('buildPublicDocument', () => {
   })
 
   it('gives each route only the query parameters its handler reads', () => {
-    // MUTATION: give every list the content list's parameters. The taxonomy
-    // list then names include, sort_by, sort_order and filter too.
+    // MUTATION: document the taxonomy list with pagination only, as before
+    // #164, or the media list with the content list's parameters.
     const names = (path: string) => (getOf(doc, path).parameters ?? []).map((p) => p.name).sort()
-    expect(names(taxonomyList)).toEqual(['page', 'per_page'])
+    expect(names(taxonomyList)).toEqual(['filter', 'include', 'page', 'per_page', 'sort_by', 'sort_order'])
     expect(names(contentList)).toEqual(['filter', 'include', 'page', 'per_page', 'sort_by', 'sort_order'])
     expect(names(`${contentList}/{slug}`)).toEqual(['include', 'slug'])
     expect(names(`/api/${fx.singletonBasePath}`)).toEqual([])
-    expect(names(`${taxonomyList}/{id}`)).toEqual(['id'])
+    expect(names(`${taxonomyList}/{id}`)).toEqual(['id', 'include'])
     expect(names(mediaList)).toEqual(['page', 'per_page', 'type'])
   })
 
@@ -81,6 +81,13 @@ describe('buildPublicDocument', () => {
     // MUTATION: spread the shared list parameters before include. include
     // then follows filter instead of per_page.
     const order = (getOf(doc, contentList).parameters ?? []).map((p) => p.name)
+    expect(order).toEqual(['page', 'per_page', 'include', 'sort_by', 'sort_order', 'filter'])
+  })
+
+  it("orders the taxonomy list's parameters as the content list's", () => {
+    // MUTATION: the taxonomy list spreads the shared list parameters before
+    // include, so include follows filter.
+    const order = (getOf(doc, taxonomyList).parameters ?? []).map((p) => p.name)
     expect(order).toEqual(['page', 'per_page', 'include', 'sort_by', 'sort_order', 'filter'])
   })
 
@@ -110,8 +117,8 @@ describe('buildPublicDocument', () => {
     [contentList]: { 400: ['INVALID_PAGINATION', 'INVALID_SORT_FIELD', 'INVALID_FILTER_FIELD', 'INVALID_INCLUDE_FIELD'] },
     [`${contentList}/{slug}`]: { 400: ['INVALID_INCLUDE_FIELD'], 404: ['SLUG_NOT_FOUND'] },
     [singleton]: { 404: ['NOT_FOUND'] },
-    [taxonomyList]: { 400: ['INVALID_PAGINATION'] },
-    [`${taxonomyList}/{id}`]: { 404: ['NOT_FOUND'] },
+    [taxonomyList]: { 400: ['INVALID_PAGINATION', 'INVALID_SORT_FIELD', 'INVALID_FILTER_FIELD', 'INVALID_INCLUDE_FIELD'] },
+    [`${taxonomyList}/{id}`]: { 400: ['INVALID_INCLUDE_FIELD'], 404: ['NOT_FOUND'] },
     [mediaList]: { 400: ['INVALID_PAGINATION'], 422: ['VALIDATION_ERROR'] },
     '/api/media/{id}': { 404: ['NOT_FOUND'] },
   }
