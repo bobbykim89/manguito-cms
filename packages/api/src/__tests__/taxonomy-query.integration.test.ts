@@ -190,6 +190,25 @@ describe('graphql taxonomy query options', () => {
     expect(await tags('filter: { name: { eq: "tag-b" } }')).toEqual({ names: ['tag-b'], total: 1, errors: undefined })
   })
 
+  it('offers no filter on a many-to-many relation, which has no column', async () => {
+    // MUTATION: buildFilterInputType keeps junction-backed references, so the
+    // filter is accepted and fails in SQL as an internal error.
+    const post = collectionQueryName(fx.names.post)
+    const queries = [
+      `{ ${field}(filter: { relatedTags: { eq: "${ids.tagB}" } }) { data { name } } }`,
+      `{ ${post}(filter: { tags: { eq: "${ids.tagB}" } }) { data { title } } }`,
+    ]
+    for (const query of queries) {
+      const res = await gqlApp.request('/graphql', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ query }),
+      })
+      const body = (await res.json()) as { errors?: Array<{ message: string }> }
+      expect(body.errors?.[0]?.message, query).toMatch(/is not defined by type/)
+    }
+  })
+
   it('filters by a system field', async () => {
     // MUTATION: the nameMap is built without system fields, so createdAt
     // reaches SQL as a column named "createdAt".

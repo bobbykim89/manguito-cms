@@ -20,7 +20,7 @@ import type {
 import { graphqlTypeName, buildFieldNameMap } from './naming.js'
 import { scalarOutputType } from './type-mapping.js'
 import { DateTimeScalar } from './scalars.js'
-import type { FieldKeyMap } from '../field-keys.js'
+import { isColumnBacked, type FieldKeyMap } from '../field-keys.js'
 import type { ViewField } from './version-view.js'
 
 export const SortOrderEnum = new GraphQLEnumType({
@@ -139,7 +139,9 @@ export function buildFilterInputType(
       : type.fields.filter((f) => f.removed !== true).map((f) => ({ field: f, exposedAs: f.name }))
 
   for (const { field: f, exposedAs } of entries) {
-    if (f.field_type === 'programmatic' || f.field_type === 'paragraph') continue
+    // A field with no column of its own (programmatic, paragraph, a
+    // many-to-many reference) has nothing to filter on in this table.
+    if (!isColumnBacked(f)) continue
     if (f.field_type === 'image' || f.field_type === 'video' || f.field_type === 'file') continue
     const input = filterInputForField(f.field_type)
     if (input) fields[buildFieldNameMap([exposedAs]).toGraphql(exposedAs)] = { type: input }
