@@ -2,12 +2,11 @@
 import { createServer as createHttpServer } from 'node:http'
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import { existsSync } from 'node:fs'
-import { resolve, join, dirname, extname } from 'node:path'
+import { resolve, join, extname } from 'node:path'
 import { mkdir, writeFile, watch, readFile } from 'node:fs/promises'
-import { createRequire } from 'node:module'
 import type { Command } from 'commander'
 import { sql } from '@bobbykim/manguito-cms-db'
-import { createServer as createViteServer, searchForWorkspaceRoot } from 'vite'
+import { createServer as createViteServer } from 'vite'
 import {
   runDevMigration,
   ensureLinkConstraints,
@@ -17,7 +16,7 @@ import {
   PUSH_NEEDS_TERMINAL,
   DRIZZLE_KIT_FAILED,
 } from '@bobbykim/manguito-cms-db'
-import { createCmsApp, normalizePrefix } from '@bobbykim/manguito-cms-api'
+import { createCmsApp, normalizePrefix, normalizeAdminPrefix } from '@bobbykim/manguito-cms-api'
 import type { ResolverMap } from '@bobbykim/manguito-cms-api'
 import {
   findSchemaDeprecations,
@@ -35,6 +34,7 @@ import { loadEnvFile } from '../utils/env.js'
 import { loadProjectVersionModel } from '../utils/project-version-model.js'
 import { isBackendPath } from '@bobbykim/manguito-cms-api/runtime'
 import { resolveConfig } from '../utils/config.js'
+import { createDevViteConfig } from '../utils/dev-vite-config.js'
 import { resolveSchemaConfig } from '../utils/schema-config.js'
 import { checkRegistry } from '../utils/schema-checks.js'
 import { parseProjectSchemas } from '../utils/registry.js'
@@ -188,6 +188,11 @@ export async function runDev(
 
   // 8. Create Hono app via createCmsApp
   const resolverMap = await loadProgrammaticResolvers(cwd, config.programmatic.dir)
+  // The prefixes the server serves, as the api normalizes them. The admin API
+  // lives at <adminPrefix>/api (#171).
+  const apiPrefix = normalizePrefix(config.api.prefix)
+  const adminPrefix = normalizeAdminPrefix(config.admin.prefix)
+
   const adapter = createCmsApp({
     name: config.name,
     registry,
@@ -196,6 +201,7 @@ export async function runDev(
     resolvers: resolverMap,
     versions: versionModel,
     ...(config.api.prefix ? { prefix: config.api.prefix } : {}),
+    adminPrefix: config.admin.prefix,
     ...(config.api.media?.max_file_size ? { media: { max_file_size: config.api.media.max_file_size } } : {}),
     ...(config.api.rateLimit ? { rateLimit: config.api.rateLimit } : {}),
     ...(config.api.graphql ? { graphql: config.api.graphql } : {}),
@@ -206,23 +212,9 @@ export async function runDev(
   let honoFetch: HonoFetch = (req) => adapter.app.fetch(req)
 
   // 9. Mount Vite dev server as Hono middleware for admin routes
-  const vite = await createViteServer({
-    root: resolveAdminRoot(cwd),
-    server: {
-      middlewareMode: true,
-      // The admin package (Vite root) lives deep in node_modules/.pnpm, so Vite's
-      // default file-serving allow list does not cover sibling deps like the
-      // @fontsource font files. Allow the project root (covers cwd/node_modules
-      // in installed projects) and the workspace root (covers hoisted deps +
-      // packages/admin in the monorepo).
-      fs: { allow: [searchForWorkspaceRoot(cwd), cwd] },
-    },
-    appType: 'spa',
-    logLevel: 'warn',
-  })
+  const vite = await createViteServer(createDevViteConfig(cwd, { adminPrefix, apiPrefix }))
 
   // 10. Start Hono + Vite HTTP server
-  const apiPrefix = normalizePrefix(config.api.prefix)
   const port = Number(process.env['PORT'] ?? 3000)
 
   const httpServer = createHttpServer(async (req, res) => {
@@ -232,7 +224,7 @@ export async function runDev(
       // which is mounted at an absolute path outside the /api prefix).
       // Everything else falls through to Vite. The built server routes with
       // the same predicate.
-      if (isBackendPath(url, apiPrefix)) {
+      if (isBackendPath(url, { apiPrefix, adminPrefix })) {
         await bridgeToHono(req, res, honoFetch)
         return
       }
@@ -286,7 +278,7 @@ export async function runDev(
 
   httpServer.listen(port, () => {
     printSuccess(`Dev server running at http://localhost:${port}`)
-    printSuccess(`Admin panel at http://localhost:${port}${config.admin.prefix}`)
+    printSuccess(`Admin panel at http://localhost:${port}${adminPrefix}`)
   })
 
   // 11. Start fs.watch on schemas/ directory
@@ -411,6 +403,7 @@ async function onSchemaFileChange(args: OnSchemaFileChangeArgs): Promise<void> {
     resolvers: resolverMap,
     versions: versionModel,
     ...(config.api.prefix ? { prefix: config.api.prefix } : {}),
+    adminPrefix: config.admin.prefix,
     ...(config.api.media?.max_file_size ? { media: { max_file_size: config.api.media.max_file_size } } : {}),
     ...(config.api.rateLimit ? { rateLimit: config.api.rateLimit } : {}),
     ...(config.api.graphql ? { graphql: config.api.graphql } : {}),
@@ -465,15 +458,6 @@ function loadValidatedSchema(
 }
 
 // ─── Admin root resolver ──────────────────────────────────────────────────────
-
-// Resolves the admin package's source directory from the project being served.
-// Uses package.json resolution (exported via ./package.json) so it works both
-// in pnpm workspaces (symlinked) and real installs.
-function resolveAdminRoot(cwd: string): string {
-  const cwdRequire = createRequire(join(cwd, 'package.json'))
-  const adminPkgJson = cwdRequire.resolve('@bobbykim/manguito-cms-admin/package.json')
-  return dirname(adminPkgJson)
-}
 
 // ─── Node.js → Hono bridge ────────────────────────────────────────────────────
 

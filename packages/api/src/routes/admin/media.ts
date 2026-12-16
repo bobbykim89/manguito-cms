@@ -3,7 +3,7 @@ import type { Context, Hono } from 'hono'
 import type { MediaRepository, StorageAdapter } from '@bobbykim/manguito-cms-core'
 import { sign, verify } from 'hono/jwt'
 import type { createPermissionMiddleware } from '../../middleware/permission.js'
-import { createAdminPaths } from '../../paths.js'
+import { createAdminPaths, type AdminPaths } from '../../paths.js'
 import { parsePagination } from '../query-params.js'
 import { requireUuidParam } from '../../middleware/uuid-param.js'
 import { bodyNotAnObject, readJsonObject } from '../../json-body.js'
@@ -202,8 +202,8 @@ export function registerAdminMediaRoutes(
   storage: StorageAdapter,
   requirePermission: ReturnType<typeof createPermissionMiddleware>,
   maxFileSize: number | undefined,
+  paths: AdminPaths = createAdminPaths(),
 ): void {
-  const paths = createAdminPaths()
 
   // POST /admin/api/media/image
   app.post(

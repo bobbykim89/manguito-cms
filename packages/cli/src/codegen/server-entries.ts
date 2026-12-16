@@ -37,6 +37,7 @@ const { app } = createCmsApp({
   db: dbAdapter.getDb(),
   storage: config.storage,
   prefix: config.api.prefix,
+  adminPrefix: config.admin.prefix,
   resolvers: programmaticResolvers,
   ...(config.api.media ? { media: config.api.media } : {}),
   ...(config.api.rateLimit ? { rateLimit: config.api.rateLimit } : {}),
@@ -70,7 +71,7 @@ createServer(async (req, res) => {
   const path = url.split('?')[0] ?? '/'
 
   // ── API (Hono): public API, admin API and GraphQL ───────────────────────────
-  if (isBackendPath(path, API_PREFIX)) {
+  if (isBackendPath(path, { apiPrefix: API_PREFIX, adminPrefix: ADMIN_PREFIX })) {
     const headers = new Headers()
     for (const [k, v] of Object.entries(req.headers)) {
       if (typeof v === 'string') headers.set(k, v)

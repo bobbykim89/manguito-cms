@@ -54,3 +54,44 @@ describe('createCmsApp', () => {
     expect(adapter.prefix).toBe('/api')
   })
 })
+
+describe('createCmsApp — adminPrefix', () => {
+  const routesOf = (adminPrefix: string) =>
+    createCmsApp({ storage: mockStorage, registry: mockRegistry, db: mockDb, adminPrefix }).app.routes
+  const keys = (routes: { method: string; path: string }[]) => routes.map((r) => `${r.method} ${r.path}`)
+
+  it('mounts every admin route and middleware under <adminPrefix>/api, and nothing under /admin', () => {
+    // MUTATION: leave any one registrar on its default createAdminPaths(), or
+    // leave the `/admin/api/*` use() lines in app.ts.
+    const routes = routesOf('/dashboard')
+    const adminSide = routes.filter((r) => r.path.startsWith('/dashboard') || r.path.startsWith('/admin'))
+    for (const r of adminSide) expect(r.path, `${r.method} ${r.path}`).toMatch(/^\/dashboard\/api(\/|$)/)
+    expect(routes.filter((r) => r.path.startsWith('/admin/'))).toEqual([])
+
+    expect(keys(routes)).toEqual(
+      expect.arrayContaining([
+        'POST /dashboard/api/auth/login', // registerAuthRoutes
+        'GET /dashboard/api/config', // registerConfigRoute
+        'GET /dashboard/api/schema', // registerSchemaRoute
+        'GET /dashboard/api/users', // registerUserRoutes
+        'GET /dashboard/api/media', // registerAdminMediaRoutes
+        'GET /dashboard/api/content', // registerAdminContentRoutes
+        'GET /dashboard/api/openapi.json', // the admin document
+        'ALL /dashboard/api/*', // authMiddleware and mustChangePasswordCheck
+      ])
+    )
+  })
+
+  it('normalizes the admin prefix', () => {
+    // MUTATION: use options.adminPrefix without normalizeAdminPrefix.
+    expect(keys(routesOf('dashboard/'))).toContain('GET /dashboard/api/config')
+  })
+
+  it('refuses an admin prefix that overlaps the api prefix, and accepts one outside it', () => {
+    // MUTATION: never call assertPrefixesDoNotOverlap.
+    const build = (adminPrefix: string) => () =>
+      createCmsApp({ storage: mockStorage, registry: mockRegistry, db: mockDb, prefix: '/api', adminPrefix })
+    expect(build('/api')).toThrow(/overlaps api\.prefix/)
+    expect(build('/dashboard')).not.toThrow()
+  })
+})

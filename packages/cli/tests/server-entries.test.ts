@@ -53,7 +53,13 @@ describe('node server routing (codegen)', () => {
     // then never reach the API and return 404 under `manguito start`.
     // isBackendPath's own cases are in the api's backend-paths.test.ts.
     expect(node).toMatch(/import \{[^}]*\bisBackendPath\b[^}]*\} from '@bobbykim\/manguito-cms-api\/runtime'/)
-    expect(node).toContain('if (isBackendPath(path, API_PREFIX)) {')
+    expect(node).toContain('if (isBackendPath(path, { apiPrefix: API_PREFIX, adminPrefix: ADMIN_PREFIX })) {')
     expect(node).not.toContain('path.startsWith(API_PREFIX)')
+  })
+
+  it('gives createCmsApp the admin prefix, so Lambda and Vercel move the admin API too', () => {
+    // MUTATION: leave adminPrefix out of appSetup. The generated app then
+    // mounts the admin API at /admin/api while the panel calls <prefix>/api.
+    expect(appSetup()).toContain('adminPrefix: config.admin.prefix,')
   })
 })

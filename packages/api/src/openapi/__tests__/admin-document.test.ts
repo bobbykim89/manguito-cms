@@ -4,7 +4,7 @@ import type { ParsedRole } from '@bobbykim/manguito-cms-core'
 import { getTestDb, testParsedSchema } from '@bobbykim/manguito-cms-test-utils'
 import { createCmsApp } from '../../app'
 import { createLocalAdapter } from '../../storage/adapters/local'
-import { ADMIN_EXCLUDED, buildAdminDocument } from '../admin-document'
+import { ADMIN_EXCLUDED, adminExcluded, buildAdminDocument } from '../admin-document'
 import type { DocumentInput, OpenApiDocument } from '../document-parts'
 import { buildPublicDocument } from '../public-document'
 import { makeOpenApiFixture, makeTombstoneFixture } from './openapi.fixture'
@@ -379,3 +379,40 @@ describe('tombstoned fields in the documents (spec §8 test 5)', () => {
     }
   })
 })
+
+describe('admin document under a custom admin prefix', () => {
+  let dashRoutes: readonly RouterRoute[]
+
+  beforeAll(async () => {
+    const db = await getTestDb()
+    dashRoutes = createCmsApp({
+      registry: fx.registry, db, storage: createLocalAdapter(), resolvers: fx.resolvers, adminPrefix: '/dashboard',
+    }).app.routes
+  }, 30_000)
+
+  const dashBuild = (r: ParsedRole) => buildAdminDocument({ ...input, adminPrefix: '/dashboard', routes: dashRoutes }, r)
+
+  it('is the default document with every path under /dashboard/api, gates and exclusions included', () => {
+    // MUTATION: keep admin-document.ts's module-level createAdminPaths(). The
+    // document then lists /admin/api paths, which match none of the app's gates.
+    for (const r of [role('admin'), role('viewer'), custom('nobody', [])]) {
+      expect(JSON.stringify(dashBuild(r)), r.name).toBe(
+        JSON.stringify(build(r)).replaceAll('/admin/api/', '/dashboard/api/'),
+      )
+    }
+    expect(Object.keys(pathsOf(dashBuild(role('admin')))).every((p) => p.startsWith('/dashboard/api/'))).toBe(true)
+  })
+
+  it('leaves out auth, config, schema and the document itself', () => {
+    // MUTATION: build the exclusion list from the default prefix only.
+    const paths = Object.keys(pathsOf(dashBuild(role('admin'))))
+    expect(paths.some((p) => p.startsWith('/dashboard/api/auth'))).toBe(false)
+    for (const excluded of ['/dashboard/api/config', '/dashboard/api/schema', '/dashboard/api/openapi.json']) {
+      expect(paths, excluded).not.toContain(excluded)
+    }
+    expect([...adminExcluded('/dashboard')].sort()).toEqual(
+      [...ADMIN_EXCLUDED].map((k) => k.replace('/admin/api/', '/dashboard/api/')).sort(),
+    )
+  })
+})
+

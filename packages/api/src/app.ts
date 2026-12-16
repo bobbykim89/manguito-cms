@@ -7,7 +7,7 @@ import { createCorsMiddleware } from './middleware/cors.js'
 import { createSecurityHeadersMiddleware } from './middleware/security-headers.js'
 import { errorHandler } from './middleware/error.js'
 import { createAuthMiddleware } from './middleware/auth.js'
-import { mustChangePasswordCheck } from './middleware/must-change-password.js'
+import { createMustChangePasswordCheck } from './middleware/must-change-password.js'
 import { createPermissionMiddleware, type AuthUser } from './middleware/permission.js'
 import { createHierarchyMiddleware } from './middleware/hierarchy.js'
 import { resolveListRateLimit } from './middleware/rate-limit.js'
@@ -28,19 +28,32 @@ import { createMediaReferenceCounter } from './media-usage.js'
 import { createFieldKeyMap, type FieldKeyMap } from './field-keys.js'
 import { SORTABLE_FIELDS } from './routes/query-params.js'
 import { buildProjectors, type Projectors } from './projector.js'
-import { normalizePrefix, createPublicPaths, type VersionedPaths } from './paths.js'
+import {
+  normalizePrefix,
+  normalizeAdminPrefix,
+  assertPrefixesDoNotOverlap,
+  createAdminPaths,
+  createPublicPaths,
+  type VersionedPaths,
+} from './paths.js'
 import { buildVersionSurface, classifyVersion, deprecationHeaders, type BakedVersionModel } from './versions.js'
 import type { OpenApiDocuments } from './openapi/handler.js'
 
 export type CreateCmsAppOptions = {
-  /** CMS display name shown in GET /admin/api/config. Defaults to 'Manguito CMS'. */
+  /** CMS display name shown in GET <admin root>/config. Defaults to 'Manguito CMS'. */
   name?: string
   prefix?: string
+  /**
+   * The admin panel's prefix (`admin.prefix`). The admin API is mounted at
+   * `<adminPrefix>/api`. Normalized with normalizeAdminPrefix; defaults to
+   * `/admin`. Must not overlap `prefix` or `/graphql`: createCmsApp throws.
+   */
+  adminPrefix?: string
   storage: StorageAdapter
   registry: SchemaRegistry
   db: DrizzlePostgresInstance
   media?: {
-    /** Optional upload size cap in bytes. Returned by GET /admin/api/config for client-side UX validation. */
+    /** Optional upload size cap in bytes. Returned by GET <admin root>/config for client-side UX validation. */
     max_file_size?: number
   }
   rateLimit?: ResolvedRateLimitConfig
@@ -100,6 +113,9 @@ export function createCmsApp(options: CreateCmsAppOptions): ManguitoCmsAPIAdapte
   }
 
   const prefix = normalizePrefix(options.prefix)
+  const adminPrefix = normalizeAdminPrefix(options.adminPrefix)
+  assertPrefixesDoNotOverlap(prefix, adminPrefix)
+  const adminPaths = createAdminPaths(adminPrefix)
   const publicPaths = createPublicPaths(prefix)
   const { storage, registry, db, rateLimit, media, cors } = options
   const cmsName = options.name ?? 'Manguito CMS'
@@ -276,18 +292,18 @@ export function createCmsApp(options: CreateCmsAppOptions): ManguitoCmsAPIAdapte
 
   // ── Auth routes registered directly on app BEFORE the blanket use() calls ───────
   //
-  // registerAuthRoutes uses full paths (/admin/api/auth/login etc.). Mounting via
-  // app.route('/admin/api/auth', subRouter) would strip that prefix and make the
+  // registerAuthRoutes uses full paths (<admin root>/auth/login etc.). Mounting via
+  // app.route('<admin root>/auth', subRouter) would strip that prefix and make the
   // routes unreachable, so we register directly on app.
   //
   // In Hono, handlers registered before a use() call are reached first. A route
   // handler that returns a Response does not call next(), so the blanket
   // authMiddleware registered below never runs for matched auth paths.
-  registerAuthRoutes(app, db)
+  registerAuthRoutes(app, db, adminPaths)
 
-  // ── Blanket middleware for all /admin/api/* (registered after auth routes) ─────
-  app.use('/admin/api/*', authMiddleware)
-  app.use('/admin/api/*', mustChangePasswordCheck)
+  // ── Blanket middleware for all <admin root>/* (registered after auth routes) ──
+  app.use(`${adminPaths.root()}/*`, authMiddleware)
+  app.use(`${adminPaths.root()}/*`, createMustChangePasswordCheck(adminPaths.changePassword()))
 
   // ── OpenAPI documents (spec docs/v2/openapi-docs.md §7) ─────────────────────
   //
@@ -305,6 +321,7 @@ export function createCmsApp(options: CreateCmsAppOptions): ManguitoCmsAPIAdapte
         m.createOpenApiDocuments({
           registry,
           prefix,
+          adminPrefix,
           name: cmsName,
           rateLimited: listRateLimit !== undefined,
           programmaticReturns: new Map(
@@ -322,7 +339,7 @@ export function createCmsApp(options: CreateCmsAppOptions): ManguitoCmsAPIAdapte
   // Admin document — auth covered by the blanket use() above. It lists only
   // the routes the caller's role may call; a role the registry does not know
   // is refused the way createPermissionMiddleware refuses it.
-  app.get('/admin/api/openapi.json', async (c) => {
+  app.get(adminPaths.openapi(), async (c) => {
     const user = (c as unknown as { get(k: 'user'): AuthUser | undefined }).get('user')
     const role = user ? rolesRegistry[user.role] : undefined
     if (!role) {
@@ -433,7 +450,7 @@ export function createCmsApp(options: CreateCmsAppOptions): ManguitoCmsAPIAdapte
   // lands on /graphql before it resolves awaits the same in-flight promise —
   // there's a single shared `ready` promise, never a re-import per request.
   // Unauthenticated by design: it sits alongside /api/*, not behind the
-  // /admin/api/* auth middleware registered above, and only ever reads through
+  // <admin root>/* auth middleware registered above, and only ever reads through
   // `makeGraphqlRepo` (published-only, same as the REST public routes).
   //
   // `buildGraphQLSchema` can throw synchronously (e.g. a GraphQL type-name
@@ -640,7 +657,7 @@ export function createCmsApp(options: CreateCmsAppOptions): ManguitoCmsAPIAdapte
 
   // ── Admin routes — all registered AFTER the blanket use() so auth middleware
   //    runs before every handler. registerConfigRoute is called first so its
-  //    GET /admin/api/config handler wins over the stale stub in content.ts.
+  //    GET <admin root>/config handler wins over the stale stub in content.ts.
   registerConfigRoute(
     app,
     {
@@ -654,12 +671,13 @@ export function createCmsApp(options: CreateCmsAppOptions): ManguitoCmsAPIAdapte
     },
     rolesRegistry,
     db,
+    adminPaths,
   )
-  registerSchemaRoute(app, registry, db)
-  registerUserRoutes(app, db, requirePermission, requireHierarchy)
+  registerSchemaRoute(app, registry, db, adminPaths)
+  registerUserRoutes(app, db, requirePermission, requireHierarchy, adminPaths)
 
-  registerAdminContentRoutes(app, registry, repos, projectors, requirePermission, db)
-  registerAdminMediaRoutes(app, mediaRepo, storage, requirePermission, maxFileSize)
+  registerAdminContentRoutes(app, registry, repos, projectors, requirePermission, db, adminPaths)
+  registerAdminMediaRoutes(app, mediaRepo, storage, requirePermission, maxFileSize, adminPaths)
 
   return { prefix, app }
 }

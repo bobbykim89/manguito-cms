@@ -29,7 +29,7 @@ _Avoid_: repeater, array field
 _Avoid_: base URL, mount path
 
 **Config bootstrap**:
-The single `GET /admin/api/config` call on app load that verifies auth and populates the stores. Replaces a dedicated `auth/me` endpoint.
+The single `GET <admin.prefix>/api/config` call (`/admin/api/config` by default) on app load that verifies auth and populates the stores. Replaces a dedicated `auth/me` endpoint.
 _Avoid_: session check, me call
 
 **auth store**:

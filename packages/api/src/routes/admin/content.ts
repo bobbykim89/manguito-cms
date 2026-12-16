@@ -39,7 +39,7 @@ import type { createPermissionMiddleware } from '../../middleware/permission.js'
 import type { ContentRepos } from '../content.js'
 import { isColumnBacked } from '../../field-keys.js'
 import { projectRow, type Projectors } from '../../projector.js'
-import { createAdminPaths } from '../../paths.js'
+import { createAdminPaths, type AdminPaths } from '../../paths.js'
 import { requireUuidParam } from '../../middleware/uuid-param.js'
 import { bodyNotAnObject, readJsonObject } from '../../json-body.js'
 import { insertRowStatement } from '../../repositories/content.js'
@@ -455,8 +455,8 @@ export function registerAdminContentRoutes(
   projectors: Projectors,
   requirePermission: ReturnType<typeof createPermissionMiddleware>,
   db?: DrizzlePostgresInstance,
+  paths: AdminPaths = createAdminPaths(),
 ): void {
-  const paths = createAdminPaths()
 
   // ── Content type routes ───────────────────────────────────────────────────
 
@@ -1157,7 +1157,7 @@ export function registerAdminContentRoutes(
 
   // ── Config endpoint ───────────────────────────────────────────────────────
 
-  app.get('/admin/api/config', (c) => {
+  app.get(paths.config(), (c) => {
     return c.json({
       ok: true,
       data: {

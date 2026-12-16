@@ -11,7 +11,7 @@ The unauthenticated `/api/*` surface. Always returns published content only — 
 _Avoid_: front-end API, read API
 
 **Admin API**:
-The authenticated `/admin/api/*` surface. Full access including drafts and all write operations.
+The authenticated `<admin.prefix>/api/*` surface (`/admin/api/*` by default). Full access including drafts and all write operations.
 _Avoid_: management API, private API, backend API
 
 **GraphQL API**:

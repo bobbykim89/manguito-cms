@@ -11,11 +11,53 @@
 // in different types makes versioning media UNEXPRESSIBLE rather than merely
 // discouraged.
 
-export function normalizePrefix(prefix: string | undefined): string {
-  if (prefix === undefined) return '/api'
+function normalizeWithDefault(prefix: string | undefined, fallback: string): string {
+  if (prefix === undefined) return fallback
   const withSlash = prefix.startsWith('/') ? prefix : `/${prefix}`
   const trimmed = withSlash.replace(/\/+$/, '')
-  return trimmed === '' ? '/api' : trimmed
+  return trimmed === '' ? fallback : trimmed
+}
+
+export function normalizePrefix(prefix: string | undefined): string {
+  return normalizeWithDefault(prefix, '/api')
+}
+
+/** `admin.prefix` as the panel and its API are served under. Defaults to `/admin`. */
+export function normalizeAdminPrefix(prefix: string | undefined): string {
+  return normalizeWithDefault(prefix, '/admin')
+}
+
+/** True when `path` is `prefix` itself or lies under it as whole segments. */
+export function isUnder(path: string, prefix: string): boolean {
+  return path === prefix || path.startsWith(`${prefix}/`)
+}
+
+/** GraphQL is mounted outside `api.prefix`: `/graphql`, and `/graphql/<version>` per live version. */
+export const GRAPHQL_ROOT = '/graphql'
+
+/**
+ * The refusal message when the admin panel (and its API under
+ * `<adminPrefix>/api`) would share paths with the public API or GraphQL, or
+ * null when the prefixes are clear. Takes normalized prefixes. The CLI checks
+ * this when it loads the config, so a bad pair stops `manguito build` rather
+ * than the deployed server.
+ */
+export function findPrefixOverlap(apiPrefix: string, adminPrefix: string): string | null {
+  const overlaps = (admin: string) =>
+    isUnder(admin, apiPrefix) || isUnder(apiPrefix, admin) || isUnder(admin, GRAPHQL_ROOT)
+  if (!overlaps(adminPrefix)) return null
+  // Suggest the default only when following the suggestion clears this error.
+  const example = overlaps('/admin') ? '' : ', such as "/admin"'
+  return (
+    `admin.prefix "${adminPrefix}" overlaps api.prefix "${apiPrefix}" or "${GRAPHQL_ROOT}". ` +
+    `Choose an admin prefix outside both${example}.`
+  )
+}
+
+/** Throws `findPrefixOverlap`'s message. A fatal setup error: both prefixes come from the project's config. */
+export function assertPrefixesDoNotOverlap(apiPrefix: string, adminPrefix: string): void {
+  const overlap = findPrefixOverlap(apiPrefix, adminPrefix)
+  if (overlap !== null) throw new Error(overlap)
 }
 
 /** The fixed public surface. Never versioned. */
@@ -55,8 +97,21 @@ export function createVersionedPaths(prefix: string, version: string | null): Ve
   }
 }
 
-/** The admin surface. Fixed prefix, never versioned, independent of api.prefix. */
+/**
+ * The admin surface: `<admin.prefix>/api`, `/admin/api` by default. Never
+ * versioned, independent of api.prefix.
+ */
 export type AdminPaths = {
+  /** `<adminPrefix>/api`, the root every admin route and middleware sits under. */
+  root(): string
+  authLogin(): string
+  authRefresh(): string
+  authLogout(): string
+  /** The refresh cookie's Path: the browser sends it only to the auth routes. */
+  authCookiePath(): string
+  config(): string
+  schema(): string
+  openapi(): string
   contentIndex(): string
   taxonomyIndex(): string
   contentCollection(typeName: string): string
@@ -74,9 +129,17 @@ export type AdminPaths = {
   changePassword(): string
 }
 
-export function createAdminPaths(): AdminPaths {
-  const root = '/admin/api'
+export function createAdminPaths(adminPrefix = '/admin'): AdminPaths {
+  const root = `${adminPrefix}/api`
   return {
+    root: () => root,
+    authLogin: () => `${root}/auth/login`,
+    authRefresh: () => `${root}/auth/refresh`,
+    authLogout: () => `${root}/auth/logout`,
+    authCookiePath: () => `${root}/auth`,
+    config: () => `${root}/config`,
+    schema: () => `${root}/schema`,
+    openapi: () => `${root}/openapi.json`,
     contentIndex: () => `${root}/content`,
     taxonomyIndex: () => `${root}/taxonomy`,
     contentCollection: (typeName) => `${root}/content/${typeName}`,
