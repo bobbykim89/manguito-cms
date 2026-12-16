@@ -321,6 +321,7 @@ export function createCmsApp(options: CreateCmsAppOptions): ManguitoCmsAPIAdapte
         m.createOpenApiDocuments({
           registry,
           prefix,
+          adminPrefix,
           name: cmsName,
           rateLimited: listRateLimit !== undefined,
           programmaticReturns: new Map(

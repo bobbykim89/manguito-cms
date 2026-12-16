@@ -237,4 +237,20 @@ describe('admin API under a custom admin prefix — integration', () => {
     expect(res.status).toBe(200)
     expect(cookiePath(res, 'refresh_token')).toBe('/dashboard/api/auth')
   })
+
+  it('serves the admin document at <adminPrefix>/api/openapi.json, listing <adminPrefix>/api paths', async () => {
+    // MUTATION: leave adminPrefix out of app.ts's createOpenApiDocuments call.
+    // The document then lists /admin/api routes the app never registered, and
+    // building it fails with a 500.
+    const app = makeApp()
+    const token = extractCookie(await login(app, ADMIN_EMAIL, ADMIN_PW), 'auth_token')
+
+    const res = await app.request('/dashboard/api/openapi.json', { headers: { cookie: `auth_token=${token}` } })
+
+    expect(res.status).toBe(200)
+    const paths = Object.keys((await res.json() as { paths: Record<string, unknown> }).paths)
+    expect(paths.length).toBeGreaterThan(0)
+    expect(paths.every((p) => p.startsWith('/dashboard/api/'))).toBe(true)
+  })
 })
+

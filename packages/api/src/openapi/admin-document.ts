@@ -21,7 +21,7 @@ import type {
   ParsedTaxonomyType,
   SchemaRegistry,
 } from '@bobbykim/manguito-cms-core'
-import { createAdminPaths } from '../paths.js'
+import { createAdminPaths, type AdminPaths } from '../paths.js'
 import { VALID_MEDIA_TYPES } from '../routes/media.js'
 import {
   createdUserSchema,
@@ -49,19 +49,23 @@ import {
 } from './document-parts.js'
 import { routeGates, routeKey, type RouteGate } from './route-gates.js'
 
-const paths = createAdminPaths()
-
 // Admin routes the document never lists (spec §5): the auth routes, whose
 // cookie and token details are deliberately undocumented, the admin panel's
-// internal config and schema, and the document itself.
-export const ADMIN_EXCLUDED: readonly string[] = [
-  routeKey('POST', '/admin/api/auth/login'),
-  routeKey('POST', '/admin/api/auth/refresh'),
-  routeKey('POST', '/admin/api/auth/logout'),
-  routeKey('GET', '/admin/api/config'),
-  routeKey('GET', '/admin/api/schema'),
-  routeKey('GET', '/admin/api/openapi.json'),
-]
+// internal config and schema, and the document itself. Under any admin prefix.
+export function adminExcluded(adminPrefix: string): readonly string[] {
+  const paths = createAdminPaths(adminPrefix)
+  return [
+    routeKey('POST', paths.authLogin()),
+    routeKey('POST', paths.authRefresh()),
+    routeKey('POST', paths.authLogout()),
+    routeKey('GET', paths.config()),
+    routeKey('GET', paths.schema()),
+    routeKey('GET', paths.openapi()),
+  ]
+}
+
+/** adminExcluded for the default admin prefix, `/admin`. */
+export const ADMIN_EXCLUDED: readonly string[] = adminExcluded('/admin')
 
 // ─── Route table ──────────────────────────────────────────────────────────────
 
@@ -121,7 +125,7 @@ function adminListQuery(type: ParsedContentType | ParsedTaxonomyType) {
   })
 }
 
-function contentRoutes(type: ParsedContentType, registry: SchemaRegistry): AdminRoute[] {
+function contentRoutes(type: ParsedContentType, registry: SchemaRegistry, paths: AdminPaths): AdminRoute[] {
   const collection = paths.contentCollection(type.name)
   const item = paths.contentItem(type.name)
   const tag = type.label
@@ -203,7 +207,7 @@ function contentRoutes(type: ParsedContentType, registry: SchemaRegistry): Admin
   return routes
 }
 
-function taxonomyRoutes(type: ParsedTaxonomyType, registry: SchemaRegistry): AdminRoute[] {
+function taxonomyRoutes(type: ParsedTaxonomyType, registry: SchemaRegistry, paths: AdminPaths): AdminRoute[] {
   const collection = paths.taxonomyCollection(type.name)
   const item = paths.taxonomyItem(type.name)
   const tag = type.label
@@ -266,7 +270,7 @@ const presignedUpload = z
   })
   .openapi('PresignedUpload')
 
-function mediaRoutes(): AdminRoute[] {
+function mediaRoutes(paths: AdminPaths): AdminRoute[] {
   const tag = 'Media'
   const media = mediaItemSchema()
   const upload = (kind: 'image' | 'video' | 'file'): AdminRoute => ({
@@ -347,7 +351,7 @@ function mediaRoutes(): AdminRoute[] {
   ]
 }
 
-function userRoutes(): AdminRoute[] {
+function userRoutes(paths: AdminPaths): AdminRoute[] {
   const tag = 'Users'
   return [
     {
@@ -398,7 +402,7 @@ function userRoutes(): AdminRoute[] {
 }
 
 // Every admin route spec §5 lists, in document order.
-function adminRoutes(registry: SchemaRegistry): AdminRoute[] {
+function adminRoutes(registry: SchemaRegistry, paths: AdminPaths): AdminRoute[] {
   const indexes: AdminRoute[] = [
     {
       method: 'get', path: paths.contentIndex(), tag: 'Index', summary: 'List the content types, with item counts',
@@ -411,10 +415,10 @@ function adminRoutes(registry: SchemaRegistry): AdminRoute[] {
   ]
   return [
     ...indexes,
-    ...(Object.values(registry.content_types) as ParsedContentType[]).flatMap((t) => contentRoutes(t, registry)),
-    ...(Object.values(registry.taxonomy_types) as ParsedTaxonomyType[]).flatMap((t) => taxonomyRoutes(t, registry)),
-    ...mediaRoutes(),
-    ...userRoutes(),
+    ...(Object.values(registry.content_types) as ParsedContentType[]).flatMap((t) => contentRoutes(t, registry, paths)),
+    ...(Object.values(registry.taxonomy_types) as ParsedTaxonomyType[]).flatMap((t) => taxonomyRoutes(t, registry, paths)),
+    ...mediaRoutes(paths),
+    ...userRoutes(paths),
   ]
 }
 
@@ -436,7 +440,7 @@ const AUTH_CODES = ['UNAUTHORIZED', 'TOKEN_EXPIRED', 'TOKEN_INVALID']
 
 // The route's error codes by status: the middleware chain's (auth, password
 // change, gate, hierarchy), then the handler's own, without repeats.
-function routeErrors(route: AdminRoute, gate: RouteGate): ErrorCodes {
+function routeErrors(route: AdminRoute, gate: RouteGate, paths: AdminPaths): ErrorCodes {
   const passwordChecked = route.path !== paths.changePassword()
   const chain: ErrorCodes = {
     401: AUTH_CODES,
@@ -457,7 +461,7 @@ function routeErrors(route: AdminRoute, gate: RouteGate): ErrorCodes {
   return merged
 }
 
-function forbiddenDescription(route: AdminRoute, gate: RouteGate): string {
+function forbiddenDescription(route: AdminRoute, gate: RouteGate, paths: AdminPaths): string {
   const conditions = [
     ...(gate.permission !== null ? [`requires \`${gate.permission}\``] : []),
     ...(route.forbidden ?? []),
@@ -469,12 +473,12 @@ function forbiddenDescription(route: AdminRoute, gate: RouteGate): string {
   return `Forbidden: ${conditions.join('; ')}`
 }
 
-function responses(route: AdminRoute, gate: RouteGate): Responses {
+function responses(route: AdminRoute, gate: RouteGate, paths: AdminPaths): Responses {
   const out: Responses = { ...route.ok }
-  for (const [status, codes] of Object.entries(routeErrors(route, gate)) as Array<[`${ErrorStatus}`, readonly string[]]>) {
+  for (const [status, codes] of Object.entries(routeErrors(route, gate, paths)) as Array<[`${ErrorStatus}`, readonly string[]]>) {
     if (codes.length === 0) continue
     const key = Number(status) as ErrorStatus
-    const description = key === 403 ? forbiddenDescription(route, gate) : (route.describe?.[key] ?? ERROR_DESCRIPTIONS[key])
+    const description = key === 403 ? forbiddenDescription(route, gate, paths) : (route.describe?.[key] ?? ERROR_DESCRIPTIONS[key])
     out[status] = errorResponse(description, codes as Codes)
   }
   return out
@@ -487,6 +491,7 @@ export function buildAdminDocument(
   role: ParsedRole
 ): OpenApiDocument {
   const gates = routeGates(input.routes)
+  const paths = createAdminPaths(input.adminPrefix)
   const api = new OpenAPIHono()
 
   api.openAPIRegistry.registerComponent('securitySchemes', 'cookieAuth', {
@@ -495,7 +500,7 @@ export function buildAdminDocument(
     name: 'auth_token',
   })
 
-  for (const route of adminRoutes(input.registry)) {
+  for (const route of adminRoutes(input.registry, paths)) {
     const key = routeKey(route.method, route.path)
     const gate = gates.get(key)
     // The table names a route the app does not register: a programmer error,
@@ -509,7 +514,7 @@ export function buildAdminDocument(
       tags: [route.tag],
       summary: route.summary,
       ...(route.request && { request: route.request }),
-      responses: responses(route, gate),
+      responses: responses(route, gate, paths),
       ...(gate.permission !== null && { 'x-permission': gate.permission }),
     })
   }

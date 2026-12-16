@@ -19,6 +19,8 @@ export type DocumentInput = {
   registry: SchemaRegistry
   /** Already normalized (normalizePrefix). */
   prefix: string
+  /** The admin prefix, already normalized (normalizeAdminPrefix). Absent means `/admin`. */
+  adminPrefix?: string
   name: string
   /** Whether list routes carry the rate limiter, so may answer 429. */
   rateLimited: boolean
