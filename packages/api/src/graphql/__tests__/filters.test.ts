@@ -34,21 +34,36 @@ describe('translateFilters', () => {
       nameMap
     )
     expect(result).toEqual({
-      blog_title: 'Hello',
-      created_at: { gt: '2026-01-01', lte: '2026-12-31' },
-      category: ['a', 'b'],
+      ok: true,
+      value: {
+        blog_title: 'Hello',
+        created_at: { gt: '2026-01-01', lte: '2026-12-31' },
+        category: ['a', 'b'],
+      },
     })
   })
 
   it('returns an empty object for undefined input', () => {
-    expect(translateFilters(undefined, nameMap)).toEqual({})
+    expect(translateFilters(undefined, nameMap)).toEqual({ ok: true, value: {} })
   })
 
   it('emits the storage column, not the label', () => {
     const nameMap = { toSchema: (g: string) => (g === 'title' ? 'title' : g) }
     const columnFor = (label: string) => (label === 'title' ? 'blog_title' : undefined)
     const out = translateFilters({ title: { eq: 'Hello' } }, nameMap, columnFor)
-    expect(out).toEqual({ blog_title: 'Hello' })
+    expect(out).toEqual({ ok: true, value: { blog_title: 'Hello' } })
+  })
+
+  it('types a value by its storage column and names the GraphQL field', () => {
+    // MUTATION: typing by label. `title` has no type, so 'x' would pass.
+    const nameMap = { toSchema: (g: string) => g }
+    const columnFor = (label: string) => (label === 'title' ? 'blog_title' : undefined)
+    const typeOf = (column: string) => (column === 'blog_title' ? ('integer' as const) : undefined)
+    expect(translateFilters({ title: { eq: 'x' } }, nameMap, columnFor, typeOf)).toEqual({
+      ok: false,
+      error: { field: 'title', columnType: 'integer' },
+    })
+    expect(translateFilters({ title: { eq: null } }, nameMap, columnFor, typeOf)).toMatchObject({ ok: true })
   })
 })
 

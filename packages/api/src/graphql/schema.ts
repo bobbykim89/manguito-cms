@@ -38,6 +38,7 @@ import {
   buildFieldNameMap,
 } from './naming.js'
 import { SortOrderEnum, buildSortFieldEnum, buildFilterInputType } from './filters.js'
+import { createColumnTypeLookup } from '../filter-values.js'
 import {
   scalarFieldResolver,
   relationFieldResolver,
@@ -401,7 +402,7 @@ export function buildGraphQLSchema(
         sortOrder: { type: SortOrderEnum },
         ...(filterType ? { filter: { type: filterType } } : {}),
       },
-      resolve: collectionResolver(name, nameMap, fieldKeyMaps[name]),
+      resolve: collectionResolver(name, nameMap, fieldKeyMaps[name], createColumnTypeLookup(ct)),
     }
     queryFields[singleQueryName(name)] = {
       type: objType,
@@ -436,7 +437,7 @@ export function buildGraphQLSchema(
         sortOrder: { type: SortOrderEnum },
         ...(filterType ? { filter: { type: filterType } } : {}),
       },
-      resolve: collectionResolver(name, nameMap, fieldKeyMaps[name]),
+      resolve: collectionResolver(name, nameMap, fieldKeyMaps[name], createColumnTypeLookup(tt)),
     }
     queryFields[singleQueryName(name)] = {
       type: objType,

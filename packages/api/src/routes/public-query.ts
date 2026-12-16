@@ -1,5 +1,6 @@
 import type { FilterValue, ParsedContentType, ParsedTaxonomyType } from '@bobbykim/manguito-cms-core'
 import { isColumnBacked, type FieldKeyMap } from '../field-keys.js'
+import { createColumnTypeLookup, filterValueMessage } from '../filter-values.js'
 import {
   SORTABLE_FIELDS,
   RELATION_FIELD_TYPES,
@@ -14,7 +15,12 @@ import {
 // thrown (ADR 0001); the route answers it with a 400 envelope.
 
 export type QueryError = {
-  code: 'INVALID_PAGINATION' | 'INVALID_SORT_FIELD' | 'INVALID_FILTER_FIELD' | 'INVALID_INCLUDE_FIELD'
+  code:
+    | 'INVALID_PAGINATION'
+    | 'INVALID_SORT_FIELD'
+    | 'INVALID_FILTER_FIELD'
+    | 'INVALID_FILTER_VALUE'
+    | 'INVALID_INCLUDE_FIELD'
   message: string
 }
 
@@ -75,6 +81,9 @@ export function createPublicQueryParser(
     [...SORTABLE_FIELDS].filter((f) => filterableFieldNames.has(f))
   )
 
+  // Filter values are typed by storage column, from the current definition.
+  const columnTypeOf = createColumnTypeLookup(type)
+
   function include(url: string): { ok: true; value: string[] } | { ok: false; error: QueryError } {
     const out: string[] = []
     for (const field of parseInclude(new URL(url).searchParams.get('include') ?? undefined)) {
@@ -115,7 +124,11 @@ export function createPublicQueryParser(
       return { ok: false, error: { code: 'INVALID_SORT_FIELD', message: `sort_order must be 'asc' or 'desc'` } }
     }
 
-    const filtersResult = parseFilters(url, filterableFieldNames, fieldKeys.columnFor)
+    const filtersResult = parseFilters(url, filterableFieldNames, fieldKeys.columnFor, columnTypeOf)
+    if (!filtersResult.ok && 'invalidValue' in filtersResult) {
+      const { field, columnType } = filtersResult.invalidValue
+      return { ok: false, error: { code: 'INVALID_FILTER_VALUE', message: filterValueMessage(field, columnType) } }
+    }
     if (!filtersResult.ok) {
       return {
         ok: false,

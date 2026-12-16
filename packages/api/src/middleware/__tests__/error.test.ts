@@ -43,6 +43,12 @@ describe('errorHandler', () => {
     expect(await res.json()).toEqual({ ok: false, error: { code: 'NOT_FOUND', message: 'No such post' } })
   })
 
+  it('answers 400 for a coded INVALID_FILTER_VALUE', async () => {
+    // MUTATION: no INVALID_FILTER_VALUE entry in ERROR_STATUS_MAP; it then answers 500.
+    const res = await appThrowing(Object.assign(new Error("Filter 'id' expects a UUID"), { code: 'INVALID_FILTER_VALUE' })).request('/boom')
+    expect(res.status).toBe(400)
+  })
+
   it('hides an error whose code is a prototype key', async () => {
     // MUTATION: keep `in ERROR_STATUS_MAP`. toString is then "deliberate" and
     // its message is sent.

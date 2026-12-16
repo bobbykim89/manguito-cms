@@ -72,7 +72,11 @@ export function listQueryParams(type: ParsedContentType | ParsedTaxonomyType) {
     .optional()
     .openapi({
       param: { style: 'deepObject', explode: true },
-      description: 'filter[field]=value matches a value; filter[field][gt|gte|lt|lte]=value compares.',
+      description:
+        'filter[field]=value matches a value; filter[field][gt|gte|lt|lte]=value compares. ' +
+        'Values must fit the field: a UUID for ids and references, a date or date-time ' +
+        'written YYYY-MM-DD[(T| )HH:MM[:SS[.ffffff]]][Z|±HH:MM] for dates, ' +
+        'a whole number for integers, a decimal number for floats, true or false for booleans.',
     })
   return {
     ...pagination,

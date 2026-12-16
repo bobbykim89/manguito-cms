@@ -95,7 +95,7 @@ export function buildPublicDocument(input: DocumentInput): OpenApiDocument {
       request: { query: listQuery(type) },
       responses: responses(
         listEnvelope(typeResponseSchema(type, registry, 'public-list', programmaticReturns)),
-        { 400: ['INVALID_PAGINATION', 'INVALID_SORT_FIELD', 'INVALID_FILTER_FIELD', 'INVALID_INCLUDE_FIELD'] },
+        { 400: ['INVALID_PAGINATION', 'INVALID_SORT_FIELD', 'INVALID_FILTER_FIELD', 'INVALID_FILTER_VALUE', 'INVALID_INCLUDE_FIELD'] },
         rateLimited
       ),
     })
@@ -110,7 +110,7 @@ export function buildPublicDocument(input: DocumentInput): OpenApiDocument {
       request: { query: listQuery(type) },
       responses: responses(
         listEnvelope(typeResponseSchema(type, registry, 'public-list', programmaticReturns)),
-        { 400: ['INVALID_PAGINATION', 'INVALID_SORT_FIELD', 'INVALID_FILTER_FIELD', 'INVALID_INCLUDE_FIELD'] },
+        { 400: ['INVALID_PAGINATION', 'INVALID_SORT_FIELD', 'INVALID_FILTER_FIELD', 'INVALID_FILTER_VALUE', 'INVALID_INCLUDE_FIELD'] },
         rateLimited
       ),
     })
