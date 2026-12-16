@@ -1,6 +1,6 @@
 # The GraphQL handler builds current's field-key maps itself
 
-**Status:** Draft, awaiting approval (branch fix/graphql-handler-current-maps).
+**Status:** Approved (branch fix/graphql-handler-current-maps).
 **Size:** Small change. Fixes [#165](https://github.com/bobbykim89/manguito-cms/issues/165).
 
 ## Why
