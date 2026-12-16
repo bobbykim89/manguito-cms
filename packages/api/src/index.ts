@@ -8,7 +8,7 @@ import { normalizePrefix } from './paths.js'
 
 // The CLI prints and routes on the same prefixes the server serves (#162, #171).
 export { normalizePrefix }
-export { normalizeAdminPrefix } from './paths.js'
+export { normalizeAdminPrefix, findPrefixOverlap } from './paths.js'
 
 export { createCmsApp } from './app.js'
 export type { CreateCmsAppOptions } from './app.js'

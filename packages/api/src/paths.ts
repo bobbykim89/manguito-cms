@@ -36,20 +36,28 @@ export function isUnder(path: string, prefix: string): boolean {
 export const GRAPHQL_ROOT = '/graphql'
 
 /**
- * Throws when the admin panel (and its API under `<adminPrefix>/api`) would
- * share paths with the public API or GraphQL. A fatal setup error: both
- * prefixes come from the project's config. Takes normalized prefixes.
+ * The refusal message when the admin panel (and its API under
+ * `<adminPrefix>/api`) would share paths with the public API or GraphQL, or
+ * null when the prefixes are clear. Takes normalized prefixes. The CLI checks
+ * this when it loads the config, so a bad pair stops `manguito build` rather
+ * than the deployed server.
  */
-export function assertPrefixesDoNotOverlap(apiPrefix: string, adminPrefix: string): void {
+export function findPrefixOverlap(apiPrefix: string, adminPrefix: string): string | null {
   const overlaps = (admin: string) =>
     isUnder(admin, apiPrefix) || isUnder(apiPrefix, admin) || isUnder(admin, GRAPHQL_ROOT)
-  if (!overlaps(adminPrefix)) return
+  if (!overlaps(adminPrefix)) return null
   // Suggest the default only when following the suggestion clears this error.
   const example = overlaps('/admin') ? '' : ', such as "/admin"'
-  throw new Error(
+  return (
     `admin.prefix "${adminPrefix}" overlaps api.prefix "${apiPrefix}" or "${GRAPHQL_ROOT}". ` +
-      `Choose an admin prefix outside both${example}.`
+    `Choose an admin prefix outside both${example}.`
   )
+}
+
+/** Throws `findPrefixOverlap`'s message. A fatal setup error: both prefixes come from the project's config. */
+export function assertPrefixesDoNotOverlap(apiPrefix: string, adminPrefix: string): void {
+  const overlap = findPrefixOverlap(apiPrefix, adminPrefix)
+  if (overlap !== null) throw new Error(overlap)
 }
 
 /** The fixed public surface. Never versioned. */

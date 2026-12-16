@@ -4,6 +4,7 @@ import {
   createAdminPaths,
   createPublicPaths,
   createVersionedPaths,
+  findPrefixOverlap,
   normalizeAdminPrefix,
   normalizePrefix,
 } from '../paths'
@@ -143,5 +144,13 @@ describe('assertPrefixesDoNotOverlap', () => {
     expect(() => assertPrefixesDoNotOverlap('/api', '/api')).toThrow('such as "/admin"')
     expect(() => assertPrefixesDoNotOverlap('/admin/content', '/admin/content')).toThrow(/^(?!.*such as).*$/s)
     expect(() => assertPrefixesDoNotOverlap('/admin', '/admin')).toThrow(/^(?!.*such as).*$/s)
+  })
+})
+
+describe('findPrefixOverlap', () => {
+  it('returns the refusal message for overlapping prefixes, and null for a clear pair', () => {
+    // MUTATION: always return null, so the CLI lets an overlapping config build and deploy.
+    expect(findPrefixOverlap('/api', '/api/admin')).toContain('admin.prefix "/api/admin" overlaps api.prefix "/api"')
+    expect(findPrefixOverlap('/api', '/dashboard')).toBeNull()
   })
 })
