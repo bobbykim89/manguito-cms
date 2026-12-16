@@ -108,6 +108,7 @@ describe('REST filter values', () => {
       ['filter[featured]=yes', msg('featured', 'boolean')],
       ['filter[starts_on]=2026-02-30', msg('starts_on', 'timestamp')],
       ['filter[created_at][gt]=yesterday', msg('created_at', 'timestamp')],
+      ['filter[title]=%00', msg('title', 'varchar')],
     ]
     for (const [query, message] of cases) {
       const { status, body } = await get(`${list}?${query}`)
@@ -120,6 +121,7 @@ describe('REST filter values', () => {
     // MUTATION: a lower-case-only uuid check, no space separator, no offset,
     // or a 400 for an operator the parser ignores.
     const queries = [
+      'filter[title]=One',
       `filter[id]=${itemId.toUpperCase()}`,
       `filter[owner]=${tagId}`,
       'filter[count]=3',
@@ -237,6 +239,7 @@ describe('GraphQL filter values', () => {
       [names.item, 'startsOn: { gt: "2026-02-30" }', msg('startsOn', 'timestamp')],
       [names.item, 'createdAt: { lt: "yesterday" }', msg('createdAt', 'timestamp')],
       [names.tag, 'id: { eq: "x" }', msg('id', 'uuid')],
+      [names.item, 'title: { eq: "\\u0000" }', msg('title', 'varchar')],
     ]
     for (const [typeName, filter, message] of cases) {
       const body = await query(typeName, filter, 'id')

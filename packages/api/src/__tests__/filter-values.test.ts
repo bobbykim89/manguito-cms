@@ -59,6 +59,9 @@ const invalid: Array<[DbColumnType, unknown]> = [
   ['boolean', 'yes'],
   ['boolean', 'TRUE'],
   ['boolean', '1'],
+  // Postgres can't store U+0000 in text and raises 22021 on the bound value.
+  ['varchar', 'a\u0000b'],
+  ['text', '\u0000'],
 ]
 
 describe('isValidFilterValue', () => {
@@ -76,6 +79,7 @@ describe('filterValueMessage', () => {
     expect(filterValueMessage('n', 'integer')).toBe("Filter 'n' expects a whole number from -2147483648 to 2147483647")
     expect(filterValueMessage('s', 'decimal')).toBe("Filter 's' expects a decimal number, such as 12.5")
     expect(filterValueMessage('b', 'boolean')).toBe("Filter 'b' expects true or false")
+    expect(filterValueMessage('t', 'varchar')).toBe("Filter 't' expects text without U+0000, a character that cannot be stored")
   })
 })
 

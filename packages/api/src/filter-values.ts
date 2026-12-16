@@ -65,7 +65,9 @@ export function isValidFilterValue(columnType: DbColumnType, value: unknown): bo
   switch (columnType) {
     case 'varchar':
     case 'text':
-      return true
+      // Postgres can't hold U+0000 in text and raises 22021 on the bound
+      // value; writes refuse it too (field-values.ts).
+      return typeof value !== 'string' || !value.includes('\u0000')
     case 'uuid':
       return isUuid(value)
     case 'timestamp':
@@ -85,8 +87,8 @@ const EXPECTED: Record<DbColumnType, string> = {
   integer: `a whole number from ${INT_MIN} to ${INT_MAX}`,
   decimal: 'a decimal number, such as 12.5',
   boolean: 'true or false',
-  varchar: 'text',
-  text: 'text',
+  varchar: 'text without U+0000, a character that cannot be stored',
+  text: 'text without U+0000, a character that cannot be stored',
 }
 
 /** `field` is the name the client sent: a version's label, or a GraphQL name. */
