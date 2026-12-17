@@ -247,7 +247,7 @@ export function createCmsApp(options: CreateCmsAppOptions): ManguitoCmsAPIAdapte
     ])
   )
   const repos = { ...contentRepos, ...taxonomyRepos }
-  const mediaRepo = createMediaRepository(db, registry)
+  const mediaRepo = createMediaRepository(db, registry, storage)
   // Embedded media in public reads carry the derived count too. A counter holds
   // no state, so this one and the media repository's are interchangeable.
   const mediaCounter = createMediaReferenceCounter(db, registry)

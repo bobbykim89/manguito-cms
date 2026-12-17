@@ -10,6 +10,7 @@ import type {
 import type { DrizzlePostgresInstance } from '@bobbykim/manguito-cms-db'
 import { testParsedSchema } from '@bobbykim/manguito-cms-test-utils'
 import { createMediaRepository } from '../../repositories/media'
+import { createLocalAdapter } from '../../storage/adapters/local'
 import { createJunctionTables, parseOrThrow, tableSql } from '../../__tests__/relation-cardinality.fixture'
 
 // A registry with every relation kind the OpenAPI documents describe, built
@@ -259,7 +260,7 @@ async function linkRows(
 // Every field filled, every row published, one media row.
 export async function seedOpenApiRows(db: DrizzlePostgresInstance, fx: OpenApiFixture): Promise<SeededIds> {
   const { names: n, tables: t } = fx
-  const media = await createMediaRepository(db, fx.registry).create({
+  const media = await createMediaRepository(db, fx.registry, createLocalAdapter()).create({
     type: 'image',
     url: `${fx.mediaUrlPrefix}photo.png`,
     mime_type: 'image/png',

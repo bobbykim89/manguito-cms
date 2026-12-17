@@ -8,6 +8,7 @@ import { testParsedSchema, authenticatedRequest, seedRoleUsers } from '@bobbykim
 import { createTestApp } from './test-app'
 import { createDrizzleContentRepository } from '../repositories/content'
 import { createMediaRepository } from '../repositories/media'
+import { createLocalAdapter } from '../storage/adapters/local'
 import { persistParagraphField } from '../relations'
 
 // #104: the system timestamp columns are `timestamp` without a time zone.
@@ -113,7 +114,7 @@ describe('system timestamps on a server outside UTC (#104)', () => {
   // MUTATION: bind new Date() in the media repository → 7 hours off.
   it('stores media created_at and updated_at on the column defaults\' clock', async () => {
     // No content types: this test reads no reference counts.
-    const repo = createMediaRepository(db, buildSchemaRegistry([], { base_paths: [] }, testParsedSchema.roles))
+    const repo = createMediaRepository(db, buildSchemaRegistry([], { base_paths: [] }, testParsedSchema.roles), createLocalAdapter())
     const item = await repo.create({
       type: 'image', url: 'https://cdn.example/clock.png', mime_type: 'image/png', file_size: 1,
     })
@@ -194,7 +195,7 @@ describe('system timestamps from a database session outside UTC (#128)', () => {
   })
 
   it('stores media timestamps in UTC', async () => {
-    const repo = createMediaRepository(tokyo, buildSchemaRegistry([], { base_paths: [] }, testParsedSchema.roles))
+    const repo = createMediaRepository(tokyo, buildSchemaRegistry([], { base_paths: [] }, testParsedSchema.roles), createLocalAdapter())
     const item = await repo.create({ type: 'image', url: 'https://cdn.example/utc.png', mime_type: 'image/png', file_size: 1 })
     mediaIds.push(item.id)
     const created = await utcDrift('media', item.id)

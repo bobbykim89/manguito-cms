@@ -74,9 +74,7 @@ export function createLocalAdapter(
     },
 
     async delete(key: string): Promise<void> {
-      // Key may come in as 'uploads/image/uuid.jpg' when derived from URL pathname
-      const normalizedKey = key.startsWith('uploads/') ? key.slice('uploads/'.length) : key
-      const filepath = path.join(upload_dir, normalizedKey)
+      const filepath = path.join(upload_dir, key)
       try {
         await fs.unlink(filepath)
       } catch (err: unknown) {
@@ -87,7 +85,7 @@ export function createLocalAdapter(
     },
 
     async stat(key: string): Promise<{ size: number; content_type?: string } | null> {
-      const filepath = path.join(upload_dir, key.startsWith('uploads/') ? key.slice('uploads/'.length) : key)
+      const filepath = path.join(upload_dir, key)
       try {
         const s = await fs.stat(filepath)
         return { size: s.size }

@@ -4,6 +4,7 @@ import type { DrizzlePostgresInstance } from '@bobbykim/manguito-cms-db'
 import { NOW } from '../db-now.js'
 import { createMediaReferenceCounter, deleteMediaStatements } from '../media-usage.js'
 import { runInOneTransaction } from '../relations.js'
+import { createMediaUrlResolver } from '../media-url.js'
 import type {
   SchemaRegistry,
   MediaRepository,
@@ -11,21 +12,37 @@ import type {
   CreateMediaInput,
   MediaFindManyOptions,
   PaginatedResult,
+  StorageAdapter,
 } from '@bobbykim/manguito-cms-core'
 
 // The message for a delete refused because an item holds the media, from the
 // repository and from the route's own check alike.
 export const MEDIA_IN_USE_MESSAGE = 'Cannot delete media that is referenced by content items'
 
+export type ApiMediaRepository = MediaRepository & {
+  /** The storage key for the stored row (createMediaUrlResolver's keyOf), or
+   *  null when the row is missing or gives no key. */
+  storageKeyOf(id: string): Promise<string | null>
+}
+
+type StoredMediaRow = MediaItem & { storage_key?: string | null }
+
 // reference_count is derived from the media columns on every read
 // (media-usage.ts, docs/adr/api/0014); the stored column is never returned.
-export function createMediaRepository(db: DrizzlePostgresInstance, registry: SchemaRegistry): MediaRepository {
+// url is built from storage_key and the current adapter on every read, and
+// storage_key is never returned (docs/adr/api/0016).
+export function createMediaRepository(
+  db: DrizzlePostgresInstance,
+  registry: SchemaRegistry,
+  storage: StorageAdapter
+): ApiMediaRepository {
   const TABLE = sql.raw('"media"')
   const counter = createMediaReferenceCounter(db, registry)
+  const urls = createMediaUrlResolver(storage)
 
-  async function withCounts(rows: MediaItem[]): Promise<MediaItem[]> {
+  async function withCounts(rows: StoredMediaRow[]): Promise<MediaItem[]> {
     const counts = await counter.count(rows.map((r) => r.id))
-    return rows.map((r) => ({ ...r, reference_count: counts.get(r.id) ?? 0 }))
+    return rows.map((r) => ({ ...urls.present(r), reference_count: counts.get(r.id) ?? 0 }))
   }
 
   return {
@@ -52,7 +69,7 @@ export function createMediaRepository(db: DrizzlePostgresInstance, registry: Sch
       const total_pages = Math.ceil(total / per_page)
       return {
         ok: true,
-        data: await withCounts(dataResult.rows as MediaItem[]),
+        data: await withCounts(dataResult.rows as StoredMediaRow[]),
         meta: {
           total,
           page,
@@ -69,7 +86,15 @@ export function createMediaRepository(db: DrizzlePostgresInstance, registry: Sch
         sql`SELECT * FROM ${TABLE} WHERE id = ${id} LIMIT 1`
       )
       if (result.rows.length === 0) return null
-      return (await withCounts([result.rows[0] as MediaItem]))[0]!
+      return (await withCounts([result.rows[0] as StoredMediaRow]))[0]!
+    },
+
+    async storageKeyOf(id: string): Promise<string | null> {
+      const result = await db.execute(
+        sql`SELECT url, storage_key FROM ${TABLE} WHERE id = ${id} LIMIT 1`
+      )
+      const row = result.rows[0] as { url: string; storage_key: string | null } | undefined
+      return row ? urls.keyOf(row) : null
     },
 
     async create(data: CreateMediaInput): Promise<MediaItem> {
@@ -87,7 +112,7 @@ export function createMediaRepository(db: DrizzlePostgresInstance, registry: Sch
         sql`INSERT INTO ${TABLE} (${colsSql}) VALUES (${valsSql}) RETURNING *`
       )
       // Nothing can hold a media id before its row exists.
-      return { ...(result.rows[0] as MediaItem), reference_count: 0 }
+      return { ...urls.present(result.rows[0] as StoredMediaRow), reference_count: 0 }
     },
 
     async update(id: string, data: Partial<MediaItem>): Promise<MediaItem | null> {
@@ -106,7 +131,7 @@ export function createMediaRepository(db: DrizzlePostgresInstance, registry: Sch
         sql`UPDATE ${TABLE} SET ${setClauses} WHERE id = ${id} RETURNING *`
       )
       if (result.rows.length === 0) return null
-      return (await withCounts([result.rows[0] as MediaItem]))[0]!
+      return (await withCounts([result.rows[0] as StoredMediaRow]))[0]!
     },
 
     // Deletes the media unless an item holds it, releasing it from rows no
