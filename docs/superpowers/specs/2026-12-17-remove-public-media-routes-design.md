@@ -1,6 +1,7 @@
 # Remove the public media routes
 
-**Status:** Approved (2026-12-17).
+**Status:** Approved (2026-12-17); decision 3 amended the same day, when the
+plan found that the app had no not-found handler.
 **Size:** Small change. Follows up [#166](https://github.com/bobbykim89/manguito-cms/issues/166).
 
 ## Why
@@ -41,8 +42,9 @@ Nothing needs those routes:
 ## Anti-goals
 
 - Breaking the admin panel's media library, upload or delete flows.
-- Leaving a `/api/media` path that silently serves something else. Once the
-  routes are removed, a request there gets the usual 404 `NOT_FOUND` envelope.
+- Leaving a `/api/media` path that silently serves something else, or answers
+  in a shape no other API response uses. Once the routes are removed, a request
+  there gets a 404 `NOT_FOUND` envelope (decision 3).
 
 ## Approaches
 
@@ -69,12 +71,27 @@ number readers don't use) or leaving it (the draft hint stays).
    from that file, moves to a module that stays (builder's call where).
 2. **Paths.** `PublicPaths` loses `mediaCollection` and `mediaItem`; it keeps
    `openapi`. The admin paths keep their own `mediaCollection` and `mediaItem`.
-3. **What `/api/media` answers.** The app's not-found handling answers both
-   paths with 404 `NOT_FOUND` in the standard envelope, on every API prefix and
-   with versioning on or off. The versioned catch-all already treats `media` as
-   not a version (`classifyVersion` returns `not-a-version`), so it falls
-   through; the comment that names `/api/media/:id` as the reason is updated to
-   say why the branch still matters, or the builder shows it no longer does.
+3. **What `/api/media` answers: an app-wide not-found handler.** Before this
+   change `createCmsApp` set no not-found handler, so any path no route matched
+   got Hono's built-in plain-text `404 Not Found`, outside the response
+   envelope. The app now sets one (maintainer's choice, over keeping the plain
+   text): every request no route matches gets 404
+   `{ ok: false, error: { code: 'NOT_FOUND', message: 'Not found' } }`. This
+   covers both removed paths, on every API prefix and with versioning on or
+   off, and every other unknown path the app receives.
+   - Routes registered on the app after `createCmsApp` returns still win, since
+     the handler runs only when nothing matches. The Lambda and Vercel entries
+     rely on this: they register the admin panel's static route on the app
+     afterwards (`adminStaticRoute` in the cli's `server-entries.ts`).
+   - The Node server and `manguito dev` send only backend paths to the app
+     (`isBackendPath`), so the panel is served outside it there. On Lambda and
+     Vercel every request reaches the app, so an unknown path outside the admin
+     prefix (such as `/`) now gets the JSON 404 instead of plain text.
+   - The versioned catch-all treats `media` as not a version
+     (`classifyVersion` returns `not-a-version`), so it falls through to the
+     handler. The comments that name `/api/media/:id` as that branch's reason
+     are rewritten to name an unversioned route the catch-all also sees, such
+     as `/api/taxonomy/<type>`.
 4. **Public OpenAPI document.** Its two media entries go. Embedded media in
    public content and taxonomy schemas uses a public media schema without
    `reference_count`, under its own component name, while the admin document
@@ -83,8 +100,8 @@ number readers don't use) or leaving it (the draft hint stays).
 5. **Embedded media in public REST reads.** `app.ts` stops passing the usage
    counter to the public repositories' `MediaRead`, so embedded media has no
    `reference_count` and public reads no longer run the count query.
-   `MediaRead.counter` stays optional for any other caller; if no caller is left
-   passing it, the builder may remove it.
+   `app.ts` is the only caller that passes `MediaRead.counter`, so the field
+   and the counting branch in the media relation resolver are removed.
 6. **Rate limiting.** The list rate limiter no longer covers media, since there
    is no public media list. No config key changes.
 7. **Docs and records.**
@@ -102,10 +119,34 @@ number readers don't use) or leaving it (the draft hint stays).
      `PublicPaths` holds only the OpenAPI document, and media reaches the
      public API only embedded in content and taxonomy responses.
    - Historical phase docs and `docs/errata.md` stay as they are.
-8. **Changeset.** `@bobbykim/manguito-cms-api` minor, with an upgrade note: the
+8. **Resolver media types (maintainer's choice, over leaving the union).**
+   Programmatic resolvers read media fields as core's `MediaValue`, which
+   documents itself as the public API's media object and which an api type
+   test (`openapi/__tests__/media-value.test.ts`) pins to `mediaItemSchema`.
+   The cli's type generator writes media fields as
+   `MediaValue | Omit<MediaValue, 'reference_count'>`, because REST used to
+   include the count and GraphQL didn't. With the count gone from every public
+   read:
+   - `MediaValue` drops `reference_count`, and the api type test pins it to the
+     public media schema;
+   - the generator writes media fields as plain `MediaValue`;
+   - `docs/programmatic-fields.md`, the core type-test fixture's comment and the
+     generator's comment follow;
+   - the sandbox's committed `apps/sandbox/src/manguito-env.d.ts` is updated to
+     the new output, so `manguito validate` stays clean there.
+
+   A resolver that reads `.reference_count` gets a type error. At runtime the
+   value was already absent over GraphQL, and is now absent everywhere.
+9. **Changesets.** `@bobbykim/manguito-cms-api` minor, with an upgrade note: the
    two routes are gone (404 now), public embedded media no longer has
-   `reference_count`, and the public OpenAPI document changes to match.
-   `createCmsApp` options don't change.
+   `reference_count`, and the public OpenAPI document changes to match. A fix
+   line says unknown paths now get the JSON `NOT_FOUND` envelope instead of
+   plain text. `createCmsApp` options don't change.
+   `@bobbykim/manguito-cms-core` minor: `MediaValue` no longer has
+   `reference_count`. `@bobbykim/manguito-cms-cli` patch: the generated
+   `manguito-env.d.ts` types media fields as `MediaValue`; upgrade note: run
+   `manguito types` (or `manguito dev`) to regenerate the committed file, since
+   `manguito validate` fails while it is out of date.
 
 ## Tests
 
@@ -113,10 +154,16 @@ Each new or changed test names the change that would make it fail, and is seen
 failing first.
 
 - `GET /api/media` and `GET /api/media/:id` (a real media id) answer 404
-  `NOT_FOUND`, with versioning off and with live versions, and under a custom
-  `prefix`.
+  with the `NOT_FOUND` envelope, with versioning off and with live versions,
+  and under a custom `prefix`.
+- An unknown path outside the API prefix answers 404 with the `NOT_FOUND`
+  envelope, and a route registered on the app after `createCmsApp` returns
+  still answers.
 - A public content read that embeds media returns the media object without
   `reference_count`, while the admin read of the same media still has it.
+- The generator writes media fields as `MediaValue`, a resolver that reads
+  `.reference_count` no longer compiles, and `MediaValue` matches the public
+  media schema exactly (the api type test).
 - The public OpenAPI document has no `/media` paths, and its embedded media
   schema has no `reference_count`; the admin document is unchanged.
 - Existing tests that call the public media routes are removed or moved to the
@@ -126,7 +173,5 @@ failing first.
 ## Left to the builder
 
 - Where `VALID_MEDIA_TYPES` moves to, and the public media schema's name.
-- Whether `MediaRead.counter` and the public `createMediaReferenceCounter` call
-  in `app.ts` can be removed outright.
 - Which existing tests move to admin routes and which are deleted because the
   behaviour no longer exists.
