@@ -194,3 +194,15 @@ describe('sortableColumns', () => {
     await expect(repo.findMany({ sort_by: 'created_at' })).resolves.toBeDefined()
   })
 })
+
+describe('createDrizzleContentRepository media options', () => {
+  it('refuses relations with media and no options.media', () => {
+    // MUTATION: no guard. Media then resolves without an address resolver,
+    // and the stored provider address (and storage_key) reaches responses.
+    expect(() =>
+      createDrizzleContentRepository({} as unknown as DrizzlePostgresInstance, 'test_table', {
+        relations: { hero: { type: 'media', fk_column: 'hero' } },
+      })
+    ).toThrow('createDrizzleContentRepository: relations include media fields, so options.media is required')
+  })
+})

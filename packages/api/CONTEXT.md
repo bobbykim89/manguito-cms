@@ -122,6 +122,14 @@ _Avoid_: password reset flag, force reset
 The default upload flow — the client sends the file directly to storage via a server-issued signed URL, then confirms; the server never streams the bytes. The local adapter simulates it.
 _Avoid_: direct upload, proxied upload
 
+**Media address**:
+A media item's `url`, built from its **storage key** and the storage adapter whenever media is read (`media-url.ts`, ADR api/0016). It uses the adapter's `public_url` when one is set, and otherwise the provider's own address. The `url` column holds the address at upload time; it is a fallback for rows whose key can't be found, and an aid for rolling back.
+_Avoid_: media link, file path
+
+**Storage key**:
+Where a file lives inside its storage adapter, such as `uploads/image/<uuid>.png`. It is saved in `media.storage_key`, or recovered from a stored address by the adapter's `keyFromUrl`. Delete removes the file by this key. Not the same as a field's storage key (its database column, ADR api/0011).
+_Avoid_: file key, object key, path
+
 **Orphaned media**:
 A media row no content item or taxonomy term holds (`reference_count` 0) — eligible for cleanup.
 _Avoid_: unused media, dangling file

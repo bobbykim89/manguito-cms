@@ -93,6 +93,13 @@ export interface StorageAdapter {
   readonly type: 'local' | 's3' | 'cloudinary'
   delete(key: string): Promise<void>
   getUrl(key: string): string
+  /**
+   * The storage key inside an address this adapter's getUrl produced: its
+   * default form, or its current public_url form. Null when the address is in
+   * neither form. The api builds media addresses from keys on every read, and
+   * recovers the key of a row saved without one through this.
+   */
+  keyFromUrl?(url: string): string | null
   getPresignedUploadUrl(options: PresignedOptions): Promise<PresignedResult>
   upload?(key: string, data: Uint8Array, mimeType: string): Promise<void>
   /** Optional metadata lookup used to validate uploaded objects on confirm. */

@@ -507,6 +507,11 @@ describe('admin media routes — integration', () => {
     expect(confirmed.ok).toBe(true)
     expect(confirmed.data.type).toBe('image')
     expect(confirmed.data.file_size).toBe(3)
+    // MUTATION: confirm doesn't write storage_key. Its stored url still gives
+    // the key back while public_url is unchanged, so only the row shows it:
+    // without the key, a later public_url change can't reach this upload.
+    const row = await db.execute(sql`SELECT storage_key FROM media WHERE id = ${confirmed.data.id}`)
+    expect((row.rows[0] as { storage_key: string | null }).storage_key).toBe(key)
   })
 
   // #115: the confirm body is optional, so a body of null is no body, not a 500.

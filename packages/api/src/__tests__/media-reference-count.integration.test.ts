@@ -242,7 +242,9 @@ describe('#140: the database refuses to delete media an item still holds', () =>
     await fs.mkdir(path.dirname(file), { recursive: true })
     await fs.writeFile(file, 'png')
     const r = await db.execute(
-      sql`INSERT INTO media (type, url, mime_type, file_size) VALUES ('image', ${`http://localhost/uploads/${key}`}, 'image/png', 1) RETURNING id`
+      // The url is not one the local adapter produces, so only the saved key
+      // finds the file (docs/adr/api/0016).
+      sql`INSERT INTO media (type, url, storage_key, mime_type, file_size) VALUES ('image', ${`http://localhost/uploads/${key}`}, ${key}, 'image/png', 1) RETURNING id`
     )
     const id = (r.rows[0] as { id: string }).id
     seededMedia.push(id)
@@ -405,7 +407,7 @@ describe('#140: the database refuses to delete media an item still holds', () =>
     const { id } = await mediaWithFile()
     const page = await create({ cards: [{ card_image: id }] })
     const orphan = await cardHolding(id, crypto.randomUUID(), 'cards')
-    await expect(createMediaRepository(conn, fx.registry).delete(id)).rejects.toMatchObject({ code: 'MEDIA_IN_USE' })
+    await expect(createMediaRepository(conn, fx.registry, createLocalAdapter({ upload_dir: dir })).delete(id)).rejects.toMatchObject({ code: 'MEDIA_IN_USE' })
     expect(await mediaRows(id)).toBe(1)
     expect((await db.execute(sql.raw(`SELECT card_image FROM "${t.card}" WHERE parent_id = '${page.id}'`))).rows).toEqual([{ card_image: id }])
     // Nothing is released while an item holds the media.

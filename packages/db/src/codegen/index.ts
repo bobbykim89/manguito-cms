@@ -22,11 +22,15 @@ function generateFileHeader(): string {
 // The media table has no reference_count column: the api derives reference
 // counts when media is read (ADR api/0014), and projects upgrading from a
 // version that had the column drop it on their next migration (#142).
+// storage_key holds the adapter key the api builds each media address from on
+// every read (ADR api/0016). It is nullable: rows uploaded before it existed
+// have none, and the api recovers their key from url instead.
 const SYSTEM_TABLES_SECTION = `// ─── System Tables ──────────────────────────────────────────────────────────
 export const media = s.pgTable('media', {
   id: s.uuid('id').primaryKey().defaultRandom(),
   type: s.varchar('type', { length: 50 }).notNull(),
   url: s.varchar('url', { length: 2048 }).notNull(),
+  storage_key: s.varchar('storage_key', { length: 1024 }),
   mime_type: s.varchar('mime_type', { length: 255 }).notNull(),
   alt: s.varchar('alt', { length: 255 }),
   file_size: s.integer('file_size').notNull(),

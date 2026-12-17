@@ -3,6 +3,7 @@ import { Hono } from 'hono'
 import { buildGraphQLSchema } from '../schema'
 import { createYoga } from 'graphql-yoga'
 import { createGraphQLHandler, type ResolvedGraphQLOptions } from '../handler'
+import { createLocalAdapter } from '../../storage/adapters/local'
 import * as dataloaders from '../dataloaders'
 import type { SchemaRegistry, ContentRepository } from '@bobbykim/manguito-cms-core'
 import type { DrizzlePostgresInstance } from '@bobbykim/manguito-cms-db'
@@ -110,7 +111,7 @@ describe('createGraphQLHandler', () => {
   }
 
   function buildApp(options: ResolvedGraphQLOptions): Hono {
-    const handler = createGraphQLHandler(registry, repos, fieldKeyMaps, resolver, db, options)
+    const handler = createGraphQLHandler(registry, repos, fieldKeyMaps, resolver, db, createLocalAdapter(), options)
     const app = new Hono()
     app.all('/graphql', handler)
     return app
@@ -192,7 +193,7 @@ describe('createGraphQLHandler', () => {
       logged.push(args)
     })
 
-    const handler = createGraphQLHandler(registry, throwingRepos, fieldKeyMaps, resolver, db, baseOptions)
+    const handler = createGraphQLHandler(registry, throwingRepos, fieldKeyMaps, resolver, db, createLocalAdapter(), baseOptions)
     const app = new Hono()
     app.all('/graphql', handler)
 
@@ -227,7 +228,7 @@ describe('createGraphQLHandler', () => {
   })
 
   it('answers on the endpoint it was given, not /graphql', async () => {
-    const handler = createGraphQLHandler(registry, repos, fieldKeyMaps, resolver, db, baseOptions, {
+    const handler = createGraphQLHandler(registry, repos, fieldKeyMaps, resolver, db, createLocalAdapter(), baseOptions, {
       endpoint: '/graphql/v1',
     })
     const app = new Hono()
@@ -255,7 +256,7 @@ describe('createGraphQLHandler', () => {
     // registry's field name EQUALS its column ('blog_title'), so divergence
     // has to come from the projection: v1 exposes that column as
     // `legacy_title`, and current exposes it under its own name.
-    const handler = createGraphQLHandler(registry, repos, fieldKeyMaps, resolver, db, baseOptions, {
+    const handler = createGraphQLHandler(registry, repos, fieldKeyMaps, resolver, db, createLocalAdapter(), baseOptions, {
       endpoint: '/graphql/v1',
       projection: {
         version: 'v1',
@@ -308,7 +309,7 @@ describe('createGraphQLHandler', () => {
   // must fail loudly instead.
   it('throws when a projection is supplied without a currentVersion', () => {
     expect(() =>
-      createGraphQLHandler(registry, repos, fieldKeyMaps, resolver, db, baseOptions, {
+      createGraphQLHandler(registry, repos, fieldKeyMaps, resolver, db, createLocalAdapter(), baseOptions, {
         endpoint: '/graphql/v1',
         projection: {
           version: 'v1',

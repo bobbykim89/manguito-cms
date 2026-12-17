@@ -6,10 +6,15 @@ import type {
   PresignedOptions,
   PresignedResult,
 } from '@bobbykim/manguito-cms-core'
+import { keyAfter, normalizePublicUrl } from '../public-url'
 
 export type LocalAdapterOptions = {
   upload_dir?: string
+  /** The server's own address; files are served under `<public_url>/uploads/`. */
+  public_url?: string
 }
+
+const DEFAULT_UPLOADS_BASE = 'http://localhost:3000/uploads'
 
 type PendingUpload = {
   key: string
@@ -29,6 +34,8 @@ export function createLocalAdapter(
   }
 
   const upload_dir = options.upload_dir ?? './uploads'
+  const public_url = normalizePublicUrl('createLocalAdapter', options.public_url)
+  const uploads_base = public_url ? `${public_url}/uploads` : DEFAULT_UPLOADS_BASE
   const pending = new Map<string, PendingUpload>()
 
   return {
@@ -53,7 +60,11 @@ export function createLocalAdapter(
     },
 
     getUrl(key: string): string {
-      return `http://localhost:3000/uploads/${key}`
+      return `${uploads_base}/${key}`
+    },
+
+    keyFromUrl(url: string): string | null {
+      return keyAfter(DEFAULT_UPLOADS_BASE, url) ?? (public_url ? keyAfter(uploads_base, url) : null)
     },
 
     async upload(key: string, data: Uint8Array): Promise<void> {
@@ -63,9 +74,7 @@ export function createLocalAdapter(
     },
 
     async delete(key: string): Promise<void> {
-      // Key may come in as 'uploads/image/uuid.jpg' when derived from URL pathname
-      const normalizedKey = key.startsWith('uploads/') ? key.slice('uploads/'.length) : key
-      const filepath = path.join(upload_dir, normalizedKey)
+      const filepath = path.join(upload_dir, key)
       try {
         await fs.unlink(filepath)
       } catch (err: unknown) {
@@ -76,7 +85,7 @@ export function createLocalAdapter(
     },
 
     async stat(key: string): Promise<{ size: number; content_type?: string } | null> {
-      const filepath = path.join(upload_dir, key.startsWith('uploads/') ? key.slice('uploads/'.length) : key)
+      const filepath = path.join(upload_dir, key)
       try {
         const s = await fs.stat(filepath)
         return { size: s.size }

@@ -7,6 +7,7 @@ import type {
   ParsedParagraphType,
 } from '@bobbykim/manguito-cms-core'
 import { buildRelationsMap, resolveRelationField, type RelationDef } from '../relations.js'
+import type { MediaUrlResolver } from '../media-url.js'
 
 export interface RelationLoaders {
   load(typeName: string, fieldName: string, parent: Record<string, unknown>): Promise<unknown>
@@ -19,7 +20,8 @@ type ParentRow = Record<string, unknown>
 // the request, mirroring the repository's resolveRows cache.
 export function createRelationLoaders(
   db: DrizzlePostgresInstance,
-  registry: SchemaRegistry
+  registry: SchemaRegistry,
+  mediaUrls: MediaUrlResolver
 ): RelationLoaders {
   const relMaps = new Map<string, Record<string, RelationDef>>()
   const loaders = new Map<string, DataLoader<ParentRow, unknown>>()
@@ -50,7 +52,7 @@ export function createRelationLoaders(
           const rows = parents as ParentRow[]
           // GraphQL is public-only (see app.ts) — always filter relation targets
           // to published rows, mirroring the REST public repos' publishedRelations.
-          await resolveRelationField(db, rows, fieldName, rel, cache, true)
+          await resolveRelationField(db, rows, fieldName, rel, cache, { urls: mediaUrls }, true)
           // Column-backed relations resolve in place under their storage
           // column. Paragraph and junction relations have no column, so they
           // resolve under the field's name.

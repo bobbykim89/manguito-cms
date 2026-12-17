@@ -1,8 +1,8 @@
 import type { Hono, Handler, MiddlewareHandler } from 'hono'
-import type { MediaRepository } from '@bobbykim/manguito-cms-core'
 import type { PublicPaths } from '../paths.js'
 import { parsePagination } from './query-params.js'
 import { requireUuidParam } from '../middleware/uuid-param.js'
+import type { ApiMediaRepository } from '../repositories/media.js'
 
 export const VALID_MEDIA_TYPES: ReadonlySet<'image' | 'video' | 'file'> = new Set([
   'image',
@@ -12,7 +12,7 @@ export const VALID_MEDIA_TYPES: ReadonlySet<'image' | 'video' | 'file'> = new Se
 
 export function registerPublicMediaRoutes(
   app: Hono,
-  mediaRepo: MediaRepository,
+  mediaRepo: ApiMediaRepository,
   paths: PublicPaths,
   listRateLimit?: MiddlewareHandler
 ): void {

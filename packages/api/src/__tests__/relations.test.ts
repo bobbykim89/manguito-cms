@@ -1,11 +1,17 @@
 import { describe, it, expect } from 'vitest'
-import { resolveRelationField } from '../relations'
+import { resolveRelationField, type MediaRead } from '../relations'
+import { createMediaUrlResolver } from '../media-url'
+import { createLocalAdapter } from '../storage/adapters/local'
 import type { DrizzlePostgresInstance } from '@bobbykim/manguito-cms-db'
 import { createFieldKeyMapFromProjection } from '../field-keys'
 import { divergentTextField, divergentMediaField } from '../field-keys.test-fixtures'
 
 // A db double that answers the single target-row SELECT resolveRelationField
 // issues (media or reference — both are one `SELECT * ... WHERE id IN (...)`).
+// Stored urls here are not ones the local adapter produced, so they pass
+// through unchanged; media-url.test.ts covers the address building.
+const MEDIA: MediaRead = { urls: createMediaUrlResolver(createLocalAdapter()) }
+
 function mediaDb(rows: Record<string, unknown>[]): DrizzlePostgresInstance {
   return {
     execute: async () => ({ rows }),
@@ -23,7 +29,7 @@ describe('resolveRelationField with a divergent media field', () => {
     await resolveRelationField(db, rows, 'hero', {
       type: 'media',
       fk_column: 'blog_hero_image',
-    }, new Map())
+    }, new Map(), MEDIA)
 
     expect(rows[0]).toEqual({ id: 'c1', blog_hero_image: { id: 'm1', url: '/uploads/a.png' } })
     expect(rows[0]).not.toHaveProperty('hero')
@@ -36,7 +42,7 @@ describe('resolveRelationField with a divergent media field', () => {
     await resolveRelationField(db, rows, 'hero', {
       type: 'media',
       fk_column: 'hero',
-    }, new Map())
+    }, new Map(), MEDIA)
 
     expect(rows[0]).toEqual({ id: 'c1', hero: { id: 'm1', url: '/uploads/a.png' } })
   })
@@ -50,7 +56,7 @@ describe('resolveRelationField with a divergent media field', () => {
     await resolveRelationField(db, rows, 'hero', {
       type: 'media',
       fk_column: 'blog_hero_image',
-    }, new Map())
+    }, new Map(), MEDIA)
 
     expect(rows[0]).toEqual({ id: 'c1', blog_hero_image: null })
   })
@@ -68,8 +74,8 @@ describe('resolveRelationField is idempotent', () => {
     const rel = { type: 'media', fk_column: 'blog_hero_image' } as const
     const cache = new Map<string, unknown>()
 
-    await resolveRelationField(db, rows, 'hero', rel, cache)
-    await resolveRelationField(db, rows, 'hero', rel, cache)
+    await resolveRelationField(db, rows, 'hero', rel, cache, MEDIA)
+    await resolveRelationField(db, rows, 'hero', rel, cache, MEDIA)
 
     expect(rows[0]).toEqual({ id: 'c1', blog_hero_image: { id: 'm1', url: '/uploads/a.png' } })
   })
@@ -80,8 +86,8 @@ describe('resolveRelationField is idempotent', () => {
     const rel = { type: 'media', fk_column: 'hero' } as const
     const cache = new Map<string, unknown>()
 
-    await resolveRelationField(db, rows, 'hero', rel, cache)
-    await resolveRelationField(db, rows, 'hero', rel, cache)
+    await resolveRelationField(db, rows, 'hero', rel, cache, MEDIA)
+    await resolveRelationField(db, rows, 'hero', rel, cache, MEDIA)
 
     expect(rows[0]).toEqual({ id: 'c1', hero: { id: 'm1', url: '/uploads/a.png' } })
   })
@@ -96,8 +102,8 @@ describe('resolveRelationField is idempotent', () => {
     } as const
     const cache = new Map<string, unknown>()
 
-    await resolveRelationField(db, rows, 'category', rel, cache)
-    await resolveRelationField(db, rows, 'category', rel, cache)
+    await resolveRelationField(db, rows, 'category', rel, cache, MEDIA)
+    await resolveRelationField(db, rows, 'category', rel, cache, MEDIA)
 
     expect(rows[0]).toEqual({ id: 'c1', category_id: { id: 't1', label: 'News' } })
   })
@@ -109,7 +115,7 @@ describe('resolveRelationField is idempotent', () => {
     await resolveRelationField(db, [shared, shared], 'hero', {
       type: 'media',
       fk_column: 'blog_hero_image',
-    }, new Map())
+    }, new Map(), MEDIA)
 
     expect(shared).toEqual({ id: 'c1', blog_hero_image: { id: 'm1', url: '/uploads/a.png' } })
   })
@@ -120,8 +126,8 @@ describe('resolveRelationField is idempotent', () => {
     const rel = { type: 'media', fk_column: 'blog_hero_image' } as const
     const cache = new Map<string, unknown>()
 
-    await resolveRelationField(db, rows, 'hero', rel, cache)
-    await resolveRelationField(db, rows, 'hero', rel, cache)
+    await resolveRelationField(db, rows, 'hero', rel, cache, MEDIA)
+    await resolveRelationField(db, rows, 'hero', rel, cache, MEDIA)
 
     expect(rows[0]).toEqual({ id: 'c1', blog_hero_image: null })
   })
@@ -137,7 +143,7 @@ describe('resolveRelationField — column-keyed resolution', () => {
       type: 'reference',
       table: 'cats',
       fk_column: 'category_id',
-    }, new Map())
+    }, new Map(), MEDIA)
 
     expect(rows[0]).toEqual({ id: 'p1', category_id: { id: 'c1', name: 'Cat One' } })
     expect(rows[0]).not.toHaveProperty('category')
@@ -152,7 +158,7 @@ describe('resolveRelationField — column-keyed resolution', () => {
     await resolveRelationField(mediaDb([]), rows, 'hero', {
       type: 'media',
       fk_column: 'blog_hero_image',
-    }, new Map())
+    }, new Map(), MEDIA)
 
     expect(rows[0]).toEqual({ id: 'c1', blog_hero_image: null })
     expect('blog_hero_image' in rows[0]!).toBe(true)
@@ -175,13 +181,13 @@ describe('resolveRelationField — column-keyed resolution', () => {
     const cache = new Map<string, unknown>()
     const rel = { type: 'media' as const, fk_column: 'blog_hero_image' }
 
-    await resolveRelationField(db, rows, 'hero', rel, cache)
+    await resolveRelationField(db, rows, 'hero', rel, cache, MEDIA)
     const first = rows[0]!['blog_hero_image']
     // Without this, the test passes vacuously on the ORIGINAL code: there the
     // first pass deletes the column, so `first` is undefined and toBe below
     // compares undefined with undefined.
     expect(first).toEqual({ id: 'm1', url: '/a.png' })
-    await resolveRelationField(db, rows, 'hero', rel, cache)
+    await resolveRelationField(db, rows, 'hero', rel, cache, MEDIA)
 
     expect(rows[0]!['blog_hero_image']).toBe(first)
     expect(queries).toBe(1)
@@ -196,10 +202,11 @@ describe('resolveRelationField — column-keyed resolution', () => {
     // MUTATION: restore the name-keyed media write. The output is then
     // `{ id: 'p1', hero: { id: 'm1' } }`.
     const rows: Array<Record<string, unknown>> = [{ id: 'p1', blog_title: 'T', blog_hero_image: 'm1' }]
-    await resolveRelationField(mediaDb([{ id: 'm1' }]), rows, 'hero', {
+    // A media row always carries url (NOT NULL), which presenting reads.
+    await resolveRelationField(mediaDb([{ id: 'm1', url: '/uploads/a.png' }]), rows, 'hero', {
       type: 'media',
       fk_column: 'blog_hero_image',
-    }, new Map())
+    }, new Map(), MEDIA)
 
     const v1 = createFieldKeyMapFromProjection(
       { fields: [{ column_name: 'blog_title', exposed_as: 'hero' }] },

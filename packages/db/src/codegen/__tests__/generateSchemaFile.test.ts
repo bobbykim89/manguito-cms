@@ -141,6 +141,14 @@ describe('generateSchemaFile — system tables', () => {
     expect(output).toContain("export const users = s.pgTable('users'")
   })
 
+  it('gives the media table a nullable storage_key column', () => {
+    // MUTATION: omit the column, or make it NOT NULL. Rows uploaded before the
+    // column existed have no key, so a NOT NULL column fails their migration.
+    const output = generateSchemaFile(makeEmptyRegistry())
+    const line = output.split('\n').find((l) => l.includes("s.varchar('storage_key'"))
+    expect(line?.trim()).toBe("storage_key: s.varchar('storage_key', { length: 1024 }),")
+  })
+
   it('stamps every system table timestamp in UTC (#128)', () => {
     // MUTATION: leave .defaultNow() on a system table's timestamps.
     const output = generateSchemaFile(makeEmptyRegistry())

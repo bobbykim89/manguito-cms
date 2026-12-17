@@ -294,7 +294,7 @@ describe("column as identity — programmatic resolvers read current's labels (#
       makeRepo: (_t, tableName, sortableColumns) => createDrizzleContentRepository(db, tableName, { sortableColumns }),
     })
     const handler = createGraphQLHandler(
-      PROG_REGISTRY, surface.repos, surface.fieldKeyMaps, createProgrammaticResolver(RESOLVERS), db,
+      PROG_REGISTRY, surface.repos, surface.fieldKeyMaps, createProgrammaticResolver(RESOLVERS), db, createLocalAdapter(),
       { enabled: true, maxDepth: 8, maxComplexity: 1000, graphiql: false, introspection: true },
       { endpoint: '/graphql/v1', currentVersion: MODEL.current, projection: MODEL.projections['v1']!, currentProjection: MODEL.projections['v3']! }
     )

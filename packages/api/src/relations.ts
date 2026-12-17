@@ -7,6 +7,7 @@ import { NOW } from './db-now.js'
 import { hasSqlState } from './sql-state.js'
 import { paragraphTypeOf } from './relation-input.js'
 import type { MediaReferenceCounter } from './media-usage.js'
+import type { MediaUrlResolver } from './media-url.js'
 
 // ─── Relation persistence ─────────────────────────────────────────────────────
 //
@@ -409,6 +410,11 @@ export type JunctionRelationDef = {
   order_column: boolean
 }
 
+/** How resolved media rows are presented: urls builds each address and drops
+ *  storage_key; counter fills reference_count (GraphQL passes none, its Media
+ *  type has no reference_count). */
+export type MediaRead = { urls: MediaUrlResolver; counter?: MediaReferenceCounter }
+
 export type MediaRelationDef = {
   type: 'media'
   fk_column: string
@@ -536,10 +542,10 @@ export async function resolveRelationField(
   fieldName: string,
   rel: RelationDef,
   cache: Map<string, unknown>,
-  publishedOnly = false,
-  // Fills reference_count on resolved media. GraphQL passes none: its Media
-  // type has no reference_count.
-  mediaCounter?: MediaReferenceCounter
+  // Required, so the type checker finds every caller: resolved media must
+  // carry the address built from its storage key (docs/adr/api/0016).
+  media: MediaRead,
+  publishedOnly = false
 ): Promise<void> {
   if (rows.length === 0) return
 
@@ -634,9 +640,11 @@ export async function resolveRelationField(
     if (uncached.length > 0) {
       const inList = sql.join(uncached.map((id) => sql`${id}`), sql`, `)
       const result = await db.execute(sql`SELECT * FROM "media" WHERE id IN (${inList})`)
-      const items = result.rows as Record<string, unknown>[]
+      const items = (result.rows as { id: string; url: string; storage_key?: string | null }[]).map(
+        (row) => media.urls.present(row) as Record<string, unknown>
+      )
       // The stored column is never returned: counts are derived (media-usage.ts).
-      const counts = mediaCounter ? await mediaCounter.count(items.map((m) => m['id'] as string)) : null
+      const counts = media.counter ? await media.counter.count(items.map((m) => m['id'] as string)) : null
       for (const item of items) {
         if (counts) item['reference_count'] = counts.get(item['id'] as string) ?? 0
         cache.set(`media:${item['id']}`, item)

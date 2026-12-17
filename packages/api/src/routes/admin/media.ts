@@ -1,6 +1,6 @@
 // Admin media routes — upload, presigned URL, update, delete
 import type { Context, Hono } from 'hono'
-import type { MediaRepository, StorageAdapter } from '@bobbykim/manguito-cms-core'
+import type { StorageAdapter } from '@bobbykim/manguito-cms-core'
 import { sign, verify } from 'hono/jwt'
 import type { createPermissionMiddleware } from '../../middleware/permission.js'
 import { createAdminPaths, type AdminPaths } from '../../paths.js'
@@ -8,7 +8,7 @@ import { parsePagination } from '../query-params.js'
 import { requireUuidParam } from '../../middleware/uuid-param.js'
 import { bodyNotAnObject, readJsonObject } from '../../json-body.js'
 import { isForeignKeyViolation } from '../../references-in-use.js'
-import { MEDIA_IN_USE_MESSAGE } from '../../repositories/media.js'
+import { MEDIA_IN_USE_MESSAGE, type ApiMediaRepository } from '../../repositories/media.js'
 
 // ─── Accepted MIME types ──────────────────────────────────────────────────────
 
@@ -62,7 +62,7 @@ async function verifyPendingUpload(token: string): Promise<PendingUpload | null>
 async function handleDirectUpload(
   folder: 'image' | 'video' | 'file',
   acceptedTypes: Set<string>,
-  mediaRepo: MediaRepository,
+  mediaRepo: ApiMediaRepository,
   storage: StorageAdapter,
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   c: Context<any, any, any>,
@@ -186,6 +186,7 @@ async function handleDirectUpload(
   const item = await mediaRepo.create({
     type: folder,
     url,
+    storage_key: presigned.key,
     mime_type: mimeType,
     ...(alt !== undefined && { alt }),
     file_size: fileSize,
@@ -198,7 +199,7 @@ async function handleDirectUpload(
 
 export function registerAdminMediaRoutes(
   app: Hono,
-  mediaRepo: MediaRepository,
+  mediaRepo: ApiMediaRepository,
   storage: StorageAdapter,
   requirePermission: ReturnType<typeof createPermissionMiddleware>,
   maxFileSize: number | undefined,
@@ -403,6 +404,7 @@ export function registerAdminMediaRoutes(
     const item = await mediaRepo.create({
       type: pending.folder,
       url,
+      storage_key: pending.key,
       mime_type: pending.mime_type,
       ...(altValue !== undefined && { alt: altValue }),
       file_size: fileSize,
@@ -476,6 +478,10 @@ export function registerAdminMediaRoutes(
 
       if (item.reference_count > 0) return inUse()
 
+      // Read before the row goes: the saved key, or the one inside a stored
+      // url saved before keys were (docs/adr/api/0016).
+      const key = await mediaRepo.storageKeyOf(id)
+
       // The row goes first, and the repository refuses it if an item holds the
       // media by then (MEDIA_IN_USE), or a row it doesn't know does (a RESTRICT
       // foreign key, #140). The file must still be there for whatever shows it.
@@ -487,20 +493,14 @@ export function registerAdminMediaRoutes(
       }
 
       // The media is gone from the library, so the delete has succeeded. A file
-      // storage failed to remove, or a url that gives no storage key, is left
+      // storage failed to remove, or a row that gives no storage key, is left
       // behind and logged, not reported as a failed delete that a retry could
       // only answer with 404.
+      if (key === null) {
+        console.error(`[media] deleted media ${id}, but found no storage key for its file (${item.url}), so the file stays in storage`)
+        return c.json({ ok: true })
+      }
       try {
-        // Derive storage key from URL.
-        // Cloudinary delivery URLs: https://res.cloudinary.com/{cloud}/{type}/upload/{public_id}
-        // Local delivery URLs:      http://localhost/uploads/{key}
-        // For Cloudinary, the adapter key is the public_id — everything after "/upload/".
-        // For local (and S3), the adapter key is the full path after the host.
-        const pathname = new URL(item.url).pathname
-        const uploadIdx = pathname.indexOf('/upload/')
-        const key = uploadIdx >= 0
-          ? pathname.slice(uploadIdx + '/upload/'.length)
-          : pathname.replace(/^\//, '')
         await storage.delete(key)
       } catch (err) {
         console.error(`[media] deleted media ${id}, but couldn't remove its file (${item.url}) from storage:`, err)

@@ -4,6 +4,10 @@ import type { SchemaRegistry } from '@bobbykim/manguito-cms-core'
 import * as relations from '../../relations'
 import { divergentMediaField } from '../../field-keys.test-fixtures'
 import type { DrizzlePostgresInstance } from '@bobbykim/manguito-cms-db'
+import { createMediaUrlResolver } from '../../media-url'
+import { createLocalAdapter } from '../../storage/adapters/local'
+
+const MEDIA_URLS = createMediaUrlResolver(createLocalAdapter())
 
 // A registry with one content type "post" holding a reference field "author".
 const registry = {
@@ -60,7 +64,7 @@ describe('createRelationLoaders', () => {
       })
 
     const db = {} as never
-    const loaders = createRelationLoaders(db, registry)
+    const loaders = createRelationLoaders(db, registry, MEDIA_URLS)
     const p1 = { id: '1', author_id: 'a1' }
     const p2 = { id: '2', author_id: 'a2' }
 
@@ -87,7 +91,7 @@ describe('createRelationLoaders', () => {
       })
 
     const db = {} as never
-    const loaders = createRelationLoaders(db, registryWithParagraph)
+    const loaders = createRelationLoaders(db, registryWithParagraph, MEDIA_URLS)
     const row = { id: 'p1', image_id: 'm1' }
 
     const result = await loaders.load('paragraph--photo-card', 'image', row)
@@ -122,7 +126,7 @@ describe('createRelationLoaders — column-backed relations', () => {
       execute: async () => ({ rows: [{ id: 'm1', url: '/a.png' }] }),
     } as unknown as DrizzlePostgresInstance
 
-    const loaders = createRelationLoaders(db, registry)
+    const loaders = createRelationLoaders(db, registry, MEDIA_URLS)
     const parent = { id: 'p1', blog_hero_image: 'm1' }
 
     expect(await loaders.load('content--post', 'hero', parent)).toEqual({ id: 'm1', url: '/a.png' })

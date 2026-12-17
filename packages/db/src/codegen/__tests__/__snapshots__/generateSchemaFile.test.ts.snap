@@ -9,6 +9,7 @@ export const media = s.pgTable('media', {
   id: s.uuid('id').primaryKey().defaultRandom(),
   type: s.varchar('type', { length: 50 }).notNull(),
   url: s.varchar('url', { length: 2048 }).notNull(),
+  storage_key: s.varchar('storage_key', { length: 1024 }),
   mime_type: s.varchar('mime_type', { length: 255 }).notNull(),
   alt: s.varchar('alt', { length: 255 }),
   file_size: s.integer('file_size').notNull(),

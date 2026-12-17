@@ -11,6 +11,7 @@ import type { DrizzlePostgresInstance } from '@bobbykim/manguito-cms-db'
 import { createGraphQLHandler, type ResolvedGraphQLOptions } from '../handler'
 import { createFieldKeyMap } from '../../field-keys'
 import { createProgrammaticResolver, resolverKey } from '../../programmatic/resolve'
+import { createLocalAdapter } from '../../storage/adapters/local'
 
 // Drives programmatic fields through the shipped handler with a REAL
 // programmatic resolver, so batching, on_list gating and the warnings plugin
@@ -104,6 +105,7 @@ function buildApp(defs: ProgrammaticFieldDefinition[], rows: Row[]): Hono {
     resolver,
     // No relation or media field is selected, so the db is never touched.
     {} as unknown as DrizzlePostgresInstance,
+    createLocalAdapter(),
     options
   )
   const app = new Hono()
@@ -404,6 +406,7 @@ describe('GraphQL programmatic fields — other single-item roots', () => {
       { [schema]: createFieldKeyMap(fields) },
       resolver,
       {} as unknown as DrizzlePostgresInstance,
+      createLocalAdapter(),
       options
     )
     const app = new Hono()

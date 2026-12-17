@@ -25,6 +25,7 @@ import { createDrizzleContentRepository } from './repositories/content.js'
 import { buildRelationsMap } from './relations.js'
 import { createMediaRepository } from './repositories/media.js'
 import { createMediaReferenceCounter } from './media-usage.js'
+import { createMediaUrlResolver } from './media-url.js'
 import { createCurrentFieldKeyMaps, type FieldKeyMap } from './field-keys.js'
 import { SORTABLE_FIELDS } from './routes/query-params.js'
 import { buildProjectors, type Projectors } from './projector.js'
@@ -247,10 +248,11 @@ export function createCmsApp(options: CreateCmsAppOptions): ManguitoCmsAPIAdapte
     ])
   )
   const repos = { ...contentRepos, ...taxonomyRepos }
-  const mediaRepo = createMediaRepository(db, registry)
+  const mediaRepo = createMediaRepository(db, registry, storage)
   // Embedded media in public reads carry the derived count too. A counter holds
   // no state, so this one and the media repository's are interchangeable.
   const mediaCounter = createMediaReferenceCounter(db, registry)
+  const mediaUrls = createMediaUrlResolver(storage)
 
   // ── Public repo factory ──────────────────────────────────────────────────────
   //
@@ -273,7 +275,7 @@ export function createCmsApp(options: CreateCmsAppOptions): ManguitoCmsAPIAdapte
       relations: buildRelationsMap(type!.fields, registry),
       publishedRelations: true,
       sortableColumns,
-      mediaCounter,
+      media: { urls: mediaUrls, counter: mediaCounter },
     })
   }
 
@@ -530,6 +532,7 @@ export function createCmsApp(options: CreateCmsAppOptions): ManguitoCmsAPIAdapte
               surface.fieldKeyMaps,
               programmaticResolver,
               db,
+              storage,
               gqlOptions,
               {
                 endpoint: mount.path,
