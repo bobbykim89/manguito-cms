@@ -4,12 +4,15 @@ import type {
   PresignedOptions,
   PresignedResult,
 } from '@bobbykim/manguito-cms-core'
+import { keyAfter, normalizePublicUrl } from '../public-url'
 
 export type CloudinaryAdapterOptions = {
   cloud_name?: string
   folder?: string
   access_key_id?: string
   secret_access_key?: string
+  /** A custom delivery domain, served as `<public_url>/<resource_type>/upload/<key>`. */
+  public_url?: string
 }
 
 function toCloudinaryResourceType(folder: string): string {
@@ -41,6 +44,8 @@ export function createCloudinaryAdapter(
 ): StorageAdapter {
   const cloud_name = options.cloud_name ?? process.env['CLOUDINARY_CLOUD_NAME'] ?? ''
   const folder_prefix = options.folder
+  const public_url = normalizePublicUrl('createCloudinaryAdapter', options.public_url)
+  const default_base = `https://res.cloudinary.com/${cloud_name}`
   const access_key_id = options.access_key_id ?? process.env['CLOUDINARY_API_KEY'] ?? ''
   const secret_access_key =
     options.secret_access_key ?? process.env['CLOUDINARY_API_SECRET'] ?? ''
@@ -84,7 +89,17 @@ export function createCloudinaryAdapter(
 
     getUrl(key: string): string {
       const resource_type = resourceTypeFromKey(key)
-      return `https://res.cloudinary.com/${cloud_name}/${resource_type}/upload/${key}`
+      return `${public_url ?? default_base}/${resource_type}/upload/${key}`
+    },
+
+    keyFromUrl(url: string): string | null {
+      for (const base of public_url ? [default_base, public_url] : [default_base]) {
+        for (const resource_type of ['image', 'video', 'raw']) {
+          const key = keyAfter(`${base}/${resource_type}/upload`, url)
+          if (key !== null) return key
+        }
+      }
+      return null
     },
 
     async upload(key: string, data: Uint8Array, mimeType: string): Promise<void> {

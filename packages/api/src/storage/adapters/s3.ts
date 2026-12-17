@@ -12,6 +12,7 @@ import type {
   PresignedOptions,
   PresignedResult,
 } from '@bobbykim/manguito-cms-core'
+import { keyAfter, normalizePublicUrl } from '../public-url'
 
 export type S3AdapterOptions = {
   bucket: string
@@ -19,10 +20,14 @@ export type S3AdapterOptions = {
   prefix?: string
   access_key_id?: string
   secret_access_key?: string
+  /** Serve media from this address (e.g. a CloudFront domain) instead of the bucket's own. */
+  public_url?: string
 }
 
 export function createS3Adapter(options: S3AdapterOptions): StorageAdapter {
   const { bucket, region, prefix, access_key_id, secret_access_key } = options
+  const public_url = normalizePublicUrl('createS3Adapter', options.public_url)
+  const bucket_origin = `https://${bucket}.s3.${region}.amazonaws.com`
 
   const client = new S3Client({
     region,
@@ -67,7 +72,11 @@ export function createS3Adapter(options: S3AdapterOptions): StorageAdapter {
     },
 
     getUrl(key: string): string {
-      return `https://${bucket}.s3.${region}.amazonaws.com/${key}`
+      return `${public_url ?? bucket_origin}/${key}`
+    },
+
+    keyFromUrl(url: string): string | null {
+      return keyAfter(bucket_origin, url) ?? (public_url ? keyAfter(public_url, url) : null)
     },
 
     async upload(key: string, data: Uint8Array, mimeType: string): Promise<void> {
@@ -98,7 +107,7 @@ export function createS3Adapter(options: S3AdapterOptions): StorageAdapter {
     },
 
     getUploadOrigins(): string[] {
-      return [`https://${bucket}.s3.${region}.amazonaws.com`]
+      return [bucket_origin]
     },
   }
 }
