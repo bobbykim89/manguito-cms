@@ -1,6 +1,6 @@
 # Media public URL setting — design
 
-**Status:** Draft, 2026-12-16 (builder check done)
+**Status:** Approved, 2026-12-16
 **Issue context:** #166 (closed as accepted: media files stay public by design). This is the follow-up the closing comment names.
 
 ## Intent
