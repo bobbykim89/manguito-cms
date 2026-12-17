@@ -1,6 +1,6 @@
 # Remove the public media routes
 
-**Status:** Draft, awaiting approval.
+**Status:** Approved (2026-12-17).
 **Size:** Small change. Follows up [#166](https://github.com/bobbykim89/manguito-cms/issues/166).
 
 ## Why
