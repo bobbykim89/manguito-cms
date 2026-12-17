@@ -31,7 +31,7 @@ Both SQL sites that read media go through it:
 ## Consequences
 
 - Setting or changing `public_url` needs no data migration and no re-upload. Addresses already pasted into content are content, and do not change.
-- A project must run `manguito migrate` after upgrading. Until it does, media uploads fail because the `storage_key` column does not exist.
+- A project must run `manguito migrate` after upgrading. Until it does, media uploads and deletes fail because the `storage_key` column does not exist. A failed delete removes nothing.
 - Rolling the API back is safe for addresses, because `url` is still written at upload. An older API reads media with `SELECT *` and spreads the row into its responses, so its media responses carry `storage_key`. That is not a secret: the key is the path part of the file's own public address.
 - An older CLI's `manguito migrate` would drop `storage_key`, because the generated table it knows has no such column (the #142 mechanism). The affected rows then fall back to `keyFromUrl`, which recovers their keys while `public_url` is unchanged.
 - A row whose key cannot be found is deleted without removing its file. The api logs the stored address, so the file can be cleaned up by hand.

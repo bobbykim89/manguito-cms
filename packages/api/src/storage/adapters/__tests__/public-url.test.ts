@@ -111,6 +111,16 @@ describe('public_url validation', () => {
       expect(() => make('https://cdn.example.com#f')).toThrow(`${name}: public_url must be`)
     })
 
+    it(`${name} refuses surrounding whitespace and a missing //`, () => {
+      // MUTATION: validate only what new URL parses. Both of these parse, and
+      // every address built from them is broken: a trailing newline from an
+      // env file lands inside each url, and "https:cdn.example.com/k" is a
+      // relative path to a browser.
+      expect(() => make('https://cdn.example.com\n')).toThrow(`${name}: public_url must be`)
+      expect(() => make(' https://cdn.example.com')).toThrow(`${name}: public_url must be`)
+      expect(() => make('https:cdn.example.com')).toThrow(`${name}: public_url must be`)
+    })
+
     it(`${name} accepts the form the message suggests`, () => {
       // MUTATION: the message suggests a form the validator rejects.
       expect(() => make('https://cdn.example.com')).not.toThrow()

@@ -9,9 +9,13 @@ export function normalizePublicUrl(factory: string, value: string | undefined): 
   } catch {
     parsed = null
   }
+  // Addresses are built from the raw string, so it must already be the
+  // canonical form: no surrounding whitespace (new URL trims it) and the "//"
+  // new URL would otherwise supply.
   const valid =
     parsed !== null &&
     (parsed.protocol === 'http:' || parsed.protocol === 'https:') &&
+    /^https?:\/\/\S+$/i.test(value) &&
     !value.includes('?') &&
     !value.includes('#')
   if (!valid) {

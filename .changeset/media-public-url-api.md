@@ -14,6 +14,6 @@ Media addresses are now built from each file's storage key whenever media is rea
 
 **Upgrade notes:**
 
-- Run `manguito migrate` after upgrading. It adds `media.storage_key`. Until it runs, media uploads fail.
+- Run `manguito migrate` after upgrading. It adds `media.storage_key`. Until it runs, media uploads and deletes fail; a failed delete removes nothing.
 - `createGraphQLHandler` takes a new required `storage` argument after `db`, so GraphQL builds the same media addresses as REST. `createCmsApp` users are unaffected.
 - The local adapter's `delete` and `stat` no longer strip a leading `uploads/` from the key they're given.
