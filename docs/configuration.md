@@ -185,9 +185,9 @@ the env vars they read are verified against source:
 | Factory | Import path | Options (verified) | Reads env |
 | --- | --- | --- | --- |
 | `createPostgresAdapter()` | `@bobbykim/manguito-cms-db` | `{ url?, serverless?, pool? { max?, idle_timeout? } }` | `DB_URL` |
-| `createLocalAdapter()` | `@bobbykim/manguito-cms-api/storage` | `{ upload_dir? }` (default `./uploads`; only warns in `NODE_ENV=production` — does not throw, does not disable the adapter) | `NODE_ENV` |
-| `createS3Adapter()` | `@bobbykim/manguito-cms-api/storage` | `{ bucket, region, prefix?, access_key_id?, secret_access_key? }` | (creds via options or AWS SDK chain) |
-| `createCloudinaryAdapter()` | `@bobbykim/manguito-cms-api/storage` | `{ cloud_name?, folder?, access_key_id?, secret_access_key? }` | `CLOUDINARY_CLOUD_NAME`, `CLOUDINARY_API_KEY`, `CLOUDINARY_API_SECRET` |
+| `createLocalAdapter()` | `@bobbykim/manguito-cms-api/storage` | `{ upload_dir?, public_url? }` (default `./uploads`; only warns in `NODE_ENV=production` — does not throw, does not disable the adapter) | `NODE_ENV` |
+| `createS3Adapter()` | `@bobbykim/manguito-cms-api/storage` | `{ bucket, region, prefix?, access_key_id?, secret_access_key?, public_url? }` | (creds via options or AWS SDK chain) |
+| `createCloudinaryAdapter()` | `@bobbykim/manguito-cms-api/storage` | `{ cloud_name?, folder?, access_key_id?, secret_access_key?, public_url? }` | `CLOUDINARY_CLOUD_NAME`, `CLOUDINARY_API_KEY`, `CLOUDINARY_API_SECRET` |
 | `createServer()` | `@bobbykim/manguito-cms-api` | `{ port?, base_url?, cors? { origin, methods?, credentials?, enabled? } }` | `PORT`, `ALLOWED_ORIGIN` |
 | `createAPIAdapter()` | `@bobbykim/manguito-cms-api` | `{ prefix?, media? { max_file_size? }, rateLimit? { findAll? }, graphql? { enabled?, maxDepth?, maxComplexity?, graphiql?, introspection? } }` (prefix default `/api`; `media.max_file_size` has no default — uploads are uncapped unless set; `graphql` omitted = no GraphQL endpoint) | — |
 | `createAdminAdapter()` | `@bobbykim/manguito-cms-admin` | `{ prefix? }` (default `/admin`) | — |
@@ -234,6 +234,46 @@ import { createCloudinaryAdapter } from '@bobbykim/manguito-cms-api/storage'
 
 storage: createCloudinaryAdapter({ folder: 'my-cms' })
 ```
+
+### Serving media from your own domain
+
+By default, media addresses point at the storage provider:
+`https://<bucket>.s3.<region>.amazonaws.com/<key>` for S3, and
+`https://res.cloudinary.com/<cloud_name>/<type>/upload/<key>` for Cloudinary.
+To hand out a domain you own instead, such as a CloudFront distribution, set
+`public_url` on the adapter:
+
+```ts
+storage: createS3Adapter({
+  bucket: process.env['STORAGE_S3_BUCKET']!,
+  region: process.env['STORAGE_S3_REGION']!,
+  prefix: 'uploads',
+  public_url: 'https://cdn.example.com',
+})
+```
+
+| Adapter | Address with `public_url` |
+| --- | --- |
+| S3 | `<public_url>/<key>` |
+| Cloudinary | `<public_url>/<type>/upload/<key>` (the custom-domain form, without the cloud name) |
+| Local | `<public_url>/uploads/<key>`: `public_url` is the server's own address, and the server serves files under `/uploads/` |
+
+- `public_url` must be an absolute `http` or `https` address with no query
+  string or fragment. A path is allowed (`https://cdn.example.com/assets`),
+  and one trailing slash is ignored. Anything else stops the app at startup
+  with an error naming the adapter.
+- `<key>` is the whole storage key, including the S3 `prefix` or Cloudinary
+  `folder`. A CloudFront origin should therefore point at the bucket root.
+- **CloudFront in front of S3:** create a distribution whose origin is the
+  bucket, give it an Origin Access Control, and make the bucket private so only
+  CloudFront can read it. Uploads keep working, because the admin panel
+  uploads straight to the bucket through signed upload links.
+- Addresses are built from each file's storage key when media is read, so
+  setting or changing `public_url` moves every media item at once, including
+  items uploaded before the setting existed. The upgrade that added this needs
+  `manguito migrate`, which adds the `media.storage_key` column.
+- Addresses that writers pasted into text or rich-text fields are content,
+  and keep whatever address was pasted.
 
 ## Environment variables
 
