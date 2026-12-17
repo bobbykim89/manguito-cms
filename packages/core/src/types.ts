@@ -110,6 +110,8 @@ export type MediaItem = {
 export type CreateMediaInput = {
   type: 'image' | 'video' | 'file'
   url: string
+  /** The adapter key the api builds this media's address from. */
+  storage_key?: string
   mime_type: string
   alt?: string
   file_size: number
