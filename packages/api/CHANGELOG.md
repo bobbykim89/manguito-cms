@@ -1,5 +1,82 @@
 # @bobbykim/manguito-cms-api
 
+## 0.12.0
+
+### Minor Changes
+
+- 4a0010f: `createCmsApp` takes `adminPrefix` (`admin.prefix`) and mounts the admin API under it, at `<adminPrefix>/api` (`/admin/api` by default). The auth routes, the refresh cookie's path, the password-change exemption and the admin OpenAPI document move with it. `normalizeAdminPrefix` and `findPrefixOverlap` are exported.
+
+  **Breaking for some configs:** an admin prefix that overlaps `prefix` or `/graphql` is now refused at startup, in either direction. This includes an `api.prefix` nested under the admin prefix, such as `/admin/v1` next to the default `/admin`, which used to work. Move one of the two prefixes so neither contains the other.
+
+- 833ba70: Export `isBackendPath(url, { apiPrefix, adminPrefix })` from `@bobbykim/manguito-cms-api/runtime`: whether a request belongs to the API (the public prefix, the admin API at `<adminPrefix>/api`, or GraphQL) rather than the admin panel. Prefixes match only whole path segments, so a prefix of `/a` no longer claims `/admin`.
+- 2785582: Export `normalizePrefix`, the function the api uses to turn `api.prefix` into the prefix its routes carry, so tools can print and route on the same paths the server serves.
+- 139413d: A filter value that doesn't fit its field now gets a 400 `INVALID_FILTER_VALUE` naming the field and the format it expects, instead of a 500 `INTERNAL_ERROR`. This applies to public content and taxonomy lists, admin lists and GraphQL collections (#173). The accepted formats are:
+
+  - a UUID (`8-4-4-4-12` hex, any case) for ids and references;
+  - for dates and `created_at` / `updated_at`, a date or date-time written `YYYY-MM-DD[(T| )HH:MM[:SS[.ffffff]]][Z|±HH:MM]`, such as `2026-01-31`, `2026-01-31T09:30:00Z`, or `2026-01-31 09:30:00` as dates read back;
+  - a whole number within Postgres's integer range for integers, with an optional leading `-`;
+  - a plain decimal number for floats, such as `12.5`;
+  - `true` or `false` for booleans;
+  - for text fields, any text without the character U+0000, which Postgres can't store.
+
+  The OpenAPI documents list the new code, and the `filter` parameter describes the formats.
+
+  **Upgrade notes:**
+
+  - Some values Postgres used to accept now get a 400, because the formats are strict and documented:
+
+    - booleans in any other spelling: `True` or `TRUE` (Python's `requests` sends `str(True)`), `yes`, `no`, `t`, `f`, `1` or `0`;
+    - integers with a `+` sign or surrounding spaces, such as `+5`;
+    - decimals in exponent form or without a leading digit, and `NaN`: `1e3`, `.5`;
+    - date words and other date styles: `yesterday`, `Jan 1 2026`, a lower-case `t` separator;
+    - timestamps with more than six fraction digits (for example nanosecond values from Java's `Instant`), or an offset written `+0530` or `+05` rather than `+05:30`;
+    - UUIDs in braces or without hyphens.
+
+    Send the documented form instead.
+
+  - GraphQL reports a bad filter value as an error with `extensions.code` `INVALID_FILTER_VALUE`. The GraphQL schema itself is unchanged.
+
+- 24d45a7: `createGraphQLHandler` builds the working schema's field-key maps from its `registry` itself. Called directly with a version projection, it used to hand programmatic resolvers that version's field names unless the caller also passed `currentFieldKeyMaps`; resolvers now always read the working schema's names, as they do under `createCmsApp` (#165).
+
+  **Upgrade note:** the `currentFieldKeyMaps` option of `createGraphQLHandler`'s `versioning` argument is removed. A direct caller that passes it gets a TypeScript error until that property is deleted; nothing else changes. `createCmsApp` users are unaffected.
+
+- 40549de: Storage adapters take an optional `public_url`, so media can be served from a domain you own, such as a CloudFront distribution in front of a private S3 bucket, instead of the provider's own address:
+
+  - S3: `<public_url>/<key>`
+  - Cloudinary: `<public_url>/<type>/upload/<key>`
+  - Local: `<public_url>/uploads/<key>`
+
+  An invalid `public_url` stops the app at startup, with an error naming the adapter.
+
+  Media addresses are now built from each file's storage key whenever media is read: in the media routes, in content that embeds media, and in GraphQL. Setting or changing `public_url` therefore moves every media item at once, including files uploaded before this release, whose keys are recovered from their stored addresses. Uploads save the key in the new `media.storage_key` column. Deleting media removes its file by that key, so a `public_url` with a path still deletes the right file. Media responses never include the key.
+
+  **Upgrade notes:**
+
+  - Run `manguito migrate` after upgrading. It adds `media.storage_key`. Until it runs, media uploads and deletes fail; a failed delete removes nothing.
+  - `createGraphQLHandler` takes a new required `storage` argument after `db`, so GraphQL builds the same media addresses as REST. `createCmsApp` users are unaffected.
+  - The local adapter's `delete` and `stat` no longer strip a leading `uploads/` from the key they're given.
+
+- c2031fc: Public taxonomy collections take the same query options as content lists: `sort_by`, `sort_order`, `filter[...]` and `include`, checked against the served version's own field names. The single-term route takes `include`. GraphQL taxonomy lists take `sortBy`, `sortOrder` and `filter`, and the public OpenAPI document describes the new parameters and their errors.
+
+  GraphQL filters no longer list many-to-many references, on content or taxonomy types: such a field has no column, so filtering on it failed with an internal error.
+
+  **Upgrade notes:**
+
+  - Taxonomy routes used to ignore these parameters. An unknown `sort_by`, filter field or `include` name on a taxonomy list or term now gets a 400 (`INVALID_SORT_FIELD`, `INVALID_FILTER_FIELD`, `INVALID_INCLUDE_FIELD`), as on content lists.
+  - With GraphQL enabled, each taxonomy type now also owns the GraphQL names `<Type>Filter` and `<Type>SortField`. A schema type or programmatic field that produces one of them, such as a content type `tag_filter` next to a taxonomy `tag`, now stops startup with a named collision error. Rename that schema's machine name segment, or the programmatic field.
+
+### Patch Changes
+
+- a5348b3: The `Warning: 299` header on an unversioned path now says the path will change "when a new version is created" instead of "is cut", matching `manguito version:create`.
+- Updated dependencies [d48b751]
+- Updated dependencies [139413d]
+- Updated dependencies [40549de]
+- Updated dependencies [40549de]
+- Updated dependencies [c9d50cb]
+- Updated dependencies [a5348b3]
+  - @bobbykim/manguito-cms-db@0.5.0
+  - @bobbykim/manguito-cms-core@0.14.0
+
 ## 0.11.0
 
 ### Minor Changes

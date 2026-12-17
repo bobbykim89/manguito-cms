@@ -1,5 +1,25 @@
 # @bobbykim/manguito-cms-db
 
+## 0.5.0
+
+### Minor Changes
+
+- 40549de: The generated `media` table has a new nullable `storage_key` column, which holds the storage key the API builds each media address from.
+
+  **Upgrade note:** run `manguito migrate` after upgrading. The migration adds the column and asks nothing. Until it runs, media uploads and deletes fail because the column doesn't exist; a failed delete removes nothing.
+
+### Patch Changes
+
+- d48b751: `generateMigration`, `previewMigration` and `runDevMigration` now throw `DRIZZLE_KIT_FAILED` when drizzle-kit prints an error and exits 0, as it does for a schema file that doesn't compile or throws while loading, or for a push statement the database rejects. Before, they returned as if nothing had changed. The check works with or without a terminal: drizzle-kit's stderr is now always piped and forwarded, while stdin and stdout stay inherited in a terminal so its questions still work. The `DRIZZLE_KIT_FAILED` code is exported.
+- c9d50cb: Without a terminal, `generateMigration` and `previewMigration` throw `MIGRATION_NEEDS_TERMINAL` when drizzle-kit needs to ask whether a column or table was renamed, instead of returning as if no migration were needed. drizzle-kit can't ask without a terminal, and exits 0 having written nothing. The `MIGRATION_NEEDS_TERMINAL` and `PUSH_NEEDS_TERMINAL` codes are exported.
+
+  `runDevMigration` (`drizzle-kit push`) throws `PUSH_NEEDS_TERMINAL`, leaving the database unchanged, when push needs to ask a question without a terminal: whether a column or table was renamed, or whether to drop data.
+
+- Updated dependencies [139413d]
+- Updated dependencies [40549de]
+- Updated dependencies [a5348b3]
+  - @bobbykim/manguito-cms-core@0.14.0
+
 ## 0.4.1
 
 ### Patch Changes
