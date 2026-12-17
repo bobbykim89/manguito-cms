@@ -1,5 +1,38 @@
 # @bobbykim/manguito-cms-cli
 
+## 0.15.0
+
+### Minor Changes
+
+- 4a0010f: A custom `admin.prefix` now works. The admin panel's API calls used to go to `<prefix>/api` while the server only served `/admin/api`, so signing in failed under `manguito start`, Lambda and Vercel, and `manguito dev` ignored the prefix and served the panel at `/admin`. Now the panel and its API both follow `admin.prefix` everywhere. Rebuild with `manguito build` to pick up the fix. On Vercel, also update the `vercel.json` rewrites and the static staging directory to the new prefix (docs/deployment/vercel.md).
+
+  Every command now checks the config's prefixes when it loads it: an `admin.prefix` that overlaps `api.prefix` or `/graphql`, including an `api.prefix` nested under the admin prefix that used to be accepted, stops `manguito build`, `validate` and `dev` with a guided error before anything is deployed or written to the database.
+
+### Patch Changes
+
+- 833ba70: GraphQL now works under `manguito start`: the server `manguito build` generates used to send `/graphql` and `/graphql/<version>` to the admin panel, which answered 404. Under `manguito dev`, versioned endpoints such as `/graphql/v1` reach the API instead of the admin panel. Both servers also match `api.prefix` only as whole path segments, so a prefix such as `/a` no longer sends admin pages to the API. Rebuild with `manguito build` to pick up the fix.
+- 2785582: `version:create`, `version:list`, `dev` and `build` now normalize `api.prefix` the way the server does. A config built without `createAPIAdapter`, such as one with `prefix: ''`, used to make the CLI print paths the server doesn't serve, and made `dev` and the built server send admin pages to the API.
+- 3aeb89e: `manguito migrate`, `manguito migrate --dry-run` and `manguito dev` now stop with drizzle-kit's error and exit 1 when drizzle-kit prints an error and exits 0, for example when the generated Drizzle schema doesn't compile. Before, `migrate` reported "No new migration files generated" and `dev` started on a database that didn't match the schema. A `dev` schema reload prints the error and keeps serving the last good schema.
+- 9d2bf8a: Without a terminal, `manguito migrate` and `manguito migrate --dry-run` exit 1 with `MIGRATION_NEEDS_TERMINAL` and how to fix it, instead of reporting success with no migration, when drizzle-kit needs to ask whether a column or table was renamed. `manguito dev` exits 1 at startup with `PUSH_NEEDS_TERMINAL` in the same case; a schema reload reports it and keeps serving the last good schema.
+- Updated dependencies [4a0010f]
+- Updated dependencies [833ba70]
+- Updated dependencies [2785582]
+- Updated dependencies [d48b751]
+- Updated dependencies [139413d]
+- Updated dependencies [139413d]
+- Updated dependencies [24d45a7]
+- Updated dependencies [40549de]
+- Updated dependencies [40549de]
+- Updated dependencies [40549de]
+- Updated dependencies [c9d50cb]
+- Updated dependencies [c2031fc]
+- Updated dependencies [a5348b3]
+- Updated dependencies [a5348b3]
+  - @bobbykim/manguito-cms-api@0.12.0
+  - @bobbykim/manguito-cms-db@0.5.0
+  - @bobbykim/manguito-cms-core@0.14.0
+  - @bobbykim/manguito-cms-admin@0.7.2
+
 ## 0.14.0
 
 ### Minor Changes

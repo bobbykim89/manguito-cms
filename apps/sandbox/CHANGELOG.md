@@ -1,5 +1,34 @@
 # sandbox
 
+## 0.0.38
+
+### Patch Changes
+
+- Updated dependencies [4a0010f]
+- Updated dependencies [4a0010f]
+- Updated dependencies [833ba70]
+- Updated dependencies [833ba70]
+- Updated dependencies [2785582]
+- Updated dependencies [2785582]
+- Updated dependencies [3aeb89e]
+- Updated dependencies [d48b751]
+- Updated dependencies [139413d]
+- Updated dependencies [139413d]
+- Updated dependencies [24d45a7]
+- Updated dependencies [40549de]
+- Updated dependencies [40549de]
+- Updated dependencies [40549de]
+- Updated dependencies [9d2bf8a]
+- Updated dependencies [c9d50cb]
+- Updated dependencies [c2031fc]
+- Updated dependencies [a5348b3]
+- Updated dependencies [a5348b3]
+  - @bobbykim/manguito-cms-api@0.12.0
+  - @bobbykim/manguito-cms-cli@0.15.0
+  - @bobbykim/manguito-cms-db@0.5.0
+  - @bobbykim/manguito-cms-core@0.14.0
+  - @bobbykim/manguito-cms-admin@0.7.2
+
 ## 0.0.37
 
 ### Patch Changes

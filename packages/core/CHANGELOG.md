@@ -1,5 +1,16 @@
 # @bobbykim/manguito-cms-core
 
+## 0.14.0
+
+### Minor Changes
+
+- 139413d: Adds the `INVALID_FILTER_VALUE` error code, for a list filter whose value doesn't fit its field's type.
+- 40549de: `StorageAdapter` gains an optional `keyFromUrl(url)`, which returns the storage key inside an address the adapter produced, or `null`. `CreateMediaInput` gains an optional `storage_key`. Both support media addresses being built from storage keys when media is read.
+
+### Patch Changes
+
+- a5348b3: The `VERSION_COLUMN_MISSING` message for a deleted type now says "newest created version" instead of "newest cut version", matching `manguito version:create`.
+
 ## 0.13.0
 
 ### Minor Changes
