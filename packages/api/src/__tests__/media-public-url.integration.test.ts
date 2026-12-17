@@ -142,3 +142,51 @@ describe('media routes build addresses from public_url', () => {
     }
   })
 })
+
+describe('embedded media over REST and GraphQL', () => {
+  let gqlApp: ReturnType<typeof createCmsApp>['app']
+  const slug = 'media-public-url-article'
+
+  beforeAll(async () => {
+    ;({ app: gqlApp } = createCmsApp({
+      storage: createLocalAdapter({ upload_dir: dir, public_url: PUBLIC_URL }),
+      registry: testParsedSchema,
+      db,
+      graphql: { enabled: true, maxDepth: 8, maxComplexity: 1000, graphiql: false, introspection: true },
+    }))
+    await db.execute(sql`DELETE FROM content_article WHERE slug = ${slug}`)
+  })
+
+  afterAll(async () => {
+    await db.execute(sql`DELETE FROM content_article WHERE slug = ${slug}`)
+  })
+
+  it('embeds the same public_url address over REST and GraphQL', async () => {
+    // MUTATION: the media branch of resolveRelationField skips present (both
+    // fail), or createRelationLoaders resolves with another adapter (GraphQL
+    // fails alone).
+    const mediaId = await insertLegacy('http://localhost:3000/uploads/image/embedded.png')
+    const created = await gqlApp.request('/admin/api/content/content--article', {
+      method: 'POST',
+      headers: { Cookie: cookie, 'content-type': 'application/json' },
+      body: JSON.stringify({ slug, title: 'T', body: '<p>b</p>', cover: mediaId, published: true }),
+    })
+    expect(created.status).toBe(201)
+
+    const expected = `${BUILT}image/embedded.png`
+    const rest = await gqlApp.request(`/api/blog/${slug}`)
+    expect(rest.status).toBe(200)
+    const restCover = ((await rest.json()) as { data: { cover: Media } }).data.cover
+    expect(restCover.url).toBe(expected)
+    expect('storage_key' in restCover).toBe(false)
+
+    const gql = await gqlApp.request('/graphql', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ query: `{ article(slug: "${slug}") { cover { url } } }` }),
+    })
+    const body = (await gql.json()) as { data?: { article: { cover: { url: string } } }; errors?: unknown }
+    expect(body.errors).toBeUndefined()
+    expect(body.data?.article.cover.url).toBe(expected)
+  })
+})

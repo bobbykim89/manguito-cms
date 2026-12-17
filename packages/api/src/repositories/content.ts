@@ -2,7 +2,7 @@ import crypto from 'node:crypto'
 import { sql, type SQL } from 'drizzle-orm'
 import type { DrizzlePostgresInstance } from '@bobbykim/manguito-cms-db'
 import { NOW } from '../db-now.js'
-import type { MediaReferenceCounter } from '../media-usage.js'
+import type { MediaRead } from '../relations.js'
 import type {
   ContentRepository,
   PaginatedResult,
@@ -32,8 +32,9 @@ export type ContentRepositoryOptions = {
    * compatibility: when absent, falls back to validating sort_by against
    * SORTABLE_FIELDS (labels), the pre-versioning behavior. */
   sortableColumns?: Set<string>
-  /** Fills reference_count on resolved media. Set by the public repos in app.ts. */
-  mediaCounter?: MediaReferenceCounter
+  /** Presents resolved media: its address and reference_count. Required when
+   *  relations include a media field. Set by the public repos in app.ts. */
+  media?: MediaRead
 }
 
 // ─── Helpers ──────────────────────────────────────────────────────────────────
@@ -134,7 +135,15 @@ export function createDrizzleContentRepository<T>(
   tableName: string,
   options: ContentRepositoryOptions = {}
 ): ContentRepository<T> {
-  const { relations = {}, publishedRelations = false, sortableColumns, mediaCounter } = options
+  const { relations = {}, publishedRelations = false, sortableColumns, media } = options
+  // A setup error: without it, embedded media would answer with its stored
+  // provider address rather than one built from its key.
+  if (!media && Object.values(relations).some((rel) => rel.type === 'media')) {
+    throw new Error('createDrizzleContentRepository: relations include media fields, so options.media is required')
+  }
+  // Only relations without media reach resolveRelationField when media is
+  // absent, and those never read it.
+  const mediaRead: MediaRead = media ?? { urls: { keyOf: () => null, present: (row) => row } }
 
   function tableRaw(): SQL {
     return sql.raw(quoteIdent(tableName))
@@ -158,7 +167,7 @@ export function createDrizzleContentRepository<T>(
     // included, populate bare IDs so the field is never silently dropped.
     for (const [fieldName, rel] of Object.entries(relations)) {
       if (rel.type === 'media') {
-        await resolveRelationField(db, rows, fieldName, rel, cache, publishedRelations, mediaCounter)
+        await resolveRelationField(db, rows, fieldName, rel, cache, mediaRead, publishedRelations)
       } else if (!include.includes(fieldName)) {
         await resolveRelationBareIds(db, rows, fieldName, rel)
       }
@@ -168,7 +177,7 @@ export function createDrizzleContentRepository<T>(
     for (const fieldName of include) {
       const rel = relations[fieldName]!
       if (rel.type !== 'media') {
-        await resolveRelationField(db, rows, fieldName, rel, cache, publishedRelations, mediaCounter)
+        await resolveRelationField(db, rows, fieldName, rel, cache, mediaRead, publishedRelations)
       }
     }
 

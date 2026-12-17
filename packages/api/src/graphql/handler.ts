@@ -1,6 +1,6 @@
 import { createYoga, isAsyncIterable, maskError, type Plugin } from 'graphql-yoga'
 import type { Handler } from 'hono'
-import type { SchemaRegistry, ContentRepository, VersionProjection } from '@bobbykim/manguito-cms-core'
+import type { SchemaRegistry, ContentRepository, VersionProjection, StorageAdapter } from '@bobbykim/manguito-cms-core'
 import type { DrizzlePostgresInstance } from '@bobbykim/manguito-cms-db'
 import type { ProgrammaticResolver } from '../programmatic/resolve.js'
 import { createCurrentFieldKeyMaps, type FieldKeyMap } from '../field-keys.js'
@@ -8,6 +8,7 @@ import type { GraphQLContext } from './context.js'
 import { buildGraphQLSchema } from './schema.js'
 import { buildVersionView, type VersionView } from './version-view.js'
 import { createRelationLoaders } from './dataloaders.js'
+import { createMediaUrlResolver } from '../media-url.js'
 import { createProgrammaticState } from './programmatic-loaders.js'
 import { buildArmorPlugin, introspectionPlugin } from './security.js'
 
@@ -65,6 +66,9 @@ export function createGraphQLHandler(
   fieldKeyMaps: Record<string, FieldKeyMap>,
   resolver: ProgrammaticResolver,
   db: DrizzlePostgresInstance,
+  // Media addresses are built from the same adapter the REST routes use, so
+  // GraphQL and REST agree (docs/adr/api/0016).
+  storage: StorageAdapter,
   options: ResolvedGraphQLOptions,
   // The view is built HERE, not in app.ts: the `.` entry must keep no static
   // import of anything under graphql/ (ADR api/0006), so app.ts passes the
@@ -100,6 +104,7 @@ export function createGraphQLHandler(
     maxComplexity: options.maxComplexity,
   })
 
+  const mediaUrls = createMediaUrlResolver(storage)
   const yoga = createYoga<Record<string, never>, GraphQLContext>({
     schema,
     graphqlEndpoint: versioning.endpoint ?? '/graphql',
@@ -119,7 +124,7 @@ export function createGraphQLHandler(
       registry,
       repos,
       resolver,
-      loaders: createRelationLoaders(db, registry),
+      loaders: createRelationLoaders(db, registry, mediaUrls),
       programmatic: createProgrammaticState(resolver),
     }),
   })
