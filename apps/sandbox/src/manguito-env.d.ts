@@ -9,7 +9,7 @@ declare module '@bobbykim/manguito-cms-core' {
         base_path_id: string
         blog_cards: unknown
         blog_desc: string
-        blog_hero_image: MediaValue | Omit<MediaValue, 'reference_count'> | null
+        blog_hero_image: MediaValue | null
         blog_link: unknown
         blog_meta_desc: string
         blog_meta_title: string
@@ -29,7 +29,7 @@ declare module '@bobbykim/manguito-cms-core' {
         base_path_id: string
         body: string | null
         created_at: string
-        hero_image: MediaValue | Omit<MediaValue, 'reference_count'> | null
+        hero_image: MediaValue | null
         id: string
         published: boolean
         slug: string
@@ -44,7 +44,7 @@ declare module '@bobbykim/manguito-cms-core' {
         base_path_id: string
         body: string | null
         created_at: string
-        hero_image: MediaValue | Omit<MediaValue, 'reference_count'> | null
+        hero_image: MediaValue | null
         id: string
         published: boolean
         slug: string

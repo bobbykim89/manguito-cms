@@ -116,7 +116,8 @@ describe('generateManguitoEnv', () => {
 
   it('types each field by its field type', () => {
     const out = lines(generateManguitoEnv(postRegistry()))
-    const media = "MediaValue | Omit<MediaValue, 'reference_count'>"
+    // MUTATION: keep the Omit union in MEDIA_TYPE.
+    const media = 'MediaValue'
     for (const line of [
       'title: string',
       'summary: string | null',
@@ -290,12 +291,11 @@ export const calc = programmaticField({ schema: 'content--post', field: 'calc' }
   const created: string = ctx.get('created_at')
   const hero = ctx.get('hero')
   const url: string | undefined = hero?.url
-  const count = hero && 'reference_count' in hero ? hero.reference_count : 0
   // @ts-expect-error not a field of content--post
   ctx.get('nope')
-  // @ts-expect-error GraphQL hands over media without reference_count
+  // @ts-expect-error MediaValue has no reference_count
   void hero?.reference_count
-  return \`\${title}\${summary ?? ''}\${kind}\${created}\${url ?? ''}\${count}\`
+  return \`\${title}\${summary ?? ''}\${kind}\${created}\${url ?? ''}\`
 })
 
 export const ext = programmaticField({

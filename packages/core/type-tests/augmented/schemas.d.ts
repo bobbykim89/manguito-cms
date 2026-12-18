@@ -1,7 +1,7 @@
 // What the CLI-generated manguito-env.d.ts does in a project: augment the
 // core interface so programmaticField types ctx from the schemas. Kept out of
 // core's own tsconfig so the main compilation sees the empty interface.
-// A hand fixture testing the type mechanics: the generator's real media type is the `MediaValue | Omit<MediaValue, 'reference_count'>` union, covered by the cli compile test.
+// A hand fixture testing the type mechanics: the generator's real media type is `MediaValue`, covered by the cli compile test.
 import type { MediaValue } from '../../src/index'
 
 declare module '../../src/index' {
