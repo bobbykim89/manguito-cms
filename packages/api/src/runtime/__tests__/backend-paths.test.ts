@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { isBackendPath } from '../backend-paths.js'
+import { isBackendPath, isAdminPanelPath } from '../backend-paths.js'
 
 // The dev server and the server `manguito build` generates both front two
 // things: the Hono app and the admin SPA. A backend path this predicate misses
@@ -74,5 +74,28 @@ describe('isBackendPath', () => {
     expect(isBackendPath('/admin/api/config', { apiPrefix: '/api', adminPrefix: '/admin' })).toBe(true)
     // MUTATION: drop the segment boundary on the admin root.
     expect(isBackendPath('/dashboard/apikeys', prefixes)).toBe(false)
+  })
+})
+
+// The Node server `manguito build` generates serves the admin panel for the
+// paths this predicate accepts (#181).
+describe('isAdminPanelPath', () => {
+  it('accepts the admin prefix itself and paths under it, with or without a query string', () => {
+    for (const path of ['/admin', '/admin/', '/admin/content/post', '/admin/assets/index.js', '/admin?x=1']) {
+      expect(isAdminPanelPath(path, '/admin'), path).toBe(true)
+    }
+  })
+
+  it('matches the admin prefix only as whole path segments', () => {
+    // MUTATION: bare `path.startsWith(adminPrefix)`, as the generated Node
+    // server had it. /administrator then gets the panel's index.html.
+    for (const path of ['/administrator', '/admin-foo', '/adminx/assets/a.js']) {
+      expect(isAdminPanelPath(path, '/admin'), path).toBe(false)
+    }
+  })
+
+  it('honours a custom admin prefix', () => {
+    expect(isAdminPanelPath('/dashboard/media', '/dashboard')).toBe(true)
+    expect(isAdminPanelPath('/admin/media', '/dashboard')).toBe(false)
   })
 })
