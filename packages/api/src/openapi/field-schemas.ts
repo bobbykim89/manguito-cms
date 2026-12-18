@@ -48,7 +48,7 @@ import {
 } from '../field-values.js'
 import { resolverKey } from '../programmatic/resolve.js'
 import { paragraphTypeOf } from '../relation-input.js'
-import { VALID_MEDIA_TYPES } from '../routes/media.js'
+import { VALID_MEDIA_TYPES } from '../media-types.js'
 
 // admin-row is the stored row: the admin list returns it, and so do the admin
 // write responses (POST, PATCH and the singleton PUT).
@@ -231,7 +231,7 @@ function fieldSchema(
     case 'image':
     case 'video':
     case 'file':
-      return surface === 'public' ? mediaItemSchema() : uuid()
+      return surface === 'public' ? publicMediaSchema() : uuid()
     case 'paragraph':
       return paragraphFieldSchema(field, registry, surface)
     case 'reference':
@@ -346,25 +346,30 @@ export function writeBodySchema(type: DocType, registry: SchemaRegistry, op: 'cr
     : body.partial().openapi(componentName(type.name, 'update'))
 }
 
-// A row of the media table, as the media routes and resolved media fields
-// return it.
+const mediaEntries = () => ({
+  id: uuid(),
+  type: z.enum([...VALID_MEDIA_TYPES]),
+  url: z.string(),
+  mime_type: z.string(),
+  alt: z.string().nullable(),
+  file_size: z.number().int(),
+  width: z.number().int().nullable(),
+  height: z.number().int().nullable(),
+  duration: z.number().int().nullable(),
+  created_at: systemTimestamp(),
+  updated_at: systemTimestamp(),
+})
+
+// A row of the media table, as the admin media routes return it: with the
+// derived reference_count (ADR api/0014).
 export function mediaItemSchema() {
-  return z
-    .strictObject({
-      id: uuid(),
-      type: z.enum([...VALID_MEDIA_TYPES]),
-      url: z.string(),
-      mime_type: z.string(),
-      alt: z.string().nullable(),
-      file_size: z.number().int(),
-      width: z.number().int().nullable(),
-      height: z.number().int().nullable(),
-      duration: z.number().int().nullable(),
-      reference_count: z.number().int(),
-      created_at: systemTimestamp(),
-      updated_at: systemTimestamp(),
-    })
-    .openapi('MediaItem')
+  return z.strictObject({ ...mediaEntries(), reference_count: z.number().int() }).openapi('MediaItem')
+}
+
+// A media field resolved in a public read: the media row without the reference
+// count, which public responses never carry (ADR api/0017).
+export function publicMediaSchema() {
+  return z.strictObject(mediaEntries()).openapi('PublicMedia')
 }
 
 // A user as the admin user routes SELECT it (routes/admin/users.ts): never the

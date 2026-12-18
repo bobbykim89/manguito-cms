@@ -40,8 +40,10 @@ function versionNumber(version: string): number {
  * above it was never cut. A retired version answering 404 would read as "wrong
  * URL" and send a pinned consumer hunting for a typo instead of upgrading.
  *
- * `not-a-version` is load-bearing, not defensive: media stays unversioned, so
- * the catch-all sees `/api/media/:id` too and must fall through for it.
+ * `not-a-version` is load-bearing, not defensive: the catch-all also sees
+ * every unmatched path under the prefix whose first segment isn't a version,
+ * such as `/api/media/:id` (removed, ADR api/0017), and must let it fall
+ * through to the app's NOT_FOUND rather than answer a version error.
  */
 export function classifyVersion(segment: string, model: BakedVersionModel): VersionClass {
   if (!VERSION_SEGMENT.test(segment)) return 'not-a-version'

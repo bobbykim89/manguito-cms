@@ -199,16 +199,18 @@ describe('media routes report the derived count', () => {
 })
 
 describe('media embedded in public content reads', () => {
-  it('embeds media in a public read with its derived count', async () => {
-    // MUTATION: embed the media row as stored, which has no count.
+  it('embeds media in a public read without a reference count', async () => {
+    // MUTATION: keep passing the counter to the public repositories. The
+    // embedded media then carries reference_count 2, which counts the second item.
     const x = await insertMedia()
     const p1 = await create({ photo: x })
     await create({ photo: x })
     const res = await app.request(`/api/${fx.basePath}/${p1.slug}`)
     expect(res.status).toBe(200)
-    const body = (await res.json()) as { data: { photo: { id: string; reference_count: number } } }
-    expect(body.data.photo.id).toBe(x)
-    expect(body.data.photo.reference_count).toBe(2)
+    const body = (await res.json()) as { data: { photo: Record<string, unknown> } }
+    expect(body.data.photo['id']).toBe(x)
+    expect(body.data.photo).not.toHaveProperty('reference_count')
+    expect(await count(x)).toBe(2) // the admin read still counts both
   })
 })
 

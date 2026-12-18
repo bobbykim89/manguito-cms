@@ -56,15 +56,13 @@ describe('createVersionedPaths', () => {
 describe('createPublicPaths', () => {
   it('keeps only the fixed surface, which never takes a version', () => {
     const p = createPublicPaths('/api')
-    expect(p.mediaCollection()).toBe('/api/media')
-    expect(p.mediaItem()).toBe('/api/media/:id')
     expect(p.openapi()).toBe('/api/openapi.json')
   })
 
   it('does not expose the schema-driven builders', () => {
-    // The split is the enforcement: versioning media must be unexpressible,
-    // not merely discouraged. If these ever reappear here, a caller can
-    // accidentally build a versioned media path again.
+    // The split is the enforcement: versioning the OpenAPI document must be
+    // unexpressible, not merely discouraged. If these ever reappear here, a
+    // caller can accidentally build a versioned fixed path.
     const p = createPublicPaths('/api') as Record<string, unknown>
     expect(p['collection']).toBeUndefined()
     expect(p['taxonomyCollection']).toBeUndefined()

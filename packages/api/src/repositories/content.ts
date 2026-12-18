@@ -32,8 +32,9 @@ export type ContentRepositoryOptions = {
    * compatibility: when absent, falls back to validating sort_by against
    * SORTABLE_FIELDS (labels), the pre-versioning behavior. */
   sortableColumns?: Set<string>
-  /** Presents resolved media: its address and reference_count. Required when
-   *  relations include a media field. Set by the public repos in app.ts. */
+  /** Presents resolved media: builds its address (no reference_count, ADR
+   *  api/0017). Required when relations include a media field. Set by the
+   *  public repos in app.ts. */
   media?: MediaRead
 }
 

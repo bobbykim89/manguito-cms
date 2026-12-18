@@ -62,8 +62,6 @@ export function assertPrefixesDoNotOverlap(apiPrefix: string, adminPrefix: strin
 
 /** The fixed public surface. Never versioned. */
 export type PublicPaths = {
-  mediaCollection(): string
-  mediaItem(): string
   openapi(): string
 }
 
@@ -77,8 +75,6 @@ export type VersionedPaths = {
 
 export function createPublicPaths(prefix: string): PublicPaths {
   return {
-    mediaCollection: () => `${prefix}/media`,
-    mediaItem: () => `${prefix}/media/:id`,
     openapi: () => `${prefix}/openapi.json`,
   }
 }

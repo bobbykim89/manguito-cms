@@ -33,10 +33,9 @@ describe('PAGINATION limits', () => {
     })
   })
 
-  it('the public and admin media lists refuse per_page above PAGINATION.MAX_PER_PAGE', async () => {
-    // MUTATION: change PAGINATION.MAX_PER_PAGE to 50 while a media handler keeps its own literal 100.
+  it('the admin media list refuses per_page above PAGINATION.MAX_PER_PAGE', async () => {
+    // MUTATION: change PAGINATION.MAX_PER_PAGE to 50 while the admin media handler keeps its own literal 100.
     const routes: Array<[string, (qs: string) => Promise<Response>]> = [
-      ['public media', (qs) => Promise.resolve(app.request(`/api/media?${qs}`))],
       ['admin media', (qs) => authenticatedRequest(app, 'admin', 'GET', `/admin/api/media?${qs}`)],
     ]
     for (const [name, call] of routes) {

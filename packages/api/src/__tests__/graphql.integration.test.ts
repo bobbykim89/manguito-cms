@@ -832,7 +832,7 @@ describe('graphql — non-live versions', () => {
   it('falls through for a segment that is not version-shaped', async () => {
     // Nothing else lives under /graphql today, but the guard must not claim a
     // non-version segment — the same order-independence the REST catch-all
-    // gives /api/media/:id.
+    // gives an unmatched path such as /api/media/:id.
     const res = await gqlPost(makeGraphqlApp(TWO_LIVE_MODEL), '/graphql/playground')
     expect(res.status).toBe(404)
     const text = await res.text()

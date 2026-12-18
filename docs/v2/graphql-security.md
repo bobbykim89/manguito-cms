@@ -115,12 +115,13 @@ The GraphQL endpoint is, like the rest of `/api/*`, **unauthenticated**. It sits
 entirely on the public surface; the authenticated `/admin/api/*` surface is
 untouched and gains no GraphQL.
 
-### Known limitation (carried over from REST)
+### Media addresses (carried over from REST)
 
-Media referenced by unpublished content remains reachable by direct storage URL —
-the same known limitation ADR api/0002 records for REST. GraphQL does not change
-this either way (it never surfaces unpublished content itself); gated media
-serving remains deferred.
+Media referenced only by unpublished content remains reachable by its direct
+storage address, as ADR api/0002 records for REST. #166 accepted this, and the
+public REST API no longer lists media (ADR api/0017). GraphQL has no media
+query and never surfaces unpublished content, so it exposes no more than REST
+does.
 
 ---
 

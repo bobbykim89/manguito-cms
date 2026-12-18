@@ -21,8 +21,8 @@ export type JsonValue =
 export interface ManguitoSchemas {}
 
 // A resolved media field as a resolver reads it: the public API's media
-// object (mediaItemSchema in api's openapi/field-schemas.ts, pinned by a type
-// test there). Timestamps reach a resolver as Postgres text
+// object (publicMediaSchema in api's openapi/field-schemas.ts, pinned by a type
+// test there), which carries no reference_count. Timestamps reach a resolver as Postgres text
 // ("2026-12-14 18:26:02.434881"), not ISO strings.
 export type MediaValue = {
   id: string
@@ -34,7 +34,6 @@ export type MediaValue = {
   width: number | null
   height: number | null
   duration: number | null
-  reference_count: number
   created_at: string
   updated_at: string
 }

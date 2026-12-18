@@ -6,16 +6,15 @@ import type { DrizzlePostgresInstance } from '@bobbykim/manguito-cms-db'
 import { NOW } from './db-now.js'
 import { hasSqlState } from './sql-state.js'
 import { paragraphTypeOf } from './relation-input.js'
-import type { MediaReferenceCounter } from './media-usage.js'
 import type { MediaUrlResolver } from './media-url.js'
 
 // ─── Relation persistence ─────────────────────────────────────────────────────
 //
 // Owns paragraph/junction/reference/media relation table SQL — both the write
 // side (persist/delete below) and the read side (descriptors + resolvers further
-// down). Media reference counts are not kept here: they are derived from the
-// stored rows when media is read (media-usage.ts). The repository's
-// resolveRows() drives the read resolvers.
+// down). Media reference counts are not kept here: the media repository derives
+// them (media-usage.ts), and media embedded in public reads carries none (ADR
+// api/0017). The repository's resolveRows() drives the read resolvers.
 
 export function quoteIdent(name: string): string {
   if (!/^[a-z][a-z0-9_-]*$/.test(name)) throw new Error(`Unsafe identifier: ${name}`)
@@ -411,9 +410,8 @@ export type JunctionRelationDef = {
 }
 
 /** How resolved media rows are presented: urls builds each address and drops
- *  storage_key; counter fills reference_count (GraphQL passes none, its Media
- *  type has no reference_count). */
-export type MediaRead = { urls: MediaUrlResolver; counter?: MediaReferenceCounter }
+ *  storage_key. Embedded media carries no reference_count (ADR api/0017). */
+export type MediaRead = { urls: MediaUrlResolver }
 
 export type MediaRelationDef = {
   type: 'media'
@@ -643,10 +641,11 @@ export async function resolveRelationField(
       const items = (result.rows as { id: string; url: string; storage_key?: string | null }[]).map(
         (row) => media.urls.present(row) as Record<string, unknown>
       )
-      // The stored column is never returned: counts are derived (media-usage.ts).
-      const counts = media.counter ? await media.counter.count(items.map((m) => m['id'] as string)) : null
       for (const item of items) {
-        if (counts) item['reference_count'] = counts.get(item['id'] as string) ?? 0
+        // A project that hasn't confirmed dropping the legacy column (#142)
+        // still has a stored reference_count, stale and counting drafts.
+        // Embedded media carries no count (ADR api/0017), so never return it.
+        delete item['reference_count']
         cache.set(`media:${item['id']}`, item)
       }
     }

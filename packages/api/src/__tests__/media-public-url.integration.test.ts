@@ -91,9 +91,6 @@ describe('media routes build addresses from public_url', () => {
     const id = await insertLegacy('http://localhost:3000/uploads/image/legacy.png')
     const adminRes = await admin('GET', `/admin/api/media/${id}`)
     expect(((await adminRes.json()) as { data: Media }).data.url).toBe(`${BUILT}image/legacy.png`)
-    const publicRes = await app.request(`/api/media/${id}`)
-    expect(publicRes.status).toBe(200)
-    expect(((await publicRes.json()) as { data: Media }).data.url).toBe(`${BUILT}image/legacy.png`)
   })
 
   it('lists media with built addresses', async () => {

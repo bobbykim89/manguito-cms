@@ -95,3 +95,38 @@ describe('createCmsApp — adminPrefix', () => {
     expect(build('/dashboard')).not.toThrow()
   })
 })
+
+describe('createCmsApp — not found', () => {
+  it('answers an unmatched path with the NOT_FOUND envelope', async () => {
+    // MUTATION: drop app.notFound. Hono answers with plain-text "404 Not Found".
+    const { app } = createCmsApp({ storage: mockStorage, registry: mockRegistry, db: mockDb })
+    const res = await app.request('/nowhere')
+    expect(res.status).toBe(404)
+    expect(await res.json()).toEqual({ ok: false, error: { code: 'NOT_FOUND', message: 'Not found' } })
+  })
+
+  it('still lets a route registered after createCmsApp answer', async () => {
+    // MUTATION: implement not-found as app.all('*', …) at the end of
+    // createCmsApp. The later route (as the Lambda/Vercel admin static route is)
+    // is then shadowed and this gets the 404.
+    const { app } = createCmsApp({ storage: mockStorage, registry: mockRegistry, db: mockDb })
+    app.get('/admin/*', (c) => c.text('panel'))
+    const res = await app.request('/admin/media')
+    expect(res.status).toBe(200)
+    expect(await res.text()).toBe('panel')
+  })
+
+  it.each([
+    ['/api', '/api/media'],
+    ['/api', '/api/media/00000000-0000-4000-8000-000000000000'],
+    ['/content-api', '/content-api/media'],
+  ])('has no public media route under %s: %s is NOT_FOUND', async (prefix, path) => {
+    // MUTATION: keep registerPublicMediaRoutes in createCmsApp. The list then
+    // answers 200, and the item reaches mockDb instead of the 404 envelope.
+    const { app } = createCmsApp({ storage: mockStorage, registry: mockRegistry, db: mockDb, prefix })
+    expect(app.routes.map((r) => r.path)).not.toContain(`${prefix}/media`)
+    const res = await app.request(path)
+    expect(res.status).toBe(404)
+    expect(((await res.json()) as { error: { code: string } }).error.code).toBe('NOT_FOUND')
+  })
+})

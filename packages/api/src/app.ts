@@ -5,7 +5,7 @@ import type { StorageAdapter, SchemaRegistry, ParsedContentType, ParsedTaxonomyT
 import type { DrizzlePostgresInstance } from '@bobbykim/manguito-cms-db'
 import { createCorsMiddleware } from './middleware/cors.js'
 import { createSecurityHeadersMiddleware } from './middleware/security-headers.js'
-import { errorHandler } from './middleware/error.js'
+import { errorHandler, notFoundHandler } from './middleware/error.js'
 import { createAuthMiddleware } from './middleware/auth.js'
 import { createMustChangePasswordCheck } from './middleware/must-change-password.js'
 import { createPermissionMiddleware, type AuthUser } from './middleware/permission.js'
@@ -14,7 +14,6 @@ import { resolveListRateLimit } from './middleware/rate-limit.js'
 import { buildRolesRegistry } from './auth/registry.js'
 import { createProgrammaticResolver, validateResolverBindings, type ResolverMap } from './programmatic/resolve.js'
 import { registerPublicContentRoutes } from './routes/content.js'
-import { registerPublicMediaRoutes } from './routes/media.js'
 import { registerAdminContentRoutes } from './routes/admin/content.js'
 import { registerAdminMediaRoutes } from './routes/admin/media.js'
 import { registerAuthRoutes } from './routes/admin/auth.js'
@@ -24,7 +23,6 @@ import { registerSchemaRoute } from './routes/admin/schema.js'
 import { createDrizzleContentRepository } from './repositories/content.js'
 import { buildRelationsMap } from './relations.js'
 import { createMediaRepository } from './repositories/media.js'
-import { createMediaReferenceCounter } from './media-usage.js'
 import { createMediaUrlResolver } from './media-url.js'
 import { createCurrentFieldKeyMaps, type FieldKeyMap } from './field-keys.js'
 import { SORTABLE_FIELDS } from './routes/query-params.js'
@@ -84,7 +82,7 @@ export interface ManguitoCmsAPIAdapter {
  * type. Mirrors `registerPublicContentRoutes`' own enumeration exactly,
  * because the deprecation-header middleware must attach to precisely these
  * paths — never a `${prefix}/*` wildcard, which would also catch
- * `/api/media` where "pin a version" is meaningless.
+ * `/api/openapi.json` where "pin a version" is meaningless.
  */
 function versionRoutePaths(registry: SchemaRegistry, paths: VersionedPaths): string[] {
   const out: string[] = [paths.collection('content'), paths.collection('taxonomy')]
@@ -157,6 +155,7 @@ export function createCmsApp(options: CreateCmsAppOptions): ManguitoCmsAPIAdapte
   // CORS for all routes
   app.use('*', createCorsMiddleware(cors ?? { origin: '*', enabled: true }))
   app.onError(errorHandler)
+  app.notFound(notFoundHandler)
 
   // Rate limiter for public list endpoints — threaded into route registrators,
   // applied only to paginated collection routes (not single-item lookups).
@@ -249,9 +248,6 @@ export function createCmsApp(options: CreateCmsAppOptions): ManguitoCmsAPIAdapte
   )
   const repos = { ...contentRepos, ...taxonomyRepos }
   const mediaRepo = createMediaRepository(db, registry, storage)
-  // Embedded media in public reads carry the derived count too. A counter holds
-  // no state, so this one and the media repository's are interchangeable.
-  const mediaCounter = createMediaReferenceCounter(db, registry)
   const mediaUrls = createMediaUrlResolver(storage)
 
   // ── Public repo factory ──────────────────────────────────────────────────────
@@ -275,7 +271,7 @@ export function createCmsApp(options: CreateCmsAppOptions): ManguitoCmsAPIAdapte
       relations: buildRelationsMap(type!.fields, registry),
       publishedRelations: true,
       sortableColumns,
-      media: { urls: mediaUrls, counter: mediaCounter },
+      media: { urls: mediaUrls },
     })
   }
 
@@ -367,9 +363,9 @@ export function createCmsApp(options: CreateCmsAppOptions): ManguitoCmsAPIAdapte
       successor: `${prefix}/${model.current}`,
     })
     // Header middleware registers on this pass's exact paths — never a
-    // ${prefix}/* wildcard, which would also catch /api/media where "pin a
-    // version" is meaningless, and would need a guard kept in sync with the
-    // catch-all's.
+    // ${prefix}/* wildcard, which would also catch /api/openapi.json where
+    // "pin a version" is meaningless, and would need a guard kept in sync with
+    // the catch-all's.
     if (headers !== null) {
       const attachDeprecationHeaders: MiddlewareHandler = async (c, next) => {
         await next()
@@ -385,9 +381,10 @@ export function createCmsApp(options: CreateCmsAppOptions): ManguitoCmsAPIAdapte
   }
 
   // Registered last. Only ever reached by a request that matched no live
-  // version's routes. `not-a-version` falls through, which is what protects
-  // /api/media/:id — order-independent rather than dependent on registration
-  // sequence.
+  // version's routes. `not-a-version` falls through, so an unmatched path
+  // whose first segment isn't a version (such as the removed /api/media/:id,
+  // ADR api/0017) reaches the app's NOT_FOUND instead of a version error —
+  // order-independent rather than dependent on registration sequence.
   //
   // That order-independence is specifically about a SEGMENT that merely
   // isn't version-shaped, like 'media'. A content type whose own
@@ -426,8 +423,6 @@ export function createCmsApp(options: CreateCmsAppOptions): ManguitoCmsAPIAdapte
           )
     })
   }
-
-  registerPublicMediaRoutes(app, mediaRepo, publicPaths, listRateLimit)
 
   // ── GraphQL (opt-in) ──────────────────────────────────────────────────────────
   //

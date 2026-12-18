@@ -113,20 +113,21 @@ describe('public responses match the public shapes', () => {
 
   it('a taxonomy list and item', async () => {
     // MUTATION: type a public media field as its id.
+    // MUTATION: keep the counter on public reads. The strict PublicMedia schema then rejects reference_count.
     await expectShape(await app.request(`/api/taxonomy/${fx.names.tag}`), 200, publicList(tag))
     await expectShape(await app.request(`/api/taxonomy/${fx.names.tag}/${ids.tagA}`), 200, publicItem(tag))
-  })
-
-  it('the media list and item', async () => {
-    // MUTATION: make duration non-nullable in mediaItemSchema. An image has
-    // no duration, so the seeded row's is null.
-    await expectShape(await app.request('/api/media'), 200, listEnvelope(mediaItemSchema()))
-    await expectShape(await app.request(`/api/media/${ids.media}`), 200, itemEnvelope(mediaItemSchema()))
   })
 })
 
 describe('admin responses match the admin shapes', () => {
   const base = `/admin/api/content/${fx.names.post}`
+
+  it('the media list and item', async () => {
+    // MUTATION: make duration non-nullable in mediaItemSchema. An image has
+    // no duration, so the seeded row's is null.
+    await expectShape(await authenticatedRequest(app, 'admin', 'GET', '/admin/api/media'), 200, listEnvelope(mediaItemSchema()))
+    await expectShape(await authenticatedRequest(app, 'admin', 'GET', `/admin/api/media/${ids.media}`), 200, itemEnvelope(mediaItemSchema()))
+  })
 
   it('the content list', async () => {
     // MUTATION: make admin-row include paragraph fields as required.

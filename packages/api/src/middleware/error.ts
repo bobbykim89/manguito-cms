@@ -1,4 +1,4 @@
-import type { ErrorHandler } from 'hono'
+import type { ErrorHandler, NotFoundHandler } from 'hono'
 import type { ErrorCode } from '@bobbykim/manguito-cms-core'
 
 const ERROR_STATUS_MAP: Partial<Record<ErrorCode, number>> = {
@@ -48,3 +48,10 @@ export const errorHandler: ErrorHandler = (err, c) => {
   const status = ERROR_STATUS_MAP[raw] ?? 500
   return c.json({ ok: false, error: { code: raw, message: err.message } }, status as Parameters<typeof c.json>[1])
 }
+
+// Every request no route matches, in the standard error envelope rather than
+// Hono's plain-text default. Routes registered after createCmsApp returns (the
+// Lambda and Vercel admin static route) still win: this runs only when nothing
+// matched.
+export const notFoundHandler: NotFoundHandler = (c) =>
+  c.json({ ok: false, error: { code: 'NOT_FOUND', message: 'Not found' } }, 404)

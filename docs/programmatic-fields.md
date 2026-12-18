@@ -134,7 +134,7 @@ declare module '@bobbykim/manguito-cms-core' {
       record: {
         base_path_id: string
         blog_desc: string
-        blog_hero_image: MediaValue | Omit<MediaValue, 'reference_count'> | null
+        blog_hero_image: MediaValue | null
         blog_title: string
         published: boolean
         slug: string
@@ -208,7 +208,7 @@ resolvers, such as a field that can be `null`.
 | `float` | `string` (a decimal reads back as text, `"4.5000"`) |
 | `boolean` | `boolean` |
 | `enum` | a union of its allowed values (`string` if none) |
-| `image`, `video`, `file` | `MediaValue \| Omit<MediaValue, 'reference_count'>` (GraphQL media has no `reference_count`) |
+| `image`, `video`, `file` | `MediaValue` (the media object public reads embed, without `reference_count`) |
 | `reference`, `paragraph` | `unknown` (REST and GraphQL hand over different things) |
 | system fields | `id`, `slug`, `base_path_id` and the other system text fields are `string`, `published` is `boolean`, `created_at` and `updated_at` are `string` |
 

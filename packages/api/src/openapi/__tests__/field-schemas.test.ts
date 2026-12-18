@@ -9,6 +9,7 @@ import {
   hasSlug,
   listEnvelope,
   mediaItemSchema,
+  publicMediaSchema,
   typeResponseSchema,
   writeBodySchema,
   type ResponseShape,
@@ -171,7 +172,7 @@ describe('relation fields by response shape', () => {
     ])
     const media = {
       id: randomUUID(), type: 'image', url: '/uploads/a.png', mime_type: 'image/png', alt: null,
-      file_size: 10, width: 1, height: 1, duration: null, reference_count: 1, created_at: NOW, updated_at: NOW,
+      file_size: 10, width: 1, height: 1, duration: null, created_at: NOW, updated_at: NOW,
     }
     const row = contentSys()
     expect(accepts(typeResponseSchema(type, registry, 'public-item'), { ...row, image: media })).toBe(true)
@@ -179,7 +180,10 @@ describe('relation fields by response shape', () => {
     expect(accepts(typeResponseSchema(type, registry, 'public-item'), { ...row, image: media.id })).toBe(false)
     expect(accepts(typeResponseSchema(type, registry, 'admin-item'), { ...row, image: media.id })).toBe(true)
     expect(accepts(typeResponseSchema(type, registry, 'admin-row'), { ...row, image: media })).toBe(false)
-    expect(accepts(mediaItemSchema(), media)).toBe(true)
+    // MUTATION: keep reference_count on public media (ADR api/0017).
+    expect(accepts(typeResponseSchema(type, registry, 'public-item'), { ...row, image: { ...media, reference_count: 1 } })).toBe(false)
+    expect(accepts(publicMediaSchema(), media)).toBe(true)
+    expect(accepts(mediaItemSchema(), { ...media, reference_count: 1 })).toBe(true)
   })
 
   it('rejects an undocumented key on a response row', () => {
@@ -414,7 +418,7 @@ describe('what the API really serves', () => {
       `${ofx.names.card}.included`,
       `${ofx.names.card}.admin-item`,
       `${ofx.names.card}.input`,
-      'MediaItem',
+      'PublicMedia',
     ]))
   })
 })

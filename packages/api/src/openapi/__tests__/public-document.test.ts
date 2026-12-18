@@ -20,7 +20,6 @@ const getOf = (d: typeof doc, path: string) => pathItem(d, path)['get']!
 
 const contentList = `/api/${fx.basePath}`
 const taxonomyList = `/api/taxonomy/${fx.names.tag}`
-const mediaList = '/api/media'
 
 // The `code` enum of an error response, read through the error envelope.
 function errorCodes(op: Operation, status: string): unknown {
@@ -34,7 +33,7 @@ describe('toOpenApiPath', () => {
   it("rewrites every ':param' segment into '{param}'", () => {
     // MUTATION: replace only the first ':param'. The second segment stays in Hono form.
     expect(toOpenApiPath('/api/a/:slug/b/:id')).toBe('/api/a/{slug}/b/{id}')
-    expect(toOpenApiPath('/api/media')).toBe('/api/media')
+    expect(toOpenApiPath('/api/content')).toBe('/api/content')
   })
 })
 
@@ -46,6 +45,7 @@ describe('buildPublicDocument', () => {
   })
 
   it('lists every public route under the prefix, in {param} form', () => {
+    // MUTATION: leave the media entries in buildPublicDocument.
     // MUTATION: build the post's collection path from its type name, as
     // core's removed `api.collection_path` did, instead of the app's path
     // builders. The post's paths then differ from what the
@@ -59,22 +59,19 @@ describe('buildPublicDocument', () => {
         `/api/${fx.singletonBasePath}`,
         taxonomyList,
         `${taxonomyList}/{id}`,
-        mediaList,
-        '/api/media/{id}',
       ].sort()
     )
   })
 
   it('gives each route only the query parameters its handler reads', () => {
     // MUTATION: document the taxonomy list with pagination only, as before
-    // #164, or the media list with the content list's parameters.
+    // #164.
     const names = (path: string) => (getOf(doc, path).parameters ?? []).map((p) => p.name).sort()
     expect(names(taxonomyList)).toEqual(['filter', 'include', 'page', 'per_page', 'sort_by', 'sort_order'])
     expect(names(contentList)).toEqual(['filter', 'include', 'page', 'per_page', 'sort_by', 'sort_order'])
     expect(names(`${contentList}/{slug}`)).toEqual(['include', 'slug'])
     expect(names(`/api/${fx.singletonBasePath}`)).toEqual([])
     expect(names(`${taxonomyList}/{id}`)).toEqual(['id', 'include'])
-    expect(names(mediaList)).toEqual(['page', 'per_page', 'type'])
   })
 
   it("orders the content list's parameters as the handler documents them", () => {
@@ -95,7 +92,6 @@ describe('buildPublicDocument', () => {
     // MUTATION: document `id` as a plain string. Ids are uuid columns.
     const param = (path: string, name: string) => getOf(doc, path).parameters!.find((p) => p.name === name)!.schema
     expect(param(`${taxonomyList}/{id}`, 'id')).toMatchObject({ type: 'string', format: 'uuid' })
-    expect(param('/api/media/{id}', 'id')).toMatchObject({ type: 'string', format: 'uuid' })
     expect(param(`${contentList}/{slug}`, 'slug')).toEqual({ type: 'string' })
   })
 
@@ -120,7 +116,7 @@ describe('buildPublicDocument', () => {
   // Every error response each route documents, exactly: the codes its handler
   // returns, by status, plus the limiter's 429 on the routes that carry it.
   const singleton = `/api/${fx.singletonBasePath}`
-  const LIMITED = ['/api/content', '/api/taxonomy', contentList, taxonomyList, mediaList]
+  const LIMITED = ['/api/content', '/api/taxonomy', contentList, taxonomyList]
   const ERRORS: Record<string, Record<string, string[]>> = {
     '/api/content': {},
     '/api/taxonomy': {},
@@ -129,13 +125,10 @@ describe('buildPublicDocument', () => {
     [singleton]: { 404: ['NOT_FOUND'] },
     [taxonomyList]: { 400: ['INVALID_PAGINATION', 'INVALID_SORT_FIELD', 'INVALID_FILTER_FIELD', 'INVALID_FILTER_VALUE', 'INVALID_INCLUDE_FIELD'] },
     [`${taxonomyList}/{id}`]: { 400: ['INVALID_INCLUDE_FIELD'], 404: ['NOT_FOUND'] },
-    [mediaList]: { 400: ['INVALID_PAGINATION'], 422: ['VALIDATION_ERROR'] },
-    '/api/media/{id}': { 404: ['NOT_FOUND'] },
   }
   const DESCRIPTIONS: Record<string, string> = {
     400: 'Invalid query parameters',
     404: 'Not found',
-    422: 'Validation error',
     429: 'Too many requests',
   }
 
@@ -149,7 +142,7 @@ describe('buildPublicDocument', () => {
   }
 
   it.each([false, true])("lists each route's error codes exactly (rateLimited: %s)", (rateLimited) => {
-    // MUTATION: drop media's 422 VALIDATION_ERROR; or swap the content item's
+    // MUTATION: drop the content list's INVALID_FILTER_VALUE; or swap the content item's
     // SLUG_NOT_FOUND for NOT_FOUND; or always add the 429 (the false case
     // then has one); or rate limit the singleton (the true case then has one).
     const built = buildPublicDocument({ ...input, rateLimited })
@@ -161,8 +154,8 @@ describe('buildPublicDocument', () => {
   })
 
   it('describes each error status by what it means', () => {
-    // MUTATION: label every non-404 error 'Invalid request'. The 422 and 429
-    // descriptions then fail.
+    // MUTATION: label every non-404 error 'Invalid request'. The 429
+    // description then fails.
     const limited = buildPublicDocument({ ...input, rateLimited: true })
     for (const path of Object.keys(ERRORS)) {
       const responses = getOf(limited, path).responses as Record<string, { description: string }>
@@ -174,16 +167,24 @@ describe('buildPublicDocument', () => {
 
   it('bounds per_page by the shared pagination limits', () => {
     // MUTATION: write the maximum as a literal 50 instead of PAGINATION.MAX_PER_PAGE.
-    for (const path of [contentList, taxonomyList, mediaList]) {
+    for (const path of [contentList, taxonomyList]) {
       const perPage = getOf(doc, path).parameters!.find((p) => p.name === 'per_page')!
       expect(perPage.schema, path).toMatchObject({ minimum: 1, maximum: PAGINATION.MAX_PER_PAGE, default: PAGINATION.DEFAULT_PER_PAGE })
     }
   })
 
+  it('describes embedded media without a reference count', () => {
+    // MUTATION: keep mediaItemSchema() for the public surface's media fields.
+    const schemas = (doc.components?.schemas ?? {}) as Record<string, { properties?: Record<string, unknown> }>
+    expect(schemas['MediaItem']).toBeUndefined()
+    expect(schemas['PublicMedia']!.properties).not.toHaveProperty('reference_count')
+    expect(schemas['PublicMedia']!.properties).toHaveProperty('url')
+  })
+
   it('says what a timestamp value looks like', () => {
     // MUTATION: drop the timestamp schema's description. A reader then sees
     // only a regex for values that are not ISO 8601.
-    const media = doc.components?.schemas?.['MediaItem'] as { properties: Record<string, { description?: string }> }
+    const media = doc.components?.schemas?.['PublicMedia'] as { properties: Record<string, { description?: string }> }
     expect(media.properties['created_at']!.description).toMatch(/without a time zone.*default ISO DateStyle/)
   })
 
@@ -194,7 +195,7 @@ describe('buildPublicDocument', () => {
   // they are UTC, and the admin read them as browser-local time.
   it('says system timestamps are UTC, and claims no zone for date fields', () => {
     const schemas = (doc.components?.schemas ?? {}) as Record<string, { properties?: Record<string, { description?: string }> }>
-    const media = schemas['MediaItem']!.properties!
+    const media = schemas['PublicMedia']!.properties!
     expect(media['created_at']!.description).toMatch(/\bUTC\b/)
     expect(media['updated_at']!.description).toMatch(/\bUTC\b/)
 
