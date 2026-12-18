@@ -1,7 +1,8 @@
 # OpenAPI Documents — Design
 
 **Date:** 2026-12-04
-**Status:** Implemented
+**Status:** Implemented. The public media routes and the public `MediaItem`
+it describes were removed later: see [ADR api/0017](../adr/api/0017-no-public-media-routes.md).
 **Issue:** [#68](https://github.com/bobbykim89/manguito-cms/issues/68)
 **Scope:** Serve real OpenAPI documents at `/api/openapi.json` and
 `/admin/api/openapi.json`. Build them at runtime from the parsed registry and the
@@ -77,7 +78,8 @@ reads. This design replaces the file instead.
 - **A browsable docs page.** No Swagger UI, Scalar or similar: the documents
   are JSON only. Phase 5 deferred Swagger UI to v2. This design defers it again.
 - **Versioned documents.** Per [ADR api/0012](../adr/api/0012-multi-version-public-api.md),
-  the document lists only the working schema's unversioned paths, plus media.
+  the document lists only the working schema's unversioned paths (plus media,
+  until ADR api/0017 removed the public media routes).
   No `/api/v1/...` paths and no document per version.
 - **GraphQL.** The GraphQL module has its own introspection.
 - **A public or static copy of the admin document.** It is only ever served at
@@ -107,7 +109,8 @@ role is refused, is worse than the stub. Every rule below serves that.
 - for each singleton (`only_one`) content type: `GET {prefix}/{default_base_path}`;
 - for each taxonomy type: `GET {prefix}/taxonomy/{type name}` (list) and
   `GET {prefix}/taxonomy/{type name}/{id}` (item);
-- media: `GET {prefix}/media` and `GET {prefix}/media/{id}`;
+- media: `GET {prefix}/media` and `GET {prefix}/media/{id}` (removed by
+  [ADR api/0017](../adr/api/0017-no-public-media-routes.md));
 - `GET {prefix}/openapi.json` itself is not listed.
 
 Paths use OpenAPI's `{param}` form. The app's `:param` form is converted at one
@@ -139,7 +142,8 @@ codes that route can return:
 - 404 on item routes and the singleton GET (`SLUG_NOT_FOUND` for a content
   item, `NOT_FOUND` otherwise);
 - 422 `VALIDATION_ERROR` on the media list, for a `type` that isn't `image`,
-  `video` or `file`. That is what its handler returns, not a 400;
+  `video` or `file`. That is what its handler returns, not a 400 (the public
+  media list is gone since ADR api/0017; the admin one keeps this);
 - 429 on the list and index routes, when rate limiting is configured.
 
 ## 5. The admin document: `/admin/api/openapi.json`
@@ -321,8 +325,8 @@ object and every reference as an id, which matches none of the shapes above.
 **Component names** are `{machine name}.{shape}`, for example
 `content--post.public-item`, `content--post.admin-row` and
 `paragraph--card.included`. Request bodies are `.create` and `.update`, and a
-paragraph inside a body is `.input`. The shared schemas are `MediaItem`,
-`User`, `CreatedUser`, `PresignedUpload` and `FilterValue`.
+paragraph inside a body is `.input`. The shared schemas are `MediaItem`
+(admin only since ADR api/0017; public reads embed `PublicMedia`), `User`, `CreatedUser`, `PresignedUpload` and `FilterValue`.
 
 ## 7. Building and caching
 

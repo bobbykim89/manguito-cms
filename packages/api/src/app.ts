@@ -363,9 +363,9 @@ export function createCmsApp(options: CreateCmsAppOptions): ManguitoCmsAPIAdapte
       successor: `${prefix}/${model.current}`,
     })
     // Header middleware registers on this pass's exact paths — never a
-    // ${prefix}/* wildcard, which would also catch /api/media where "pin a
-    // version" is meaningless, and would need a guard kept in sync with the
-    // catch-all's.
+    // ${prefix}/* wildcard, which would also catch /api/openapi.json where
+    // "pin a version" is meaningless, and would need a guard kept in sync with
+    // the catch-all's.
     if (headers !== null) {
       const attachDeprecationHeaders: MiddlewareHandler = async (c, next) => {
         await next()
@@ -381,9 +381,10 @@ export function createCmsApp(options: CreateCmsAppOptions): ManguitoCmsAPIAdapte
   }
 
   // Registered last. Only ever reached by a request that matched no live
-  // version's routes. `not-a-version` falls through, which is what protects
-  // /api/media/:id — order-independent rather than dependent on registration
-  // sequence.
+  // version's routes. `not-a-version` falls through, so an unmatched path
+  // whose first segment isn't a version (such as the removed /api/media/:id,
+  // ADR api/0017) reaches the app's NOT_FOUND instead of a version error —
+  // order-independent rather than dependent on registration sequence.
   //
   // That order-independence is specifically about a SEGMENT that merely
   // isn't version-shaped, like 'media'. A content type whose own

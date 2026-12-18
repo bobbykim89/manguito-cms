@@ -15,12 +15,12 @@ import type {
 //   - REST: respondItem / respondList (api routes/content.ts) hand the
 //     resolver projectRow(row, …) of a row from the public repository, whose
 //     resolveRows (repositories/content.ts) always resolves media
-//     (resolveRelationField, with the media reference counter), leaves a
+//     (resolveRelationField), leaves a
 //     reference column as its id and a paragraph or many-to-many field as bare
 //     ids (resolveRelationBareIds), or resolves them to rows on `?include=`.
 //   - GraphQL: buildProgrammaticRecord (api graphql/resolvers.ts) copies the
 //     parent row, resolves media through the relation dataloaders
-//     (resolveRelationField WITHOUT the counter), and maps it with toLabels. A
+//     (resolveRelationField), and maps it with toLabels. A
 //     reference holds its id, or its target row when a sibling field's loader
 //     already resolved it in place on the parent; a paragraph or many-to-many
 //     field is absent unless such a loader ran first.
