@@ -16,4 +16,4 @@ The API is split by prefix. `/api/*` is public, unauthenticated, and **always** 
 ## Consequences
 
 - Setting `published: true` triggers server-side required-field validation (`PUBLISH_VALIDATION_ERROR`) independently of the admin panel — any client gets the same enforcement; unpublishing skips validation so an editor can always pull content down.
-- **Known limitation:** media referenced by unpublished content is still reachable by direct URL (media is served straight from storage, not proxied) — gated media serving is deferred to v2.
+- **Accepted:** media referenced only by unpublished content stays reachable by its direct address (media is served straight from storage, not proxied). #166 accepted this: writers paste direct file links into content, and those links must keep working. Storage keys are random UUIDs, and the public API no longer lists media ([ADR 0017](0017-no-public-media-routes.md)), so a draft-only file can't be found from the API.

@@ -30,16 +30,12 @@ maps in their place.
 
 ## 2. Security
 
-### Gated media serving
-
-Media referenced only by unpublished content is still reachable by its direct
-storage URL. Neither REST nor GraphQL surfaces unpublished content, but the
-storage URL is public. This is the one open privacy gap.
-
-Recorded in: [ADR api/0002](../adr/api/0002-public-admin-split.md),
-[graphql-security.md, "Known limitation"](graphql-security.md),
-[GraphQL user guide, "Limitations"](../graphql.md#limitations).
-Tracked in [#166](https://github.com/bobbykim89/manguito-cms/issues/166).
+Nothing open. Gated media serving (#166) was closed as accepted: media
+addresses stay public because writers paste them into content. The public
+media list, which handed out every address, was removed
+([ADR api/0017](../adr/api/0017-no-public-media-routes.md)), and adapters can
+serve media from your own domain with `public_url`
+([ADR api/0016](../adr/api/0016-media-url-built-on-read.md)).
 
 ## 3. Feature candidates
 
@@ -100,9 +96,8 @@ conforming in [ADR 0001](../adr/0001-throw-vs-result-boundary.md).
 
 ## Suggested order
 
-1. One feature, chosen by need. The two that fit the project's own
-   priorities: the shared programmatic cache (Lambda) and gated media serving
-   (privacy).
+1. One feature, chosen by need. The one that fits the project's own
+   priorities: the shared programmatic cache (Lambda).
 
 Everything else waits until someone asks for it, as the versioning design
 already says of its own deferrals.

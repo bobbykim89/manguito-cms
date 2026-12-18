@@ -31,7 +31,7 @@ A column the working schema no longer exposes but an older live version still se
 _Avoid_: legacy column
 
 **Versioned surface**:
-Content and taxonomy routes carry a version segment — `/api/v1/blog`, `/api/v3/blog` — serving the same database row under different field names, one prefix per live version. Media and the OpenAPI document never do: `MediaItem` is a fixed shape the schema never touches, so a version segment on it would duplicate byte-identical routes per live version, and the OpenAPI document is not versioned: it lists only the unversioned paths of the working schema. `PublicPaths` (fixed) and `VersionedPaths` (schema-driven) are separate types for exactly this reason — the split makes versioning media unexpressible, not merely discouraged.
+Content and taxonomy routes carry a version segment — `/api/v1/blog`, `/api/v3/blog` — serving the same database row under different field names, one prefix per live version. The OpenAPI document never does: it is not versioned, and lists only the unversioned paths of the working schema. Media has no public routes at all; it reaches the public API only embedded in content and taxonomy responses (ADR api/0017). `PublicPaths` (fixed) and `VersionedPaths` (schema-driven) are separate types for exactly this reason — the split makes versioning the fixed surface unexpressible, not merely discouraged.
 _Avoid_: version prefix, API versioning (unqualified)
 
 **Unversioned path**:
