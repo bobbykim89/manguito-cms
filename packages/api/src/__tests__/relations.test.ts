@@ -67,6 +67,22 @@ describe('resolveRelationField with a divergent media field', () => {
 // a row it has already visited. The same row object really does arrive twice
 // — target rows are cached by `table:id` so two parents share one object, and
 // the GraphQL dataloaders do not memoize by parent identity.
+describe('resolveRelationField media presentation', () => {
+  it('drops a stored reference_count column from embedded media', async () => {
+    // A project upgraded from a version whose media table had reference_count
+    // keeps the column until it confirms the DROP COLUMN migration (#142), and
+    // `SELECT *` returns it. Embedded media carries no count (ADR api/0017).
+    // MUTATION: remove the reference_count delete in the media branch. The
+    // stale stored value 7 then reaches the resolved object.
+    const rows = [{ id: 'c1', hero: 'm1' }]
+    const db = mediaDb([{ id: 'm1', url: '/uploads/a.png', reference_count: 7 }])
+
+    await resolveRelationField(db, rows, 'hero', { type: 'media', fk_column: 'hero' }, new Map(), MEDIA)
+
+    expect(rows[0]).toEqual({ id: 'c1', hero: { id: 'm1', url: '/uploads/a.png' } })
+  })
+})
+
 describe('resolveRelationField is idempotent', () => {
   it('keeps a resolved media value across a second pass (divergent label)', async () => {
     const rows = [{ id: 'c1', blog_hero_image: 'm1' }]

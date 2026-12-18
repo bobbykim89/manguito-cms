@@ -641,7 +641,13 @@ export async function resolveRelationField(
       const items = (result.rows as { id: string; url: string; storage_key?: string | null }[]).map(
         (row) => media.urls.present(row) as Record<string, unknown>
       )
-      for (const item of items) cache.set(`media:${item['id']}`, item)
+      for (const item of items) {
+        // A project that hasn't confirmed dropping the legacy column (#142)
+        // still has a stored reference_count, stale and counting drafts.
+        // Embedded media carries no count (ADR api/0017), so never return it.
+        delete item['reference_count']
+        cache.set(`media:${item['id']}`, item)
+      }
     }
     for (const row of pending) {
       const fkVal = row[rel.fk_column] as string
