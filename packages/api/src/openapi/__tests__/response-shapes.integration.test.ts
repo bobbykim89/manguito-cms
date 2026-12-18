@@ -113,6 +113,7 @@ describe('public responses match the public shapes', () => {
 
   it('a taxonomy list and item', async () => {
     // MUTATION: type a public media field as its id.
+    // MUTATION: keep the counter on public reads. The strict PublicMedia schema then rejects reference_count.
     await expectShape(await app.request(`/api/taxonomy/${fx.names.tag}`), 200, publicList(tag))
     await expectShape(await app.request(`/api/taxonomy/${fx.names.tag}/${ids.tagA}`), 200, publicItem(tag))
   })

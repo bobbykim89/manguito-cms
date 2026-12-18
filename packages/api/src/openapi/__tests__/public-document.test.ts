@@ -173,10 +173,18 @@ describe('buildPublicDocument', () => {
     }
   })
 
+  it('describes embedded media without a reference count', () => {
+    // MUTATION: keep mediaItemSchema() for the public surface's media fields.
+    const schemas = (doc.components?.schemas ?? {}) as Record<string, { properties?: Record<string, unknown> }>
+    expect(schemas['MediaItem']).toBeUndefined()
+    expect(schemas['PublicMedia']!.properties).not.toHaveProperty('reference_count')
+    expect(schemas['PublicMedia']!.properties).toHaveProperty('url')
+  })
+
   it('says what a timestamp value looks like', () => {
     // MUTATION: drop the timestamp schema's description. A reader then sees
     // only a regex for values that are not ISO 8601.
-    const media = doc.components?.schemas?.['MediaItem'] as { properties: Record<string, { description?: string }> }
+    const media = doc.components?.schemas?.['PublicMedia'] as { properties: Record<string, { description?: string }> }
     expect(media.properties['created_at']!.description).toMatch(/without a time zone.*default ISO DateStyle/)
   })
 
@@ -187,7 +195,7 @@ describe('buildPublicDocument', () => {
   // they are UTC, and the admin read them as browser-local time.
   it('says system timestamps are UTC, and claims no zone for date fields', () => {
     const schemas = (doc.components?.schemas ?? {}) as Record<string, { properties?: Record<string, { description?: string }> }>
-    const media = schemas['MediaItem']!.properties!
+    const media = schemas['PublicMedia']!.properties!
     expect(media['created_at']!.description).toMatch(/\bUTC\b/)
     expect(media['updated_at']!.description).toMatch(/\bUTC\b/)
 
