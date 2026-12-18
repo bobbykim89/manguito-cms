@@ -5,11 +5,10 @@
 // surface carries a version segment.
 //
 // The two shapes are separate types on purpose. Content and taxonomy are
-// schema-driven and therefore versioned; media and the OpenAPI document are
-// not — MediaItem is a fixed shape the schema never touches, so a version
-// segment would duplicate byte-identical routes per live version. Keeping them
-// in different types makes versioning media UNEXPRESSIBLE rather than merely
-// discouraged.
+// schema-driven and therefore versioned; the OpenAPI document is not, so a
+// version segment would duplicate one document per live version. Keeping them
+// in different types makes a versioned fixed route UNEXPRESSIBLE rather than
+// merely discouraged. There are no public media routes (ADR api/0017).
 
 function normalizeWithDefault(prefix: string | undefined, fallback: string): string {
   if (prefix === undefined) return fallback
@@ -35,23 +34,52 @@ export function isUnder(path: string, prefix: string): boolean {
 /** GraphQL is mounted outside `api.prefix`: `/graphql`, and `/graphql/<version>` per live version. */
 export const GRAPHQL_ROOT = '/graphql'
 
+/** Where uploaded files are served: the local storage adapter builds
+ *  `<public_url>/uploads/<key>`, and `manguito dev` and the Node server
+ *  `manguito build` generates serve `/uploads/...` before anything else. */
+export const UPLOADS_ROOT = '/uploads'
+
 /**
- * The refusal message when the admin panel (and its API under
- * `<adminPrefix>/api`) would share paths with the public API or GraphQL, or
- * null when the prefixes are clear. Takes normalized prefixes. The CLI checks
- * this when it loads the config, so a bad pair stops `manguito build` rather
- * than the deployed server.
+ * The refusal message when two surfaces would share paths, or null when the
+ * prefixes are clear. Takes normalized prefixes. Refused:
+ * - the admin panel (and its API under `<adminPrefix>/api`) overlapping the
+ *   public API or GraphQL;
+ * - the admin prefix or the api prefix overlapping `/uploads` (#182).
+ *
+ * The CLI checks this when it loads the config, so a bad pair stops
+ * `manguito build` rather than the deployed server.
  */
 export function findPrefixOverlap(apiPrefix: string, adminPrefix: string): string | null {
-  const overlaps = (admin: string) =>
-    isUnder(admin, apiPrefix) || isUnder(apiPrefix, admin) || isUnder(admin, GRAPHQL_ROOT)
-  if (!overlaps(adminPrefix)) return null
-  // Suggest the default only when following the suggestion clears this error.
-  const example = overlaps('/admin') ? '' : ', such as "/admin"'
-  return (
-    `admin.prefix "${adminPrefix}" overlaps api.prefix "${apiPrefix}" or "${GRAPHQL_ROOT}". ` +
-    `Choose an admin prefix outside both${example}.`
-  )
+  const clash = (a: string, b: string) => isUnder(a, b) || isUnder(b, a)
+  const adminHitsApi = (admin: string) => clash(admin, apiPrefix) || isUnder(admin, GRAPHQL_ROOT)
+  const adminHitsUploads = (admin: string) => clash(admin, UPLOADS_ROOT)
+  const apiHitsUploads = clash(apiPrefix, UPLOADS_ROOT)
+  // Suggest a default only when following the suggestion clears every refusal.
+  const adminExample =
+    adminHitsApi('/admin') || adminHitsUploads('/admin') || apiHitsUploads ? '' : ', such as "/admin"'
+
+  if (adminHitsApi(adminPrefix)) {
+    return (
+      `admin.prefix "${adminPrefix}" overlaps api.prefix "${apiPrefix}" or "${GRAPHQL_ROOT}". ` +
+      `Choose an admin prefix outside both${adminExample}.`
+    )
+  }
+  if (adminHitsUploads(adminPrefix)) {
+    return (
+      `admin.prefix "${adminPrefix}" overlaps "${UPLOADS_ROOT}", where the server serves uploaded files. ` +
+      `Choose an admin prefix outside it${adminExample}.`
+    )
+  }
+  if (apiHitsUploads) {
+    // The admin prefix already clears /graphql and /uploads here, so "/api"
+    // works unless the admin prefix overlaps it.
+    const apiExample = clash(adminPrefix, '/api') ? '' : ', such as "/api"'
+    return (
+      `api.prefix "${apiPrefix}" overlaps "${UPLOADS_ROOT}", where the server serves uploaded files. ` +
+      `Choose an api prefix outside it${apiExample}.`
+    )
+  }
+  return null
 }
 
 /** Throws `findPrefixOverlap`'s message. A fatal setup error: both prefixes come from the project's config. */

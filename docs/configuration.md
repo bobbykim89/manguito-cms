@@ -139,7 +139,8 @@ api: createAPIAdapter({
 })
 ```
 
-- `prefix` — API route prefix. Defaults to `'/api'`.
+- `prefix` — API route prefix. Defaults to `'/api'`. It must not overlap
+  `/uploads`, where the server serves uploaded files.
 - `media.max_file_size` — max upload size in bytes. **Has no default** — if
   omitted, uploads are not size-capped by the API adapter. Set an explicit
   value (e.g. `4 * 1024 * 1024` for 4 MiB) to enforce a limit.
@@ -172,8 +173,9 @@ admin: createAdminAdapter({ prefix: '/admin' })
 
 - `prefix` — admin panel route prefix. Defaults to `'/admin'`. The admin API
   moves with it, to `<prefix>/api` (`/admin/api` by default), and so does the
-  refresh cookie's path. It must not overlap `api.prefix` or `/graphql`: for
-  example, `prefix: '/api'` next to `api.prefix: '/api'` is refused at startup.
+  refresh cookie's path. It must not overlap `api.prefix`, `/graphql` or
+  `/uploads`: for example, `prefix: '/api'` next to `api.prefix: '/api'` is
+  refused at startup.
   Changing it needs a rebuild (`manguito build`), since the admin panel is
   compiled with it.
 
