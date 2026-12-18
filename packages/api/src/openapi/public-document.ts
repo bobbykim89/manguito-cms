@@ -1,20 +1,18 @@
 // The public OpenAPI document (spec docs/v2/openapi-docs.md §4): every public
 // GET route the app registers, unversioned, built from the same path builders
 // the routes use. Each route lists exactly the query parameters and error
-// codes its handler reads and returns (routes/content.ts, routes/media.ts).
+// codes its handler reads and returns (routes/content.ts).
 import { OpenAPIHono, z, type RouteConfig } from '@hono/zod-openapi'
 import type { ParsedContentType, ParsedTaxonomyType } from '@bobbykim/manguito-cms-core'
-import { createPublicPaths, createVersionedPaths } from '../paths.js'
+import { createVersionedPaths } from '../paths.js'
 import { RELATION_FIELD_TYPES } from '../routes/query-params.js'
-import { VALID_MEDIA_TYPES } from '../routes/media.js'
-import { itemEnvelope, listEnvelope, mediaItemSchema, typeResponseSchema } from './field-schemas.js'
+import { itemEnvelope, listEnvelope, typeResponseSchema } from './field-schemas.js'
 import {
   contentIndexEntry,
   errorResponse,
   idParams,
   json,
   listQueryParams,
-  pagination,
   taxonomyIndexEntry,
   toOpenApiPath,
   type Codes,
@@ -28,7 +26,6 @@ import {
 const ERROR_DESCRIPTIONS = {
   400: 'Invalid query parameters',
   404: 'Not found',
-  422: 'Validation error',
   429: 'Too many requests',
 } as const
 type ErrorStatus = Exclude<keyof typeof ERROR_DESCRIPTIONS, 429>
@@ -69,7 +66,6 @@ const slugParams = z.object({ slug: z.string() })
 export function buildPublicDocument(input: DocumentInput): OpenApiDocument {
   const { registry, prefix, rateLimited, programmaticReturns } = input
   const paths = createVersionedPaths(prefix, null)
-  const fixed = createPublicPaths(prefix)
   const api = new OpenAPIHono()
 
   const get = (path: string, tag: string, summary: string, rest: Pick<RouteConfig, 'request' | 'responses'>) =>
@@ -122,19 +118,6 @@ export function buildPublicDocument(input: DocumentInput): OpenApiDocument {
       ),
     })
   }
-
-  get(fixed.mediaCollection(), 'Media', 'List media items', {
-    request: { query: z.object({ ...pagination, type: z.enum([...VALID_MEDIA_TYPES]).optional() }) },
-    responses: responses(
-      listEnvelope(mediaItemSchema()),
-      { 400: ['INVALID_PAGINATION'], 422: ['VALIDATION_ERROR'] },
-      rateLimited
-    ),
-  })
-  get(fixed.mediaItem(), 'Media', 'Get a media item by id', {
-    request: { params: idParams },
-    responses: responses(itemEnvelope(mediaItemSchema()), { 404: ['NOT_FOUND'] }),
-  })
 
   return api.getOpenAPIDocument({
     openapi: '3.0.3',

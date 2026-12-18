@@ -14,7 +14,6 @@ import { resolveListRateLimit } from './middleware/rate-limit.js'
 import { buildRolesRegistry } from './auth/registry.js'
 import { createProgrammaticResolver, validateResolverBindings, type ResolverMap } from './programmatic/resolve.js'
 import { registerPublicContentRoutes } from './routes/content.js'
-import { registerPublicMediaRoutes } from './routes/media.js'
 import { registerAdminContentRoutes } from './routes/admin/content.js'
 import { registerAdminMediaRoutes } from './routes/admin/media.js'
 import { registerAuthRoutes } from './routes/admin/auth.js'
@@ -84,7 +83,7 @@ export interface ManguitoCmsAPIAdapter {
  * type. Mirrors `registerPublicContentRoutes`' own enumeration exactly,
  * because the deprecation-header middleware must attach to precisely these
  * paths — never a `${prefix}/*` wildcard, which would also catch
- * `/api/media` where "pin a version" is meaningless.
+ * `/api/openapi.json` where "pin a version" is meaningless.
  */
 function versionRoutePaths(registry: SchemaRegistry, paths: VersionedPaths): string[] {
   const out: string[] = [paths.collection('content'), paths.collection('taxonomy')]
@@ -427,8 +426,6 @@ export function createCmsApp(options: CreateCmsAppOptions): ManguitoCmsAPIAdapte
           )
     })
   }
-
-  registerPublicMediaRoutes(app, mediaRepo, publicPaths, listRateLimit)
 
   // ── GraphQL (opt-in) ──────────────────────────────────────────────────────────
   //

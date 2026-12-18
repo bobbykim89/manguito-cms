@@ -216,8 +216,9 @@ describe('classifyVersion', () => {
   })
 
   it('classifies a non-version segment as not-a-version', () => {
-    // This is what protects /api/media/:id from the catch-all. Without it the
-    // catch-all would answer 404 VERSION_NOT_FOUND for every media request.
+    // This is what lets an unmatched non-version path such as /api/media/:id
+    // fall through the catch-all to NOT_FOUND. Without it the catch-all would
+    // answer 404 VERSION_NOT_FOUND for every such request.
     expect(classifyVersion('media', MODEL)).toBe('not-a-version')
     expect(classifyVersion('v', MODEL)).toBe('not-a-version')
     expect(classifyVersion('vX', MODEL)).toBe('not-a-version')

@@ -124,25 +124,6 @@ beforeAll(async () => {
     )
   `))
 
-  // System media table — shared with other suites (see admin.integration.test.ts),
-  // needed here only so GET /api/media/:id has somewhere to look for the catch-all
-  // fall-through test.
-  await db.execute(sql.raw(`
-    CREATE TABLE IF NOT EXISTS media (
-      id              UUID PRIMARY KEY DEFAULT gen_random_uuid(),
-      type            VARCHAR(50)      NOT NULL DEFAULT 'image',
-      url             VARCHAR(2048)    NOT NULL,
-      mime_type       VARCHAR(255)     NOT NULL,
-      alt             VARCHAR(255),
-      file_size       INTEGER          NOT NULL,
-      width           INTEGER,
-      height          INTEGER,
-      duration        INTEGER,
-      created_at      TIMESTAMP        NOT NULL DEFAULT NOW(),
-      updated_at      TIMESTAMP        NOT NULL DEFAULT NOW()
-    )
-  `))
-
   await db.execute(sql.raw(`
     INSERT INTO "${BLOG_TABLE}" (slug, published, blog_title)
     VALUES ('hello-world', true, 'Hello')
@@ -237,15 +218,12 @@ describe('versioned routes — integration', () => {
     expect(body.error.code).toBe('VERSION_NOT_FOUND')
   })
 
-  it('does not swallow /api/media/:id', async () => {
-    // The catch-all matches ${prefix}/:version/*, so it sees this too. 'media'
-    // is not version-shaped, so it must fall through to the media route. A 404
-    // is fine here — that id does not exist — but the CODE must not be a
-    // version error, which is what would prove the catch-all ate the request.
+  it('answers /api/media/:id with NOT_FOUND, not a version error, when versions are live', async () => {
+    // MUTATION: make classifyVersion answer 'unknown' for 'media'. The
+    // catch-all then answers VERSION_NOT_FOUND instead of falling through.
     const res = await makeApp(TWO_LIVE).request('/api/media/00000000-0000-0000-0000-000000000000')
-    const body = await res.json().catch(() => ({}))
-    expect(body?.error?.code).not.toBe('VERSION_NOT_FOUND')
-    expect(body?.error?.code).not.toBe('VERSION_RETIRED')
+    expect(res.status).toBe(404)
+    expect(((await res.json()) as { error: { code: string } }).error.code).toBe('NOT_FOUND')
   })
 
   it('omits deprecation headers entirely when only one version is live', async () => {

@@ -115,4 +115,18 @@ describe('createCmsApp — not found', () => {
     expect(res.status).toBe(200)
     expect(await res.text()).toBe('panel')
   })
+
+  it.each([
+    ['/api', '/api/media'],
+    ['/api', '/api/media/00000000-0000-4000-8000-000000000000'],
+    ['/content-api', '/content-api/media'],
+  ])('has no public media route under %s: %s is NOT_FOUND', async (prefix, path) => {
+    // MUTATION: keep registerPublicMediaRoutes in createCmsApp. The list then
+    // answers 200, and the item reaches mockDb instead of the 404 envelope.
+    const { app } = createCmsApp({ storage: mockStorage, registry: mockRegistry, db: mockDb, prefix })
+    expect(app.routes.map((r) => r.path)).not.toContain(`${prefix}/media`)
+    const res = await app.request(path)
+    expect(res.status).toBe(404)
+    expect(((await res.json()) as { error: { code: string } }).error.code).toBe('NOT_FOUND')
+  })
 })

@@ -22,7 +22,7 @@ import type {
   SchemaRegistry,
 } from '@bobbykim/manguito-cms-core'
 import { createAdminPaths, type AdminPaths } from '../paths.js'
-import { VALID_MEDIA_TYPES } from '../routes/media.js'
+import { VALID_MEDIA_TYPES } from '../media-types.js'
 import {
   createdUserSchema,
   itemEnvelope,

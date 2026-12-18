@@ -38,7 +38,7 @@ describe('a non-uuid id', () => {
     // request then reaches Postgres and answers 500 INTERNAL_ERROR.
     const app = makeApp()
     const keys = [...new Set(app.routes.filter((r) => r.method !== 'ALL' && r.path.includes(':id')).map((r) => `${r.method} ${r.path}`))]
-    expect(keys).toContain('GET /api/media/:id')
+    expect(keys).toContain(`GET /api/taxonomy/${fx.names.tag}/:id`)
     expect(keys).toContain('POST /admin/api/users/:id/reset-password')
 
     for (const key of keys) {

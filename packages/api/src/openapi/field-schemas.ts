@@ -48,7 +48,7 @@ import {
 } from '../field-values.js'
 import { resolverKey } from '../programmatic/resolve.js'
 import { paragraphTypeOf } from '../relation-input.js'
-import { VALID_MEDIA_TYPES } from '../routes/media.js'
+import { VALID_MEDIA_TYPES } from '../media-types.js'
 
 // admin-row is the stored row: the admin list returns it, and so do the admin
 // write responses (POST, PATCH and the singleton PUT).
