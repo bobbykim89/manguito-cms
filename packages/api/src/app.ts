@@ -5,7 +5,7 @@ import type { StorageAdapter, SchemaRegistry, ParsedContentType, ParsedTaxonomyT
 import type { DrizzlePostgresInstance } from '@bobbykim/manguito-cms-db'
 import { createCorsMiddleware } from './middleware/cors.js'
 import { createSecurityHeadersMiddleware } from './middleware/security-headers.js'
-import { errorHandler } from './middleware/error.js'
+import { errorHandler, notFoundHandler } from './middleware/error.js'
 import { createAuthMiddleware } from './middleware/auth.js'
 import { createMustChangePasswordCheck } from './middleware/must-change-password.js'
 import { createPermissionMiddleware, type AuthUser } from './middleware/permission.js'
@@ -157,6 +157,7 @@ export function createCmsApp(options: CreateCmsAppOptions): ManguitoCmsAPIAdapte
   // CORS for all routes
   app.use('*', createCorsMiddleware(cors ?? { origin: '*', enabled: true }))
   app.onError(errorHandler)
+  app.notFound(notFoundHandler)
 
   // Rate limiter for public list endpoints — threaded into route registrators,
   // applied only to paginated collection routes (not single-item lookups).
