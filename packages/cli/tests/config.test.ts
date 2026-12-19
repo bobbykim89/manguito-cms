@@ -34,6 +34,15 @@ describe('resolveConfig — admin and api prefixes', () => {
     rmSync(dir, { recursive: true, force: true })
   })
 
+  it('stops with a guided error when admin.prefix is /uploads', async () => {
+    // MUTATION: drop the /uploads check from findPrefixOverlap. The build then
+    // succeeds, and the uploads handler hides every admin page (#182).
+    writeConfig(dir, '/api', '/uploads')
+    await expect(resolveConfig(dir)).rejects.toBeInstanceOf(ExitCalled)
+    expect(stderr).toContain('admin.prefix "/uploads" overlaps "/uploads"')
+    expect(stderr).toContain('such as "/admin"')
+  })
+
   it('stops with a guided error when admin.prefix overlaps api.prefix', async () => {
     // MUTATION: drop the overlap check from resolveConfig, so `manguito build`
     // succeeds and the deployed server throws on every cold start.

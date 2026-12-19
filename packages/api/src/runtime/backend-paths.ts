@@ -22,3 +22,14 @@ export function isBackendPath(url: string, prefixes: { apiPrefix: string; adminP
     isUnder(path, GRAPHQL_ROOT)
   )
 }
+
+/**
+ * True when the request is for the admin panel: the admin prefix itself, or a
+ * path under it as whole segments. `/administrator` is not under `/admin`.
+ *
+ * @param url         Request URL or path, which may carry a query string.
+ * @param adminPrefix The normalized admin prefix (`normalizeAdminPrefix`).
+ */
+export function isAdminPanelPath(url: string, adminPrefix: string): boolean {
+  return isUnder(url.split('?')[0] ?? '', adminPrefix)
+}

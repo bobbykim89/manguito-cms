@@ -54,7 +54,7 @@ import { createServer } from 'node:http'
 import { resolve, extname } from 'node:path'
 import { readFile, stat } from 'node:fs/promises'
 import { fileURLToPath } from 'node:url'
-import { resolveStaticFile, SAFE_INLINE_MIME, ADMIN_MIME, isBackendPath } from '@bobbykim/manguito-cms-api/runtime'
+import { resolveStaticFile, SAFE_INLINE_MIME, ADMIN_MIME, isBackendPath, isAdminPanelPath } from '@bobbykim/manguito-cms-api/runtime'
 ${appSetup()}
 
 const __dist = fileURLToPath(new URL('.', import.meta.url))
@@ -119,7 +119,7 @@ createServer(async (req, res) => {
   }
 
   // ── Admin SPA ────────────────────────────────────────────────────────────────
-  if (path.startsWith(ADMIN_PREFIX)) {
+  if (isAdminPanelPath(path, ADMIN_PREFIX)) {
     const resolved = resolveStaticFile(adminDir, path.slice(ADMIN_PREFIX.length) || '/')
     let filePath = resolved ?? resolve(adminDir, 'index.html')
     try {

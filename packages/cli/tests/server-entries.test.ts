@@ -57,6 +57,15 @@ describe('node server routing (codegen)', () => {
     expect(node).not.toContain('path.startsWith(API_PREFIX)')
   })
 
+  it("serves the admin panel only for the admin prefix's own path segments", () => {
+    // MUTATION: keep `if (path.startsWith(ADMIN_PREFIX)) {`. /administrator then
+    // gets the panel's index.html (#181). isAdminPanelPath's own cases are in
+    // the api's backend-paths.test.ts.
+    expect(node).toMatch(/import \{[^}]*\bisAdminPanelPath\b[^}]*\} from '@bobbykim\/manguito-cms-api\/runtime'/)
+    expect(node).toContain('if (isAdminPanelPath(path, ADMIN_PREFIX)) {')
+    expect(node).not.toContain('if (path.startsWith(ADMIN_PREFIX)) {')
+  })
+
   it('gives createCmsApp the admin prefix, so Lambda and Vercel move the admin API too', () => {
     // MUTATION: leave adminPrefix out of appSetup. The generated app then
     // mounts the admin API at /admin/api while the panel calls <prefix>/api.
