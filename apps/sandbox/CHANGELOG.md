@@ -1,5 +1,20 @@
 # sandbox
 
+## 0.0.39
+
+### Patch Changes
+
+- Updated dependencies [80135c9]
+- Updated dependencies [80135c9]
+- Updated dependencies [cf3579e]
+- Updated dependencies [cf3579e]
+- Updated dependencies [cf3579e]
+  - @bobbykim/manguito-cms-api@0.13.0
+  - @bobbykim/manguito-cms-cli@0.16.0
+  - @bobbykim/manguito-cms-core@0.15.0
+  - @bobbykim/manguito-cms-admin@0.7.3
+  - @bobbykim/manguito-cms-db@0.5.1
+
 ## 0.0.38
 
 ### Patch Changes
