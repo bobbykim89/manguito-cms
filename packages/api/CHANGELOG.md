@@ -1,5 +1,32 @@
 # @bobbykim/manguito-cms-api
 
+## 0.13.0
+
+### Minor Changes
+
+- 80135c9: Reserve `/uploads`, where uploaded files are served, and add `isAdminPanelPath` to the runtime exports.
+
+  - **Breaking:** `createCmsApp` and `findPrefixOverlap` now refuse an admin prefix or an api prefix that is `/uploads`, lies under it, or contains it. Under `manguito dev` and the Node server `manguito build` generates, such a prefix hid either the admin panel or every uploaded file behind the other (#182). The refusal applies on every target, including Lambda and Vercel, where nothing serves `/uploads`, so a project there that used such a prefix must move it, such as to `/admin` or `/api`. `manguito build` reports it before deploying; an app that calls `createCmsApp` directly throws at startup.
+  - `isAdminPanelPath(url, adminPrefix)` (from `@bobbykim/manguito-cms-api/runtime`) is true for the admin prefix and paths under it as whole segments.
+
+- cf3579e: The public API no longer lists or serves media on its own. `GET <prefix>/media` and `GET <prefix>/media/:id` are removed: they returned every media item with its address, including files only drafts use and uploads never attached to anything. Media still reaches readers embedded in content and taxonomy responses, and the admin media routes don't change.
+
+  Media embedded in public REST responses no longer has `reference_count`. The count included drafts, so a published item could reveal that unpublished items use the same file. Public reads also run one query fewer. The admin media routes keep the count.
+
+  Requests that no route matches now get 404 `{ ok: false, error: { code: 'NOT_FOUND', message: 'Not found' } }` instead of Hono's plain-text `404 Not Found`.
+
+  **Upgrade notes:**
+
+  - `GET <prefix>/media` and `GET <prefix>/media/:id` now answer 404 `NOT_FOUND`. Read media from the content and taxonomy responses that embed it, or from the admin media routes.
+  - Don't rely on `reference_count` in public responses; it is gone.
+  - The public OpenAPI document no longer has the media paths, and names embedded media `PublicMedia` instead of `MediaItem`. The admin document is unchanged.
+
+### Patch Changes
+
+- Updated dependencies [cf3579e]
+  - @bobbykim/manguito-cms-core@0.15.0
+  - @bobbykim/manguito-cms-db@0.5.1
+
 ## 0.12.0
 
 ### Minor Changes

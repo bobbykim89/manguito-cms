@@ -1,5 +1,11 @@
 # @bobbykim/manguito-cms-core
 
+## 0.15.0
+
+### Minor Changes
+
+- cf3579e: `MediaValue`, the type programmatic resolvers read media fields as, no longer has `reference_count`. It matches the media object public reads embed, which no longer carries the count. A resolver that reads `.reference_count` now gets a type error; at runtime the value was never present over GraphQL, and is now absent everywhere.
+
 ## 0.14.0
 
 ### Minor Changes

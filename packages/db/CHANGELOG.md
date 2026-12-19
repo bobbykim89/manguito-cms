@@ -1,5 +1,12 @@
 # @bobbykim/manguito-cms-db
 
+## 0.5.1
+
+### Patch Changes
+
+- Updated dependencies [cf3579e]
+  - @bobbykim/manguito-cms-core@0.15.0
+
 ## 0.5.0
 
 ### Minor Changes
