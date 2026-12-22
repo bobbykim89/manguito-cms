@@ -190,11 +190,12 @@ describe('createProgrammaticResolver — cache size limit', () => {
     expect(q.calls.get('1')).toBe(2)
   })
 
-  it('does not store entries for a field with a ttl of 0', async () => {
-    // A ttl of 0 can never be a hit, so storing it would only evict other
-    // fields' live entries. MUTATION: store regardless of ttl.
+  it.each([0, -1, NaN])('does not store entries for a field with a ttl of %s', async (ttl) => {
+    // A ttl that isn't above 0 can never be a hit, so storing it would only
+    // evict other fields' live entries. MUTATION: store regardless of ttl,
+    // or check only ttl <= 0 (NaN slips through).
     const live = counted('live', SCHEMA, 60)
-    const off = counted('off', 'content--other', 0)
+    const off = counted('off', 'content--other', ttl)
     const { resolveItem } = createProgrammaticResolver(mapOf(live.def, off.def), { maxEntries: 2 })
     await resolveItem(SCHEMA, { id: '1' })
     for (const id of ['1', '2', '3']) await resolveItem('content--other', { id })
