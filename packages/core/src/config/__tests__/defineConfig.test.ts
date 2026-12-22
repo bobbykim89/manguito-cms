@@ -200,11 +200,34 @@ describe('defineConfig — name field', () => {
 describe('defineConfig — programmatic config', () => {
   it('defaults programmatic.dir to ./src/programmatic', () => {
     const resolved = defineConfig(minimalConfig())
-    expect(resolved.programmatic).toEqual({ dir: './src/programmatic' })
+    expect(resolved.programmatic).toEqual({ dir: './src/programmatic', cache: { max_entries: 10_000 } })
   })
 
   it('honors a custom programmatic.dir', () => {
     const resolved = defineConfig(minimalConfig({ programmatic: { dir: './resolvers' } }))
-    expect(resolved.programmatic).toEqual({ dir: './resolvers' })
+    expect(resolved.programmatic).toEqual({ dir: './resolvers', cache: { max_entries: 10_000 } })
   })
+
+  it('defaults programmatic.cache.max_entries to 10_000', () => {
+    // MUTATION: leave the default unset; the cache is then unbounded.
+    expect(defineConfig(minimalConfig()).programmatic.cache).toEqual({ max_entries: 10_000 })
+  })
+
+  it('keeps a given max_entries, including 0', () => {
+    // These are the values the refusal message asks for: following it clears the error.
+    for (const max_entries of [0, 10]) {
+      expect(defineConfig(minimalConfig({ programmatic: { cache: { max_entries } } })).programmatic.cache)
+        .toEqual({ max_entries })
+    }
+  })
+
+  it.each([-1, 1.5, Number.NaN, Number.POSITIVE_INFINITY])(
+    'refuses max_entries %s, naming the setting and the value',
+    (max_entries) => {
+      // MUTATION: no check; defineConfig returns the bad value.
+      const run = () => defineConfig(minimalConfig({ programmatic: { cache: { max_entries } } }))
+      expect(run).toThrow('programmatic.cache.max_entries')
+      expect(run).toThrow(String(max_entries))
+    },
+  )
 })
