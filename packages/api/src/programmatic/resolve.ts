@@ -1,5 +1,5 @@
 // core's z, the instance resolver files build `returns` with.
-import { z, matchableFieldNames } from '@bobbykim/manguito-cms-core'
+import { z, matchableFieldNames, DEFAULT_PROGRAMMATIC_CACHE_MAX_ENTRIES } from '@bobbykim/manguito-cms-core'
 import type {
   ProgrammaticFieldDefinition,
   ResolverContext,
@@ -200,8 +200,14 @@ function createLimiter(limit: number): Limiter {
 
 export function createProgrammaticResolver(
   resolvers: ResolverMap,
-  options?: { onError?: (message: string) => void },
+  options?: {
+    onError?: (message: string) => void
+    /** The most cache entries kept across every field; `0` caches nothing.
+     *  The caller checks it (`resolveProgrammaticCache`). */
+    maxEntries?: number
+  },
 ) {
+  const maxEntries = options?.maxEntries ?? DEFAULT_PROGRAMMATIC_CACHE_MAX_ENTRIES
   const onError =
     options?.onError ??
     ((message: string) => {
@@ -216,7 +222,10 @@ export function createProgrammaticResolver(
     bySchema.set(def.schema, arr)
   }
 
-  // Per-process cache. Key = schema::field::itemId.
+  // Per-process cache. Key = schema::field::itemId. Kept in least-recently-
+  // used order: a Map iterates in insertion order, so a hit or a store moves
+  // its key to the end (delete, then set) and eviction takes the first key.
+  // An expired entry nobody reads again drifts to the front and goes first.
   const cache = new Map<string, { value: unknown; expires: number }>()
 
   function definition(schema: string, field: string): ProgrammaticFieldDefinition | undefined {
@@ -277,15 +286,25 @@ export function createProgrammaticResolver(
     const now = Date.now()
     for (let i = 0; i < records.length; i++) {
       const key = keys[i]
-      const hit = key ? cache.get(key) : undefined
-      if (hit && hit.expires > now) out[i] = hit.value
-      else misses.push(i)
+      const hit = key && maxEntries > 0 ? cache.get(key) : undefined
+      if (hit && hit.expires > now) {
+        out[i] = hit.value
+        cache.delete(key!)
+        cache.set(key!, hit)
+      } else misses.push(i)
     }
     if (misses.length === 0) return out
 
     const store = (i: number, value: unknown): void => {
       const key = keys[i]
-      if (key && def.cache) cache.set(key, { value, expires: Date.now() + def.cache.ttl * 1000 })
+      if (!key || !def.cache || maxEntries === 0) return
+      cache.delete(key)
+      cache.set(key, { value, expires: Date.now() + def.cache.ttl * 1000 })
+      while (cache.size > maxEntries) {
+        const oldest = cache.keys().next().value
+        if (oldest === undefined) break
+        cache.delete(oldest)
+      }
     }
 
     const batch = def.batch

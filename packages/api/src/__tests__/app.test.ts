@@ -94,6 +94,14 @@ describe('createCmsApp — adminPrefix', () => {
     expect(build('/api')).toThrow(/overlaps api\.prefix/)
     expect(build('/dashboard')).not.toThrow()
   })
+
+  it('refuses an invalid programmatic.cache.max_entries, and accepts 0', () => {
+    // MUTATION: pass options.programmatic.cache through without resolveProgrammaticCache.
+    const build = (max_entries: number) => () =>
+      createCmsApp({ storage: mockStorage, registry: mockRegistry, db: mockDb, programmatic: { cache: { max_entries } } })
+    expect(build(-1)).toThrow('programmatic.cache.max_entries')
+    expect(build(0)).not.toThrow()
+  })
 })
 
 describe('createCmsApp — not found', () => {
