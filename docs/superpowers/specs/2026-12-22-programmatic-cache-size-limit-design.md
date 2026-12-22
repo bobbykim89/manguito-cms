@@ -1,6 +1,6 @@
 # A size limit for the programmatic field cache
 
-**Status:** Draft (2026-12-22), awaiting approval.
+**Status:** Approved (2026-12-22).
 **Size:** Small change. From [docs/v2/backlog.md](../../v2/backlog.md), "A
 size-bounded cache".
 
