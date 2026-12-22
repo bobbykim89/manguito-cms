@@ -332,7 +332,7 @@ The first admin user is created with `manguito createsuperuser`. Existing users 
 - JSON and YAML schema parser with Zod validation
 - `defineConfig` — single config file, mode inferred from CLI command
 - Build-time codegen: schemas → static Drizzle + Hono + Vue artifacts
-- Field types: plain text, rich text, integer, float, boolean, date, image/video/file, enum, paragraph, reference, programmatic (read-time computed)
+- Field types: plain text, rich text, integer, float, boolean, date, image/video/file, enum, paragraph, reference
 - Relationship types: one-to-one, one-to-many, many-to-many
 - Postgres support via Drizzle ORM with programmatic migrations
 - REST API with auto-generated CRUD endpoints per content type
@@ -346,6 +346,12 @@ The first admin user is created with `manguito createsuperuser`. Existing users 
 
 - Opt-in GraphQL public API (query-only) — see [docs/graphql.md](docs/graphql.md)
 - Schema versioning with multi-version API routes — see [docs/schema-versioning.md](docs/schema-versioning.md)
+- Programmatic fields: values computed at read time, with batch resolvers, a typed `ctx`, and declared value types (`returns`) that are checked on every read and typed in GraphQL and OpenAPI — see [docs/programmatic-fields.md](docs/programmatic-fields.md)
+- OpenAPI documents built at runtime: a public one and a role-filtered admin one (see [Architecture Overview](#architecture-overview))
+- Media served from your own domain with an adapter's `public_url` — see [docs/configuration.md](docs/configuration.md#serving-media-from-your-own-domain)
+- Custom admin prefix (`admin.prefix`) on every deployment target, with the admin API under `<prefix>/api`
+- Query options on public taxonomy lists, and filter values validated against their field's type
+- A CI gate on every pull request to `master`
 
 ### Planned for v2+
 
@@ -356,6 +362,8 @@ The first admin user is created with `manguito createsuperuser`. Existing users 
 - Custom role definitions
 - Plugin / extension system
 - Azure Blob and GCP Storage adapters
+
+The full backlog, including smaller follow-ups to the v2 features, is in [docs/v2/backlog.md](docs/v2/backlog.md).
 
 ---
 
