@@ -317,14 +317,19 @@ describe('resolveField', () => {
   })
 
   it('keeps a batch resolver within the cache size limit', async () => {
-    // Review Focus #2. MUTATION: skip the eviction in the batch path.
+    // Review Focus #2. MUTATION: skip the eviction in the batch path (a stays
+    // cached), or don't cache batch results at all (c is fetched again).
     const fetch = vi.fn(async (r: readonly Rec[]) => r.map((rec) => ({ _id: rec['ext'] })))
     const { resolveField } = createProgrammaticResolver(mapOf(batchDef(fetch, { cache: { ttl: 60 } })), { maxEntries: 2 })
     const rows = recs('a', 'b', 'c')
-    await resolveField(SCHEMA, 'x', rows, 'list')
-    await resolveField(SCHEMA, 'x', [rows[0]!], 'list')
+    expect(await resolveField(SCHEMA, 'x', rows, 'list')).toEqual([{ _id: 'a' }, { _id: 'b' }, { _id: 'c' }])
+    // a was evicted to make room for c, so it is fetched again; storing it evicts b.
+    expect(await resolveField(SCHEMA, 'x', [rows[0]!], 'list')).toEqual([{ _id: 'a' }])
     expect(fetch).toHaveBeenCalledTimes(2)
     expect(fetch.mock.calls[1]![0]).toEqual([rows[0]])
+    // c was not evicted, so it is still served from the cache.
+    expect(await resolveField(SCHEMA, 'x', [rows[2]!], 'list')).toEqual([{ _id: 'c' }])
+    expect(fetch).toHaveBeenCalledTimes(2)
   })
 
   it('does not call fetch when every record is cached', async () => {
