@@ -479,6 +479,12 @@ is shared only within an instance's lifetime. Failed/timed-out results are
 **never** cached — a transient upstream error is retried on the next read rather
 than pinned as the fallback for the whole `ttl` window.
 
+The cache holds at most `programmatic.cache.max_entries` entries across all
+fields (default 10,000). When it is full, the least recently used entry is
+dropped, so items that are still being read stay cached. Set it to `0` to turn
+caching off for every field. See
+[configuration.md](./configuration.md#programmatic).
+
 ## Failure handling
 
 Resolvers are isolated. If a resolver throws, rejects, or exceeds its `timeout`,
@@ -607,8 +613,7 @@ external call only happens on single-item reads.
 - `match.key` is top-level only. There is no dotted path into a nested key.
 - `ctx` exposes same-record data only — no request context (user, query params)
   and no resolved relations.
-- The cache is per-process and not shared across instances or evicted on a size
-  bound.
+- The cache is per-process and not shared across instances.
 
 ## See also
 

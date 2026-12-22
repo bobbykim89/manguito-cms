@@ -46,13 +46,6 @@ serve media from your own domain with `public_url`
 From [programmatic-fields-design.md §8](programmatic-fields-design.md) and the
 [user guide's "Limitations (v1)"](../programmatic-fields.md#limitations-v1):
 
-- **A size-bounded cache.** `cache: { ttl }` keeps one entry per item in a
-  per-process `Map` (`packages/api/src/programmatic/resolve.ts`), and nothing
-  removes an expired entry: it is only overwritten when that item is read
-  again. A long-running server (`manguito start`) grows by one entry per item
-  ever read, per cached field. A size limit, such as least-recently-used
-  eviction, needs no new dependency. The smallest item in this group, and
-  closest to a fix.
 - **A shared cache.** Each process has its own cache, so on Lambda every
   instance starts empty and calls the upstream once per TTL on its own. An
   optional cache adapter (Redis, DynamoDB or similar), configured like the
@@ -135,9 +128,7 @@ conforming in [ADR 0001](../adr/0001-throw-vs-result-boundary.md).
 
 ## Suggested order
 
-1. The size-bounded programmatic cache: small, and it stops a long-running
-   server's memory from growing without limit.
-2. One feature, chosen by need. The one that fits the project's own
+1. One feature, chosen by need. The one that fits the project's own
    priorities: the shared programmatic cache (Lambda).
 
 Everything else waits until someone asks for it, as the versioning design
