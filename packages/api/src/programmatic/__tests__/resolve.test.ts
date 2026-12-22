@@ -167,6 +167,40 @@ describe('createProgrammaticResolver — cache size limit', () => {
     }
     expect({ p: p.calls.get('1'), q: q.calls.get('1') }).toEqual({ p: 1, q: 2 })
   })
+
+  it('moves an entry stored again to the newest end', async () => {
+    // MUTATION: drop `cache.delete(key)` before `cache.set` in store. A
+    // refreshed entry then keeps its old place at the front and is evicted
+    // before older entries.
+    const OTHER = 'content--other'
+    const p = counted('p', SCHEMA, 60)
+    const q = counted('q', OTHER, 1)
+    const { resolveItem } = createProgrammaticResolver(mapOf(p.def, q.def), { maxEntries: 2 })
+    await resolveItem(OTHER, { id: '1' }) // q:1, ttl 1
+    await resolveItem(SCHEMA, { id: '1' }) // p:1, ttl 60
+    const now = Date.now()
+    const clock = vi.spyOn(Date, 'now').mockReturnValue(now + 2_000)
+    try {
+      await resolveItem(OTHER, { id: '1' }) // q:1 expired: resolved and stored again, now the newest
+      await resolveItem(SCHEMA, { id: '2' }) // full: evicts the least recently used, p:1
+      await resolveItem(OTHER, { id: '1' }) // still cached
+    } finally {
+      clock.mockRestore()
+    }
+    expect(q.calls.get('1')).toBe(2)
+  })
+
+  it('does not store entries for a field with a ttl of 0', async () => {
+    // A ttl of 0 can never be a hit, so storing it would only evict other
+    // fields' live entries. MUTATION: store regardless of ttl.
+    const live = counted('live', SCHEMA, 60)
+    const off = counted('off', 'content--other', 0)
+    const { resolveItem } = createProgrammaticResolver(mapOf(live.def, off.def), { maxEntries: 2 })
+    await resolveItem(SCHEMA, { id: '1' })
+    for (const id of ['1', '2', '3']) await resolveItem('content--other', { id })
+    await resolveItem(SCHEMA, { id: '1' })
+    expect(live.calls.get('1')).toBe(1)
+  })
 })
 
 describe('resolveField', () => {

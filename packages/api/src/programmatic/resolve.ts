@@ -297,7 +297,9 @@ export function createProgrammaticResolver(
 
     const store = (i: number, value: unknown): void => {
       const key = keys[i]
-      if (!key || !def.cache || maxEntries === 0) return
+      // A ttl of 0 or less can never be a hit; storing it would only evict
+      // other fields' live entries.
+      if (!key || !def.cache || def.cache.ttl <= 0 || maxEntries === 0) return
       cache.delete(key)
       cache.set(key, { value, expires: Date.now() + def.cache.ttl * 1000 })
       while (cache.size > maxEntries) {

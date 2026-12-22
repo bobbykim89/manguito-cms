@@ -482,7 +482,8 @@ than pinned as the fallback for the whole `ttl` window.
 The cache holds at most `programmatic.cache.max_entries` entries across all
 fields (default 10,000). When it is full, the least recently used entry is
 dropped, so items that are still being read stay cached. Set it to `0` to turn
-caching off for every field. See
+caching off for every field. A field with `ttl: 0` is never cached and takes
+no room in the cache. See
 [configuration.md](./configuration.md#programmatic).
 
 ## Failure handling
