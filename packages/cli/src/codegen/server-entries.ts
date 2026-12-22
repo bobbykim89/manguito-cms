@@ -39,6 +39,7 @@ const { app } = createCmsApp({
   prefix: config.api.prefix,
   adminPrefix: config.admin.prefix,
   resolvers: programmaticResolvers,
+  programmatic: { cache: config.programmatic.cache },
   ...(config.api.media ? { media: config.api.media } : {}),
   ...(config.api.rateLimit ? { rateLimit: config.api.rateLimit } : {}),
   ...(config.api.graphql ? { graphql: config.api.graphql } : {}),
