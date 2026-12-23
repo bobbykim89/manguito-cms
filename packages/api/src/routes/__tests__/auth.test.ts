@@ -1,7 +1,23 @@
-import { describe, it, expect, vi, beforeEach } from 'vitest'
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { Hono } from 'hono'
 import { registerAuthRoutes, __resetLoginRateLimitStateForTests } from '../admin/auth'
 import type { DrizzlePostgresInstance } from '@bobbykim/manguito-cms-db'
+import type { HitLog } from '../../middleware/hit-log'
+
+// Passes createHitLog through unchanged, keeping each log it builds so a test
+// can check how many IP and email pairs the login limiter still holds.
+const logs = vi.hoisted(() => [] as HitLog[])
+vi.mock('../../middleware/hit-log', async (importOriginal) => {
+  const mod = await importOriginal<typeof import('../../middleware/hit-log')>()
+  return {
+    ...mod,
+    createHitLog: (windowMs: number) => {
+      const log = mod.createHitLog(windowMs)
+      logs.push(log)
+      return log
+    },
+  }
+})
 
 vi.mock('../../auth/password', () => ({
   verifyPassword: vi.fn(),
@@ -138,5 +154,29 @@ describe('POST /admin/api/auth/login', () => {
       if (res.status === 429) { saw429 = true; break }
     }
     expect(saw429).toBe(true)
+  })
+
+  describe('memory', () => {
+    afterEach(() => {
+      vi.useRealTimers()
+    })
+
+    it('forgets an IP and email pair once its last attempt has left the 15-minute window', async () => {
+      // MUTATION: keep the attempts in a Map that never drops a key.
+      expect(logs).toHaveLength(1)
+      const log = logs[0]!
+      vi.useFakeTimers({ toFake: ['Date'] })
+      vi.setSystemTime(0)
+      const app = buildApp(makeDbWith([]))
+      for (let i = 0; i < 20; i++) {
+        const res = await postLogin(app, { email: `u${i}@example.com`, password: 'x' }, `10.2.${i}.1`)
+        expect(res.status).toBe(401)
+      }
+      expect(log.size).toBe(20)
+      vi.setSystemTime(15 * 60 * 1000)
+      const res = await postLogin(app, { email: 'late@example.com', password: 'x' }, '10.3.0.1')
+      expect(res.status).toBe(401)
+      expect(log.size).toBe(1)
+    })
   })
 })

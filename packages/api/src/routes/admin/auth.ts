@@ -13,16 +13,20 @@ import {
   REFRESH_TOKEN_TTL,
 } from '../../auth/jwt.js'
 import { createAuthMiddleware } from '../../middleware/auth.js'
+import { createHitLog } from '../../middleware/hit-log.js'
 import { readJsonObject } from '../../json-body.js'
 import { createAdminPaths, type AdminPaths } from '../../paths.js'
 
 // ─── Rate limiting ────────────────────────────────────────────────────────────
 
-const loginAttempts = new Map<string, number[]>()
-const globalLoginAttempts: number[] = []
-
 const RATE_LIMIT_MAX = 10
 const RATE_LIMIT_WINDOW_MS = 15 * 60 * 1000
+
+// Forgets an IP and email pair once its last attempt has left the window; an
+// attempt is recorded only under the global ceiling, so it holds at most
+// GLOBAL_LOGIN_MAX pairs.
+const loginAttempts = createHitLog(RATE_LIMIT_WINDOW_MS)
+const globalLoginAttempts: number[] = []
 // Global backstop across all IPs/emails — blunts distributed spraying without
 // per-account lockout (ADR api/0005). Sized well above legitimate concurrent
 // login volume for a self-hosted CMS.
@@ -46,9 +50,8 @@ function checkRateLimit(key: string): { allowed: boolean; retryAfterSeconds: num
     return { allowed: false, retryAfterSeconds }
   }
 
-  const attempts = (loginAttempts.get(key) ?? []).filter((t) => t > windowStart)
-  attempts.push(now)
-  loginAttempts.set(key, attempts)
+  loginAttempts.record(key, now)
+  const attempts = loginAttempts.recent(key, now)
   globalLoginAttempts.push(now)
 
   if (attempts.length > RATE_LIMIT_MAX) {

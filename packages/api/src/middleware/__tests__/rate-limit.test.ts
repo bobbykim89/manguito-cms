@@ -1,6 +1,22 @@
-import { describe, it, expect } from 'vitest'
+import { describe, it, expect, vi, afterEach } from 'vitest'
 import { Hono } from 'hono'
 import { createRateLimitMiddleware, resolveListRateLimit } from '../rate-limit'
+import type { HitLog } from '../hit-log'
+
+// Passes createHitLog through unchanged, keeping each log it builds so a test
+// can check how many client IPs the limiter still holds.
+const logs = vi.hoisted(() => [] as HitLog[])
+vi.mock('../hit-log', async (importOriginal) => {
+  const mod = await importOriginal<typeof import('../hit-log')>()
+  return {
+    ...mod,
+    createHitLog: (windowMs: number) => {
+      const log = mod.createHitLog(windowMs)
+      logs.push(log)
+      return log
+    },
+  }
+})
 
 function buildApp(options: Parameters<typeof createRateLimitMiddleware>[0]) {
   const app = new Hono()
@@ -76,6 +92,42 @@ describe('rate-limit middleware', () => {
     expect(res.headers.get('X-RateLimit-Limit')).toBeTruthy()
     expect(res.headers.get('X-RateLimit-Remaining')).toBe('0')
     expect(res.headers.get('X-RateLimit-Reset')).toBeTruthy()
+  })
+
+  describe('memory', () => {
+    afterEach(() => {
+      vi.useRealTimers()
+    })
+
+    it('forgets a client IP once its last request has left the window', async () => {
+      // MUTATION: keep the per-IP timestamps in a Map that never drops a key.
+      vi.useFakeTimers({ toFake: ['Date'] })
+      vi.setSystemTime(0)
+      const app = buildApp({ windowMs: 60_000, maxPerIp: 30, maxGlobal: 1000 })
+      const log = logs.at(-1)!
+      for (let i = 0; i < 50; i++) {
+        await app.request('/list', { headers: { 'x-forwarded-for': `10.1.0.${i}` } })
+      }
+      expect(log.size).toBe(50)
+      vi.setSystemTime(60_000)
+      const res = await app.request('/list', { headers: { 'x-forwarded-for': '10.2.0.1' } })
+      expect(res.status).toBe(200)
+      expect(log.size).toBe(1)
+    })
+
+    it('does not hold a client IP for a request the global ceiling turned away', async () => {
+      // So the log never holds more IPs than maxGlobal.
+      // MUTATION: record the IP's hit before checking the global ceiling.
+      const app = buildApp({ windowMs: 60_000, maxPerIp: 30, maxGlobal: 2 })
+      const log = logs.at(-1)!
+      const statuses: number[] = []
+      for (let i = 0; i < 5; i++) {
+        const res = await app.request('/list', { headers: { 'x-forwarded-for': `10.3.0.${i}` } })
+        statuses.push(res.status)
+      }
+      expect(statuses).toEqual([200, 200, 429, 429, 429])
+      expect(log.size).toBe(2)
+    })
   })
 })
 
