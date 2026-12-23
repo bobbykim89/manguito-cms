@@ -1,5 +1,5 @@
 import { describe, it, expect, vi } from 'vitest'
-import { programmaticField, z, type ProgrammaticFieldDefinition } from '@bobbykim/manguito-cms-core'
+import { programmaticField, z, DEFAULT_PROGRAMMATIC_CACHE_MAX_ENTRIES, type ProgrammaticFieldDefinition } from '@bobbykim/manguito-cms-core'
 import { createProgrammaticResolver, resolverKey, validateResolverBindings, type ResolverMap } from '../resolve'
 
 function mapOf(...defs: ProgrammaticFieldDefinition[]): ResolverMap {
@@ -85,6 +85,122 @@ describe('createProgrammaticResolver', () => {
     const r = createProgrammaticResolver(mapOf(def))
     expect(r.hasSchema(SCHEMA)).toBe(true)
     expect(r.hasSchema('content--other')).toBe(false)
+  })
+})
+
+// The cache keeps at most maxEntries entries across every field, dropping the
+// least recently used (docs/superpowers/specs/2026-12-22-programmatic-cache-size-limit-design.md).
+describe('createProgrammaticResolver — cache size limit', () => {
+  // A cached field whose resolver counts its calls per item id.
+  function counted(field = 'x', schema = SCHEMA, ttl = 60) {
+    const calls = new Map<string, number>()
+    const def = programmaticField({ schema, field, cache: { ttl } }, (ctx) => {
+      const id = String(ctx.get('id'))
+      calls.set(id, (calls.get(id) ?? 0) + 1)
+      return id
+    })
+    return { def, calls }
+  }
+
+  it('evicts once the limit is reached', async () => {
+    // MUTATION: no eviction; A stays cached and resolves once.
+    const { def, calls } = counted()
+    const { resolveItem } = createProgrammaticResolver(mapOf(def), { maxEntries: 2 })
+    for (const id of ['A', 'B', 'C', 'A']) await resolveItem(SCHEMA, { id })
+    expect(calls.get('A')).toBe(2)
+  })
+
+  it('evicts the least recently used entry, not the oldest', async () => {
+    // MUTATION: don't move a hit to the newest end; A is evicted instead of B.
+    const { def, calls } = counted()
+    const { resolveItem } = createProgrammaticResolver(mapOf(def), { maxEntries: 2 })
+    for (const id of ['A', 'B', 'A', 'C', 'A', 'B']) await resolveItem(SCHEMA, { id })
+    expect({ A: calls.get('A'), B: calls.get('B') }).toEqual({ A: 1, B: 2 })
+  })
+
+  it('counts every field against one limit', async () => {
+    // MUTATION: a separate limit per field.
+    const x = counted('x')
+    const y = counted('y')
+    const { resolveItem } = createProgrammaticResolver(mapOf(x.def, y.def), { maxEntries: 2 })
+    for (const id of ['1', '2', '1']) await resolveItem(SCHEMA, { id })
+    expect({ x: x.calls.get('1'), y: y.calls.get('1') }).toEqual({ x: 2, y: 2 })
+  })
+
+  it('caches nothing with maxEntries 0', async () => {
+    // MUTATION: treat 0 as "no limit".
+    const { def, calls } = counted()
+    const { resolveItem } = createProgrammaticResolver(mapOf(def), { maxEntries: 0 })
+    await resolveItem(SCHEMA, { id: '1' })
+    await resolveItem(SCHEMA, { id: '1' })
+    expect(calls.get('1')).toBe(2)
+  })
+
+  it('defaults to DEFAULT_PROGRAMMATIC_CACHE_MAX_ENTRIES', async () => {
+    // Review Focus #5. MUTATION: default to no limit.
+    const { def, calls } = counted()
+    const { resolveItem } = createProgrammaticResolver(mapOf(def))
+    for (let i = 0; i <= DEFAULT_PROGRAMMATIC_CACHE_MAX_ENTRIES; i++) await resolveItem(SCHEMA, { id: String(i) })
+    await resolveItem(SCHEMA, { id: '0' })
+    expect(calls.get('0')).toBe(2)
+    await resolveItem(SCHEMA, { id: String(DEFAULT_PROGRAMMATIC_CACHE_MAX_ENTRIES) })
+    expect(calls.get(String(DEFAULT_PROGRAMMATIC_CACHE_MAX_ENTRIES))).toBe(1)
+  })
+
+  it('does not evict another entry when an expired entry is stored again', async () => {
+    // Review Focus #1. MUTATION: evict before setting whenever
+    // `cache.size >= maxEntries`, without checking whether the key is already
+    // there. Storing Q again then evicts P.
+    const OTHER = 'content--other'
+    const p = counted('p', SCHEMA, 60)
+    const q = counted('q', OTHER, 1)
+    const { resolveItem } = createProgrammaticResolver(mapOf(p.def, q.def), { maxEntries: 2 })
+    await resolveItem(SCHEMA, { id: '1' })
+    await resolveItem(OTHER, { id: '1' })
+    const now = Date.now()
+    const clock = vi.spyOn(Date, 'now').mockReturnValue(now + 2_000)
+    try {
+      await resolveItem(OTHER, { id: '1' }) // expired: resolved and stored again
+      await resolveItem(SCHEMA, { id: '1' })
+    } finally {
+      clock.mockRestore()
+    }
+    expect({ p: p.calls.get('1'), q: q.calls.get('1') }).toEqual({ p: 1, q: 2 })
+  })
+
+  it('moves an entry stored again to the newest end', async () => {
+    // MUTATION: drop `cache.delete(key)` before `cache.set` in store. A
+    // refreshed entry then keeps its old place at the front and is evicted
+    // before older entries.
+    const OTHER = 'content--other'
+    const p = counted('p', SCHEMA, 60)
+    const q = counted('q', OTHER, 1)
+    const { resolveItem } = createProgrammaticResolver(mapOf(p.def, q.def), { maxEntries: 2 })
+    await resolveItem(OTHER, { id: '1' }) // q:1, ttl 1
+    await resolveItem(SCHEMA, { id: '1' }) // p:1, ttl 60
+    const now = Date.now()
+    const clock = vi.spyOn(Date, 'now').mockReturnValue(now + 2_000)
+    try {
+      await resolveItem(OTHER, { id: '1' }) // q:1 expired: resolved and stored again, now the newest
+      await resolveItem(SCHEMA, { id: '2' }) // full: evicts the least recently used, p:1
+      await resolveItem(OTHER, { id: '1' }) // still cached
+    } finally {
+      clock.mockRestore()
+    }
+    expect(q.calls.get('1')).toBe(2)
+  })
+
+  it.each([0, -1, NaN])('does not store entries for a field with a ttl of %s', async (ttl) => {
+    // A ttl that isn't above 0 can never be a hit, so storing it would only
+    // evict other fields' live entries. MUTATION: store regardless of ttl,
+    // or check only ttl <= 0 (NaN slips through).
+    const live = counted('live', SCHEMA, 60)
+    const off = counted('off', 'content--other', ttl)
+    const { resolveItem } = createProgrammaticResolver(mapOf(live.def, off.def), { maxEntries: 2 })
+    await resolveItem(SCHEMA, { id: '1' })
+    for (const id of ['1', '2', '3']) await resolveItem('content--other', { id })
+    await resolveItem(SCHEMA, { id: '1' })
+    expect(live.calls.get('1')).toBe(1)
   })
 })
 
@@ -198,6 +314,22 @@ describe('resolveField', () => {
     expect(await resolveField(SCHEMA, 'x', rows, 'list')).toEqual([{ _id: 'a' }, { _id: 'b' }])
     expect(fetch).toHaveBeenCalledTimes(2)
     expect(fetch.mock.calls[1]![0]).toEqual([rows[1]])
+  })
+
+  it('keeps a batch resolver within the cache size limit', async () => {
+    // Review Focus #2. MUTATION: skip the eviction in the batch path (a stays
+    // cached), or don't cache batch results at all (c is fetched again).
+    const fetch = vi.fn(async (r: readonly Rec[]) => r.map((rec) => ({ _id: rec['ext'] })))
+    const { resolveField } = createProgrammaticResolver(mapOf(batchDef(fetch, { cache: { ttl: 60 } })), { maxEntries: 2 })
+    const rows = recs('a', 'b', 'c')
+    expect(await resolveField(SCHEMA, 'x', rows, 'list')).toEqual([{ _id: 'a' }, { _id: 'b' }, { _id: 'c' }])
+    // a was evicted to make room for c, so it is fetched again; storing it evicts b.
+    expect(await resolveField(SCHEMA, 'x', [rows[0]!], 'list')).toEqual([{ _id: 'a' }])
+    expect(fetch).toHaveBeenCalledTimes(2)
+    expect(fetch.mock.calls[1]![0]).toEqual([rows[0]])
+    // c was not evicted, so it is still served from the cache.
+    expect(await resolveField(SCHEMA, 'x', [rows[2]!], 'list')).toEqual([{ _id: 'c' }])
+    expect(fetch).toHaveBeenCalledTimes(2)
   })
 
   it('does not call fetch when every record is cached', async () => {

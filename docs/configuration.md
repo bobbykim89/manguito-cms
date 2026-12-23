@@ -42,10 +42,10 @@ export default defineConfig({
 
 ## Configuration blocks
 
-`ManguitoConfig` has eight top-level blocks. `db`, `storage`, `server`, `api`,
+`ManguitoConfig` has nine top-level blocks. `db`, `storage`, `server`, `api`,
 and `admin` are **required** — each takes the result of an adapter factory
-(see [Adapters](#adapters) below). `name`, `schema`, and `migrations` are
-**optional** and fall back to defaults.
+(see [Adapters](#adapters) below). `name`, `schema`, `programmatic` and
+`migrations` are **optional** and fall back to defaults.
 
 ### `name`
 
@@ -73,6 +73,25 @@ schema: {
 - `folders` — override any of the four subfolder names individually; each
   defaults to the value shown above. `roles.json` and `routes.json` are not
   folders — they are fixed files read directly from `base_path`.
+
+### `programmatic`
+
+Optional. Settings for programmatic fields — values computed at read time by
+resolvers you write (see [`programmatic-fields.md`](./programmatic-fields.md)).
+
+```ts
+programmatic: {
+  dir: './src/programmatic',
+  cache: { max_entries: 10_000 },
+}
+```
+
+- `dir` — where resolver modules live. Defaults to `'./src/programmatic'`.
+- `cache.max_entries` — the most entries the resolver cache keeps, across every
+  field that sets `cache: { ttl }`. When it is full, the least recently used
+  entry is dropped. Defaults to `10_000`; `0` turns caching off for every
+  field. It must be a whole number of 0 or more: any other value stops
+  `manguito build`, `dev` and `validate` with an error naming the setting.
 
 ### `db`
 

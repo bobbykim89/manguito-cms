@@ -8,6 +8,11 @@ describe('appSetup codegen', () => {
     )
   })
 
+  it('threads config.programmatic.cache into the generated createCmsApp call', () => {
+    // MUTATION: leave it out of appSetup(); built servers then always use the default.
+    expect(appSetup()).toContain('programmatic: { cache: config.programmatic.cache },')
+  })
+
   it('threads config.server.cors into the generated createCmsApp call', () => {
     expect(appSetup()).toContain(
       '...(config.server.cors ? { cors: config.server.cors } : {})',

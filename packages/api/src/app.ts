@@ -1,7 +1,8 @@
 import { Hono } from 'hono'
 import type { Handler, MiddlewareHandler } from 'hono'
 import { sql } from 'drizzle-orm'
-import type { StorageAdapter, SchemaRegistry, ParsedContentType, ParsedTaxonomyType, ResolvedRateLimitConfig, CorsConfig, ResolvedGraphQLConfig } from '@bobbykim/manguito-cms-core'
+import type { StorageAdapter, SchemaRegistry, ParsedContentType, ParsedTaxonomyType, ResolvedRateLimitConfig, CorsConfig, ResolvedGraphQLConfig, ProgrammaticCacheConfig } from '@bobbykim/manguito-cms-core'
+import { resolveProgrammaticCache } from '@bobbykim/manguito-cms-core'
 import type { DrizzlePostgresInstance } from '@bobbykim/manguito-cms-db'
 import { createCorsMiddleware } from './middleware/cors.js'
 import { createSecurityHeadersMiddleware } from './middleware/security-headers.js'
@@ -59,6 +60,10 @@ export type CreateCmsAppOptions = {
   cors?: CorsConfig
   /** Programmatic field resolvers, keyed `${schema}::${field}`. */
   resolvers?: ResolverMap
+  /** Programmatic field settings. `cache.max_entries` bounds the resolver
+   *  cache across every field (default 10,000; `0` caches nothing). An
+   *  invalid value throws at startup (`resolveProgrammaticCache`). */
+  programmatic?: { cache?: ProgrammaticCacheConfig }
   /** GraphQL module config (resolved). When enabled, mounts `/graphql` (and one `/graphql/<version>` per live version) via `app.all`. */
   graphql?: ResolvedGraphQLConfig
   /**
@@ -128,7 +133,9 @@ export function createCmsApp(options: CreateCmsAppOptions): ManguitoCmsAPIAdapte
   // the storage/roles checks above). Undefined resolvers ⇒ empty map.
   const resolverMap = options.resolvers ?? new Map()
   validateResolverBindings(registry, resolverMap)
-  const programmaticResolver = createProgrammaticResolver(resolverMap)
+  const programmaticResolver = createProgrammaticResolver(resolverMap, {
+    maxEntries: resolveProgrammaticCache(options.programmatic?.cache).max_entries,
+  })
 
   const app = new Hono()
 

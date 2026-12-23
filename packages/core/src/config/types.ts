@@ -21,12 +21,24 @@ export type ResolvedSchemaConfig = {
 
 // ─── Programmatic Fields Config ───────────────────────────────────────────────
 
+/** The programmatic field cache, shared by every field (see `docs/programmatic-fields.md`). */
+export type ProgrammaticCacheConfig = {
+  /** The most entries the cache keeps; the least recently used go first. `0` turns caching off. Default: 10,000. */
+  max_entries?: number
+}
+
+export type ResolvedProgrammaticCacheConfig = {
+  max_entries: number
+}
+
 export type ProgrammaticConfig = {
   dir?: string
+  cache?: ProgrammaticCacheConfig
 }
 
 export type ResolvedProgrammaticConfig = {
   dir: string
+  cache: ResolvedProgrammaticCacheConfig
 }
 
 // ─── Migrations Config ────────────────────────────────────────────────────────

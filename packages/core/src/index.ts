@@ -7,6 +7,8 @@ export type {
   ResolvedSchemaConfig,
   ProgrammaticConfig,
   ResolvedProgrammaticConfig,
+  ProgrammaticCacheConfig,
+  ResolvedProgrammaticCacheConfig,
   MigrationsConfig,
   ResolvedMigrationsConfig,
   MigrationResult,
@@ -27,7 +29,11 @@ export type {
   ResolvedManguitoConfig,
 } from './config/types.js'
 
-export { defineConfig } from './config/defineConfig.js'
+export {
+  defineConfig,
+  resolveProgrammaticCache,
+  DEFAULT_PROGRAMMATIC_CACHE_MAX_ENTRIES,
+} from './config/defineConfig.js'
 
 export type {
   DbColumnType,

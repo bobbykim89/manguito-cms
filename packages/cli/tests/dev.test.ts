@@ -903,6 +903,25 @@ describe('runDev', () => {
     )
   })
 
+  it('forwards config.programmatic.cache to createCmsApp at startup and on reload', async () => {
+    // MUTATION: pass it in only one of the two createCmsApp calls.
+    vi.mocked(resolveConfig).mockResolvedValue({
+      ...MOCK_CONFIG,
+      programmatic: { dir: './src/programmatic', cache: { max_entries: 5 } },
+    } as never)
+    vi.mocked(connectDb).mockResolvedValue(makeDb([{ rows: [{ count: 1 }] }]) as never)
+    watchOneSchemaEdit()
+
+    await runDev({}, { cwd: FAKE_CWD })
+    await vi.waitFor(() => expect(process.stdout.write).toHaveBeenCalledWith('✔ Schema updated\n'))
+
+    const calls = vi.mocked(createCmsApp).mock.calls
+    expect(calls).toHaveLength(2)
+    for (const [options] of calls) {
+      expect(options).toEqual(expect.objectContaining({ programmatic: { cache: { max_entries: 5 } } }))
+    }
+  })
+
   it('points an invalid version model at `manguito validate`', async () => {
     // validate now runs the same check, so it is the command that shows these
     // errors in full. MUTATION: keep 'manguito version:diff' as the command
