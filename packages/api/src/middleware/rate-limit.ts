@@ -1,5 +1,6 @@
 import type { MiddlewareHandler } from 'hono'
 import type { ResolvedRateLimitConfig } from '@bobbykim/manguito-cms-core'
+import { createHitLog } from './hit-log.js'
 
 // Defaults for the public list-endpoint limiter. Single source of truth —
 // createCmsApp resolves its limiter through resolveListRateLimit below.
@@ -15,7 +16,9 @@ export type RateLimitOptions = {
 
 export function createRateLimitMiddleware(options: RateLimitOptions): MiddlewareHandler {
   const { windowMs, maxPerIp, maxGlobal } = options
-  const ipRequests = new Map<string, number[]>()
+  // Forgets an IP once its last request has left the window; only accepted
+  // requests are recorded, so it holds at most maxGlobal IPs.
+  const ipRequests = createHitLog(windowMs)
   const globalRequests: number[] = []
 
   return async function rateLimitMiddleware(c, next) {
@@ -40,12 +43,7 @@ export function createRateLimitMiddleware(options: RateLimitOptions): Middleware
     const forwarded = c.req.header('x-forwarded-for')
     const ip = forwarded ? forwarded.split(',')[0]!.trim() : (c.env?.incoming?.socket?.remoteAddress ?? 'unknown')
 
-    // purge stale IP entries
-    const ipTimes = ipRequests.get(ip) ?? []
-    let ii = 0
-    while (ii < ipTimes.length && ipTimes[ii]! < cutoff) ii++
-    ipTimes.splice(0, ii)
-    ipRequests.set(ip, ipTimes)
+    const ipTimes = ipRequests.recent(ip, now)
 
     const retryAfterFromGlobal =
       globalRequests.length > 0
@@ -85,7 +83,7 @@ export function createRateLimitMiddleware(options: RateLimitOptions): Middleware
     }
 
     globalRequests.push(now)
-    ipTimes.push(now)
+    ipRequests.record(ip, now)
 
     return next()
   }
